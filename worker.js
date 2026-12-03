@@ -87,6 +87,10 @@ export default {
           });
         }
 
+        if (url.pathname === "/api/initiative") {
+          const state=await env.MEMORY.get("alfred-state","json");
+          return Response.json({initiative:state?.initiative||null,goals:state?.goals||[]},{headers});
+        }
         if (url.pathname === "/api/memory") {
           const history = await env.MEMORY.get("alfred-conversations", "json");
           return Response.json({history: Array.isArray(history) ? history : []}, {headers});
