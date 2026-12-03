@@ -39,6 +39,7 @@ export default {
       }
 
       try {
+        if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
         if (url.pathname === "/api/voice") return Response.json({error:"Speech runs locally on your device"},{status:410,headers});
@@ -624,4 +625,5 @@ Both interfaces share this intelligence. Only claim application actions when con
 
 };
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { return replica.fetch(request,this.env); } }
+async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { return new URL(request.url).pathname==="/api/organizer"?organizer(request,this.env):replica.fetch(request,this.env); } }
