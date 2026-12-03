@@ -3,19 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#08090b">
-
-<title>ALFRED | Personal Intelligence System</title>
+<meta name="theme-color" content="#050709">
+<title>ALFRED</title>
 
 <style>
-
 :root {
-  --background: #08090b;
-  --panel: #101216;
-  --border: #303236;
-  --red: #a32b30;
-  --text: #d5d5d5;
-  --muted: #777c83;
+  --bg: #050709;
+  --panel: #0b1014;
+  --border: #343d44;
+  --red: #d32330;
+  --text: #dce0e4;
+  --muted: #828b94;
 }
 
 * {
@@ -24,9 +22,9 @@
 
 body {
   margin: 0;
-  background: var(--background);
+  background: var(--bg);
   color: var(--text);
-  font-family: "Arial Narrow", Arial, sans-serif;
+  font-family: Arial, sans-serif;
 }
 
 button, input {
@@ -35,12 +33,15 @@ button, input {
 
 button {
   cursor: pointer;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.system {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-rows: 70px 1fr 32px;
+.app {
+  max-width: 600px;
+  margin: auto;
+  padding: 12px;
+  padding-top: max(12px, env(safe-area-inset-top));
 }
 
 /* HEADER */
@@ -49,420 +50,354 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 15px 24px;
+  gap: 10px;
+  padding: 10px 0 16px;
   border-bottom: 1px solid var(--border);
-  background: linear-gradient(120deg, #18191c, #090a0c);
-}
-
-.brand h1 {
-  margin: 0;
-  font-size: 25px;
-  letter-spacing: 7px;
-  font-weight: 400;
-}
-
-.brand p {
-  margin: 5px 0 0;
-  font-size: 9px;
-  letter-spacing: 3px;
-  color: var(--muted);
-}
-
-.header-right {
-  text-align: right;
-  font-family: monospace;
-  font-size: 11px;
-  line-height: 1.8;
-}
-
-.preview-label {
-  color: #b77474;
-  letter-spacing: 2px;
-}
-
-/* MAIN LAYOUT */
-
-.workspace {
-  display: grid;
-  grid-template-columns: 185px minmax(0, 1fr) 260px;
-  gap: 12px;
-  padding: 12px;
-}
-
-.panel {
-  border: 1px solid var(--border);
-  background: linear-gradient(145deg, #15171a, #090a0c);
-  position: relative;
-}
-
-.panel::before {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: -1px;
-  width: 18px;
-  height: 18px;
-  border-top: 2px solid #666;
-  border-left: 2px solid #666;
-  pointer-events: none;
-}
-
-.panel-title {
-  padding: 13px;
-  font-size: 10px;
-  letter-spacing: 2px;
-  color: #a5a5a5;
-  border-bottom: 1px solid var(--border);
-}
-
-/* NAVIGATION */
-
-.sidebar {
-  display: flex;
-  flex-direction: column;
 }
 
 .wayne {
-  padding: 24px 12px;
   text-align: center;
-  border-bottom: 1px solid var(--border);
+  min-width: 58px;
 }
 
-.wayne-symbol {
+.logo {
+  font-family: Georgia, serif;
   font-size: 38px;
-  font-weight: bold;
-  letter-spacing: -7px;
-  color: #b7b7b7;
+  line-height: 1;
 }
 
-.wayne-name {
-  font-size: 9px;
-  letter-spacing: 3px;
-  margin-top: 10px;
+.company {
+  font-size: 7px;
+  letter-spacing: 2px;
+  line-height: 1.5;
 }
 
-.navigation {
-  padding: 12px 0;
+.brand {
+  text-align: center;
+  flex: 1;
 }
 
-.navigation button {
-  width: 100%;
-  background: transparent;
-  color: #8e9297;
-  border: none;
-  border-left: 3px solid transparent;
-  text-align: left;
-  padding: 17px 14px;
-  font-size: 11px;
-  letter-spacing: 1.5px;
+.brand h1 {
+  font-size: 23px;
+  font-weight: 400;
+  letter-spacing: 4px;
+  margin: 0;
 }
 
-.navigation button:hover,
-.navigation button.active {
-  background: linear-gradient(90deg, #39191c, transparent);
-  color: #eee;
-  border-left-color: var(--red);
-}
-
-.sidebar-bottom {
-  margin-top: auto;
-  padding: 15px;
-  font-family: monospace;
-  font-size: 10px;
-  line-height: 1.8;
+.brand p {
+  font-size: 7px;
+  letter-spacing: 1.4px;
   color: var(--muted);
+  margin: 8px 0 0;
 }
 
-/* CENTRAL DISPLAY */
-
-.main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.clock {
+  font-family: monospace;
+  font-size: 12px;
+  text-align: right;
 }
+
+#date {
+  font-size: 8px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+/* ALFRED PORTRAIT */
 
 .portrait {
-  min-height: 340px;
-  flex: 1;
-  overflow: hidden;
-  background: #08090b;
   position: relative;
+  margin-top: 14px;
+  height: 310px;
+  border: 1px solid #596168;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #080c10;
 }
 
 .portrait img {
-  position: absolute;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: center 35%;
-  filter: brightness(.78) saturate(.65);
 }
 
-.portrait-shade {
+.shade {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(
-      0deg,
-      #08090b 0%,
-      transparent 45%,
-      #08090b44 100%
-    );
-}
-
-.portrait-frame {
-  position: absolute;
-  inset: 15px;
-  border: 1px solid #ffffff18;
+  background: linear-gradient(
+    transparent 55%,
+    #050709e8 100%
+  );
   pointer-events: none;
 }
 
-.identity {
+.frame {
   position: absolute;
-  left: 25px;
-  bottom: 25px;
+  inset: 7px;
+  border: 1px solid #ffffff20;
+  border-radius: 5px;
+  pointer-events: none;
 }
 
-.identity h2 {
-  margin: 0;
-  font-size: 27px;
-  font-weight: 400;
-  letter-spacing: 6px;
-}
-
-.identity p {
-  color: #aaa;
-  font-size: 10px;
-  letter-spacing: 2px;
-}
-
-.portrait-tag {
+.portrait-header {
   position: absolute;
-  top: 24px;
-  left: 25px;
+  top: 17px;
+  left: 17px;
+  right: 17px;
+  display: flex;
+  justify-content: space-between;
   font-family: monospace;
   font-size: 10px;
-  color: #aaa;
-  letter-spacing: 2px;
-}
-
-/* CONVERSATION */
-
-.conversation {
-  padding: 18px;
-}
-
-.subtitle {
-  min-height: 50px;
-  text-align: center;
-  font-size: 16px;
-  color: #b9b9b9;
-  padding: 10px;
+  letter-spacing: 1px;
 }
 
 .waveform {
-  height: 55px;
+  position: absolute;
+  bottom: 15px;
+  left: 12%;
+  right: 12%;
+  height: 35px;
   display: flex;
-  align-items: center;
   justify-content: center;
+  align-items: center;
   gap: 3px;
-  overflow: hidden;
 }
 
 .waveform span {
   width: 2px;
-  height: 3px;
+  height: 2px;
   background: var(--red);
-  opacity: .7;
+  box-shadow: 0 0 5px #d3233066;
 }
+
+/* CONVERSATION */
 
 .controls {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 12px;
+  margin: 14px 0;
 }
 
-.controls input {
-  flex: 1;
-  min-width: 0;
-  background: #08090b;
-  border: 1px solid #303236;
-  padding: 14px;
-  color: white;
-  outline: none;
-}
-
-.controls button {
-  background: #191b1e;
-  color: #ccc;
-  border: 1px solid #454545;
-  padding: 13px;
-}
-
-.controls button:hover {
-  border-color: var(--red);
-}
-
-.microphone {
-  width: 48px;
-  height: 48px;
+.mic {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
+  border: 1px solid var(--red);
+  background: #14090c;
   display: grid;
   place-items: center;
 }
 
-.microphone svg {
-  width: 22px;
-  height: 22px;
-  stroke: #b6b6b6;
-  fill: none;
-  stroke-width: 1.5;
+.input-box {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
 }
 
-/* RIGHT PANELS */
+.input-box input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  padding: 13px;
+  font-size: 14px;
+}
 
-.right {
+.send {
+  border: none;
+  background: transparent;
+  color: var(--red);
+  padding: 10px;
+}
+
+svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#notice {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  min-height: 14px;
+  margin-bottom: 10px;
+}
+
+/* APPLICATION GRID */
+
+.modules {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.tile {
+  position: relative;
+  min-height: 77px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: linear-gradient(
+    145deg, #11171c, #070a0d
+  );
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+
+.tile svg {
+  width: 27px;
+  height: 27px;
+}
+
+.tile::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 24px;
+  height: 1px;
+  background: #812129;
+}
+
+.tile.active {
+  border-color: var(--red);
+  background: linear-gradient(
+    145deg, #251014, #090b0e
+  );
+}
+
+.tile:active {
+  background: #281317;
+}
+
+/* INFORMATION PANELS */
+
+.dashboard {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.panel {
+  min-width: 0;
+  background: linear-gradient(
+    145deg, #0d1216, #07090c
+  );
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 11px;
+}
+
+.panel h2 {
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--red);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 1px;
 }
 
 .status-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 13px;
-  font-size: 10px;
-  border-bottom: 1px solid #ffffff09;
-  letter-spacing: .5px;
+  gap: 5px;
+  padding: 8px 0;
+  border-top: 1px solid #ffffff0b;
+  font-size: 9px;
 }
 
-.status-value {
-  color: #777c83;
-  text-align: right;
+.status {
+  color: var(--muted);
+  font-family: monospace;
+  font-size: 8px;
 }
 
 .empty {
-  padding: 18px 13px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.7;
-  color: #777c83;
-}
-
-.technical {
-  padding: 15px;
-  font-family: monospace;
-  color: #73777c;
-  font-size: 10px;
-  line-height: 1.9;
-}
-
-/* SECONDARY SCREENS */
-
-.module {
-  display: none;
-  flex: 1;
-  min-height: 350px;
-}
-
-.module h2 {
-  margin: 25px;
-  font-size: 20px;
-  font-weight: normal;
-  letter-spacing: 3px;
-}
-
-.module p {
-  margin: 25px;
   color: var(--muted);
+}
+
+.activity {
+  min-height: 110px;
+}
+
+.system-info {
+  font-family: monospace;
+  font-size: 10px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+/* MODULE VIEW */
+
+.module-view {
+  display: none;
+  min-height: 180px;
+  margin-top: 14px;
+}
+
+.module-view h2 {
+  font-size: 15px;
+  letter-spacing: 2px;
+}
+
+.module-view p {
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.8;
+  color: var(--muted);
 }
 
 /* FOOTER */
 
 .footer {
-  border-top: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 15px;
+  gap: 5px;
+  margin-top: 14px;
+  padding: 14px 5px;
+  border-top: 1px solid var(--border);
   font-family: monospace;
-  font-size: 9px;
-  letter-spacing: 1px;
-  color: #686b70;
+  font-size: 8px;
+  letter-spacing: .5px;
+  color: var(--muted);
 }
 
-/* MOBILE */
-
-@media (max-width: 950px) {
-  .workspace {
-    grid-template-columns: 145px minmax(0, 1fr) 190px;
-    gap: 8px;
-    padding: 8px;
-  }
-
-  .navigation button {
-    font-size: 10px;
-    padding: 14px 10px;
-  }
-
-  .portrait {
-    min-height: 260px;
-  }
+.red {
+  color: var(--red);
 }
 
-@media (orientation: portrait) and (max-width: 700px) {
-  .workspace {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .wayne,
-  .sidebar-bottom {
-    display: none;
-  }
-
-  .navigation {
-    display: flex;
-    overflow-x: auto;
-    padding: 0;
-  }
-
-  .navigation button {
-    width: auto;
-    flex-shrink: 0;
-    border-left: none;
-    border-bottom: 2px solid transparent;
-  }
-
-  .navigation button.active {
-    border-bottom-color: var(--red);
-  }
-
-  .portrait {
-    min-height: 420px;
-  }
-
-  .right {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .header {
-    padding: 12px;
-  }
-
+@media (max-width: 360px) {
   .brand h1 {
-    font-size: 20px;
-    letter-spacing: 4px;
+    font-size: 18px;
   }
 
-  .brand p {
-    font-size: 7px;
-    letter-spacing: 1px;
+  .portrait {
+    height: 270px;
+  }
+
+  .status-row {
+    font-size: 8px;
   }
 }
 
@@ -471,318 +406,341 @@ button {
 
 <body>
 
-<div class="system">
+<!-- ICON LIBRARY -->
+
+<svg xmlns="http://www.w3.org/2000/svg"
+style="display:none">
+
+  <symbol id="i-chat" viewBox="0 0 24 24">
+    <path d="M21 4H3v14h5v4l5-4h8z"/>
+    <path d="M7 11h1m4 0h1m4 0h1"/>
+  </symbol>
+
+  <symbol id="i-memory" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="5" rx="9" ry="3"/>
+    <path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>
+  </symbol>
+
+  <symbol id="i-thoughts" viewBox="0 0 24 24">
+    <path d="M12 4C7 0 3 5 5 9c-5 3-3 9 1 9 0 5 6 5 6 1V4zm0 0c5-4 9 1 7 5 5 3 3 9-1 9 0 5-6 5-6 1"/>
+    <path d="M5 9l3 2m11-2l-3 2M6 18l2-3m10 3l-2-3"/>
+  </symbol>
+
+  <symbol id="i-activity" viewBox="0 0 24 24">
+    <path d="M1 12h5l3-9 5 18 3-9h6"/>
+  </symbol>
+
+  <symbol id="i-book" viewBox="0 0 24 24">
+    <path d="M12 5C8 2 4 2 1 4v16c4-2 8-2 11 1 3-3 7-3 11-1V4c-3-2-7-2-11 1v16"/>
+  </symbol>
+
+  <symbol id="i-tools" viewBox="0 0 24 24">
+    <path d="M14 6l4-4 4 4-4 4-4-1L4 22l-3-3L12 8z"/>
+    <path d="M3 3l4 1 14 15-2 2L4 7z"/>
+  </symbol>
+
+  <symbol id="i-operations" viewBox="0 0 24 24">
+    <rect x="3" y="4" width="18" height="17" rx="2"/>
+    <path d="M7 2v4m10-4v4M3 9h18m-14 5h10m-10 3h6"/>
+  </symbol>
+
+  <symbol id="i-folder" viewBox="0 0 24 24">
+    <path d="M2 5h8l3 3h9v13H2z"/>
+  </symbol>
+
+  <symbol id="i-settings" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4"/>
+    <path d="M9 2h6l1 4 4 1 2 5-3 3v4l-5 3-3-3-4 1-4-4 2-4-2-4 5-2z"/>
+  </symbol>
+
+  <symbol id="i-mic" viewBox="0 0 24 24">
+    <rect x="9" y="2" width="6" height="13" rx="3"/>
+    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>
+  </symbol>
+
+  <symbol id="i-send" viewBox="0 0 24 24">
+    <path d="M2 10L22 2l-8 20-4-8zM10 14L22 2"/>
+  </symbol>
+
+</svg>
+
+<main class="app">
 
 <header class="header">
 
-  <div class="brand">
-    <h1>A.L.F.R.E.D.</h1>
-    <p>PERSONAL INTELLIGENCE SYSTEM</p>
+  <div class="wayne">
+    <div class="logo">W</div>
+    <div class="company">WAYNE<br>ENTERPRISES</div>
   </div>
 
-  <div class="header-right">
-    <div id="clock">00:00:00</div>
-    <div class="preview-label">INTERFACE PREVIEW</div>
+  <div class="brand">
+    <h1>A.L.F.R.E.D.</h1>
+    <p>EXECUTIVE INTELLIGENCE SYSTEM</p>
+  </div>
+
+  <div class="clock">
+    <div id="clock"></div>
+    <div id="date"></div>
   </div>
 
 </header>
 
-<div class="workspace">
+<section id="home">
 
-  <aside class="sidebar panel">
+  <div class="portrait">
+    <img src="./alfred.jpg" alt="Alfred">
+    <div class="shade"></div>
+    <div class="frame"></div>
 
-    <div class="wayne">
-      <div class="wayne-symbol">WE</div>
-      <div class="wayne-name">WAYNE ENTERPRISES</div>
+    <div class="portrait-header">
+      <span>ALFRED</span>
+      <span>BUILD 55</span>
     </div>
 
-    <nav class="navigation">
+    <div class="waveform" id="waveform"></div>
+  </div>
 
-      <button class="active" data-page="alfred">
-        01 / ALFRED
+  <div class="controls">
+
+    <button class="mic" id="mic"
+      aria-label="Microphone">
+      <svg><use href="#i-mic"/></svg>
+    </button>
+
+    <div class="input-box">
+      <input id="message"
+        placeholder="Speak to Alfred..."
+        autocomplete="off">
+
+      <button class="send" id="send"
+        aria-label="Send message">
+        <svg><use href="#i-send"/></svg>
       </button>
-
-      <button data-page="memory">
-        02 / MEMORY
-      </button>
-
-      <button data-page="thoughts">
-        03 / THOUGHTS
-      </button>
-
-      <button data-page="activity">
-        04 / ACTIVITY
-      </button>
-
-      <button data-page="knowledge">
-        05 / KNOWLEDGE
-      </button>
-
-      <button data-page="tools">
-        06 / TOOLS
-      </button>
-
-      <button data-page="settings">
-        07 / SETTINGS
-      </button>
-
-    </nav>
-
-    <div class="sidebar-bottom">
-      WAYNE SYSTEMS<br>
-      ALFRED PROJECT<br>
-      BUILD 55
     </div>
 
-  </aside>
+  </div>
 
-  <main class="main">
+  <div id="notice" role="status"></div>
 
-    <section class="portrait panel" id="portrait">
+</section>
 
-      <img src="./alfred.jpg" alt="Alfred portrait">
+<nav class="modules">
 
-      <div class="portrait-shade"></div>
-      <div class="portrait-frame"></div>
+  <button class="tile active" data-page="alfred">
+    <svg><use href="#i-chat"/></svg>
+    ALFRED
+  </button>
 
-      <div class="portrait-tag">
-        A.L.F.R.E.D. / 001
-      </div>
+  <button class="tile" data-page="memory">
+    <svg><use href="#i-memory"/></svg>
+    MEMORY
+  </button>
 
-      <div class="identity">
-        <h2>ALFRED</h2>
-        <p>PERSONAL INTELLIGENCE</p>
-      </div>
+  <button class="tile" data-page="thoughts">
+    <svg><use href="#i-thoughts"/></svg>
+    THOUGHTS
+  </button>
 
-    </section>
+  <button class="tile" data-page="activity">
+    <svg><use href="#i-activity"/></svg>
+    ACTIVITY
+  </button>
 
-    <section class="conversation panel" id="conversation">
+  <button class="tile" data-page="knowledge">
+    <svg><use href="#i-book"/></svg>
+    KNOWLEDGE
+  </button>
 
-      <div class="subtitle" id="subtitle">
-        Conversation interface
-      </div>
+  <button class="tile" data-page="tools">
+    <svg><use href="#i-tools"/></svg>
+    TOOLS
+  </button>
 
-      <div class="waveform" id="waveform"></div>
+  <button class="tile" data-page="operations">
+    <svg><use href="#i-operations"/></svg>
+    OPERATIONS
+  </button>
 
-      <div class="controls">
+  <button class="tile" data-page="archives">
+    <svg><use href="#i-folder"/></svg>
+    ARCHIVES
+  </button>
 
-        <button class="microphone" id="microphone"
-          aria-label="Microphone preview">
+  <button class="tile" data-page="settings">
+    <svg><use href="#i-settings"/></svg>
+    SETTINGS
+  </button>
 
-          <svg viewBox="0 0 24 24">
-            <rect x="9" y="2" width="6" height="13" rx="3"/>
-            <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
-            <path d="M12 19v3M8 22h8"/>
-          </svg>
+</nav>
 
-        </button>
+<section class="panel module-view" id="module">
+  <h2 id="module-title"></h2>
+  <p id="module-description"></p>
+</section>
 
-        <input
-          id="message"
-          type="text"
-          placeholder="Speak to Alfred..."
-          autocomplete="off"
-        >
+<section class="dashboard" id="dashboard">
 
-        <button id="send">SEND</button>
+  <div class="panel">
+    <h2>SYSTEM STATUS</h2>
 
-      </div>
+    <div class="status-row">
+      INTELLIGENCE
+      <span class="status">UNLINKED</span>
+    </div>
 
-    </section>
+    <div class="status-row">
+      MEMORY
+      <span class="status">UNLINKED</span>
+    </div>
 
-    <section class="module panel" id="module">
-      <div class="panel-title">ALFRED / MODULE</div>
-      <h2 id="module-title"></h2>
-      <p id="module-description"></p>
-    </section>
+    <div class="status-row">
+      VOICE ENGINE
+      <span class="status">UNLINKED</span>
+    </div>
 
-  </main>
+    <div class="status-row">
+      COGNITIVE CORE
+      <span class="status">UNLINKED</span>
+    </div>
 
-  <aside class="right">
+    <div class="status-row">
+      MICROPHONE
+      <span class="status">OFF</span>
+    </div>
 
-    <section class="panel">
+  </div>
 
-      <div class="panel-title">SYSTEM STATUS</div>
+  <div class="panel">
+    <h2>CURRENT OBJECTIVES</h2>
+    <div class="empty">
+      No objectives loaded.
+    </div>
+  </div>
 
-      <div class="status-row">
-        INTELLIGENCE
-        <span class="status-value">NOT CONNECTED</span>
-      </div>
+  <div class="panel activity">
+    <h2>RECENT ACTIVITY</h2>
+    <div class="empty">
+      No activity loaded.
+    </div>
+  </div>
 
-      <div class="status-row">
-        MEMORY
-        <span class="status-value">NOT CONNECTED</span>
-      </div>
+  <div class="panel">
+    <h2>SYSTEM INFORMATION</h2>
+    <div class="system-info">
+      ARCH / ALFRED<br>
+      BUILD / 55<br>
+      DISPLAY / PORTRAIT<br>
+      MODE / PREVIEW
+    </div>
+  </div>
 
-      <div class="status-row">
-        VOICE ENGINE
-        <span class="status-value">NOT CONNECTED</span>
-      </div>
-
-      <div class="status-row">
-        COGNITIVE CORE
-        <span class="status-value">NOT CONNECTED</span>
-      </div>
-
-      <div class="status-row">
-        MICROPHONE
-        <span class="status-value">OFF</span>
-      </div>
-
-    </section>
-
-    <section class="panel">
-      <div class="panel-title">RECENT ACTIVITY</div>
-      <div class="empty">
-        Activity will appear here when the
-        cognitive engine is connected.
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-title">CURRENT OBJECTIVES</div>
-      <div class="empty">
-        No objectives loaded.
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-title">SYSTEM INFORMATION</div>
-
-      <div class="technical">
-        ARCHITECTURE / ALFRED<br>
-        INTERFACE / BUILD 55<br>
-        DISPLAY / ADAPTIVE<br>
-        MODE / PREVIEW<br>
-        <span id="date"></span>
-      </div>
-
-    </section>
-
-  </aside>
-
-</div>
+</section>
 
 <footer class="footer">
   <span>WAYNE ENTERPRISES</span>
-  <span>ALFRED // BUILD 55</span>
-  <span>VISUAL PREVIEW</span>
+  <span>ALFRED <b class="red">//</b> 55</span>
+  <span>PREVIEW</span>
 </footer>
 
-</div>
+</main>
 
 <script>
 
 "use strict";
 
-/* LIVE CLOCK */
+const $ = id => document.getElementById(id);
+
+/* CLOCK */
 
 function updateClock() {
   const now = new Date();
 
-  document.getElementById("clock").textContent =
+  $("clock").textContent =
     now.toLocaleTimeString("en-GB");
 
-  document.getElementById("date").textContent =
-    now.toLocaleDateString("en-GB");
+  $("date").textContent =
+    now.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short"
+    }).toUpperCase();
 }
 
 updateClock();
 setInterval(updateClock, 1000);
 
-/* WAVEFORM */
+/* IDLE WAVEFORM */
 
-const waveform =
-  document.getElementById("waveform");
-
-for (let i = 0; i < 65; i++) {
-  const bar = document.createElement("span");
-  waveform.appendChild(bar);
+for (let i = 0; i < 55; i++) {
+  $("waveform").appendChild(
+    document.createElement("span")
+  );
 }
 
-/* NAVIGATION */
+/* APPLICATION NAVIGATION */
 
 const descriptions = {
-
-  memory:
-    "Conversation history, personal preferences and retained information.",
-
-  thoughts:
-    "Scheduled reflections and ideas generated by Alfred's cognitive core.",
-
-  activity:
-    "Background processing, completed tasks and system activity.",
-
-  knowledge:
-    "Stored information, research and reference material.",
-
-  tools:
-    "Personal productivity, calculations, research and technical utilities.",
-
-  settings:
-    "Voice configuration, personality, microphone permissions and diagnostics."
-
+  memory: "Conversation history and retained information.",
+  thoughts: "Generated reflections and ideas.",
+  activity: "Background tasks and system activity.",
+  knowledge: "Research and reference material.",
+  tools: "Calculations and personal utilities.",
+  operations: "Personal projects, schedules and planning.",
+  archives: "Saved documents and records.",
+  settings: "Voice, personality, privacy and system preferences."
 };
 
-document.querySelectorAll("[data-page]")
-  .forEach(button => {
+document.querySelectorAll(".tile")
+.forEach(button => {
 
-    button.addEventListener("click", () => {
+  button.addEventListener("click", () => {
 
-      document.querySelectorAll("[data-page]")
-        .forEach(item =>
-          item.classList.remove("active")
-        );
+    document.querySelectorAll(".tile")
+    .forEach(tile => tile.classList.remove("active"));
 
-      button.classList.add("active");
+    button.classList.add("active");
 
-      const page = button.dataset.page;
-      const home = page === "alfred";
+    const page = button.dataset.page;
+    const home = page === "alfred";
 
-      document.getElementById("portrait")
-        .style.display = home ? "block" : "none";
+    $("home").style.display =
+      home ? "block" : "none";
 
-      document.getElementById("conversation")
-        .style.display = home ? "block" : "none";
+    $("dashboard").style.display =
+      home ? "grid" : "none";
 
-      document.getElementById("module")
-        .style.display = home ? "none" : "block";
+    $("module").style.display =
+      home ? "none" : "block";
 
-      if (!home) {
+    if (!home) {
+      $("module-title").textContent =
+        page.toUpperCase();
 
-        document.getElementById("module-title")
-          .textContent = page.toUpperCase();
-
-        document.getElementById("module-description")
-          .textContent =
-            descriptions[page] +
-            " This module is not connected yet.";
-
-      }
-
-    });
+      $("module-description").textContent =
+        descriptions[page] +
+        " Connection pending.";
+    }
 
   });
+
+});
 
 /* PREVIEW CONTROLS */
 
-document.getElementById("microphone")
-  .addEventListener("click", () => {
+$("mic").addEventListener("click", () => {
+  $("notice").textContent =
+    "Microphone not connected in preview.";
+});
 
-    document.getElementById("subtitle")
-      .textContent =
-        "Microphone connection is not enabled in this preview.";
+function sendMessage() {
+  $("notice").textContent =
+    "Conversation engine not connected in preview.";
+}
 
-  });
+$("send").addEventListener("click", sendMessage);
 
-document.getElementById("send")
-  .addEventListener("click", () => {
-
-    document.getElementById("subtitle")
-      .textContent =
-        "Conversation engine is not connected in this preview.";
-
-  });
+$("message").addEventListener("keydown", event => {
+  if (event.key === "Enter") sendMessage();
+});
 
 </script>
 
