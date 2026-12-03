@@ -138,3 +138,11 @@ export async function think(message, env) {
     timestamp: new Date().toISOString()
   };
 }
+
+export async function streamThink(message,env){
+ const [stored,state]=await Promise.all([env.MEMORY.get("alfred-conversations","json"),env.MEMORY.get("alfred-state","json")]);
+ const history=Array.isArray(stored)?stored:[];
+ const upstream=await env.AI.run(MODEL,{messages:[{role:"system",content:PERSONALITY+"\nContext: "+JSON.stringify({time:new Date().toISOString(),goals:state?.goals||[]})},...history.slice(-12),{role:"user",content:message}],max_tokens:200,temperature:0.7,stream:true});
+ const encoder=new TextEncoder(),decoder=new TextDecoder();
+ return new ReadableStream({async start(controller){let pending="",reply="";const reader=upstream.getReader();try{while(true){const {done,value}=await reader.read();if(done)break;pending+=decoder.decode(value,{stream:true});const lines=pending.split("\n");pending=lines.pop();for(const line of lines){if(!line.startsWith("data:"))continue;const raw=line.slice(5).trim();if(raw==="[DONE]")continue;let obj;try{obj=JSON.parse(raw)}catch{continue}const delta=obj.response||obj.choices?.[0]?.delta?.content;if(typeof delta==="string"){reply+=delta;controller.enqueue(encoder.encode(JSON.stringify({delta})+"\n"))}}}if(!reply.trim())throw Error("Empty AI response");await env.MEMORY.put("alfred-conversations",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-100)));controller.enqueue(encoder.encode(JSON.stringify({done:true})+"\n"));controller.close()}catch(e){controller.error(e)}finally{reader.releaseLock()}}});
+}
