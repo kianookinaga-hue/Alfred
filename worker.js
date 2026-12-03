@@ -46,7 +46,10 @@ export default {
           const audio=new Uint8Array(await request.arrayBuffer());
           if(audio.length<44||audio.length>1100000||String.fromCharCode(...audio.slice(0,4))!=="RIFF") return Response.json({error:"Invalid WAV audio"},{status:400,headers});
           const result=await env.AI.run("@cf/openai/whisper",{audio:Array.from(audio)});
-          return Response.json({text:result.text||""},{headers});
+          const segments=Array.isArray(result.segments)?result.segments:[];
+          const reliable=segments.filter(s=>!(s.no_speech_prob>0.6)&&!(s.avg_logprob< -1.2));
+          const transcript=segments.length?reliable.map(s=>s.text||"").join(" ").trim():String(result.text||"").trim();
+          return Response.json({text:transcript},{headers});
         }
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
@@ -299,7 +302,7 @@ Do not claim to be human or conscious.
 
 CONVERSATION:
 
-Hold natural, meaningful conversations.
+Hold natural, meaningful conversations. Prioritize the latest user message over history. If the latest message is unclear, incomplete, or appears mistranscribed, ask a short clarification instead of inventing a topic. Do not continue an unrelated earlier topic.
 
 Understand context, humour, frustration,
 sadness, excitement and uncertainty.
@@ -570,7 +573,7 @@ Both interfaces share this intelligence. Only claim application actions when con
                 : "")
             },
 
-            ...conversation,
+            ...conversation.slice(-6),
 
             {
               role: "user",
@@ -581,7 +584,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           max_tokens: 350,
 
-          temperature: 0.45
+          temperature: 0.2
 
         }
 
