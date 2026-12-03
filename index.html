@@ -1,728 +1,742 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#050709">
+<title>ALFRED</title>
 
-  <meta name="viewport"
-    content="width=device-width, initial-scale=1.0">
+<style>
+:root {
+  --bg: #050709;
+  --panel: #0b1014;
+  --border: #343d44;
+  --red: #d32330;
+  --text: #dce0e4;
+  --muted: #828b94;
+}
 
-  <title>Pocket Voice — Voice Studio</title>
+* {
+  box-sizing: border-box;
+}
 
-  <meta name="description"
-    content="Record or upload audio and generate speech locally using ONNX Runtime.">
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Arial, sans-serif;
+}
 
-  <meta name="theme-color" content="#050504">
-  <meta name="author" content="Hemanth HM">
-  <meta name="robots" content="noindex, nofollow">
+button, input {
+  font: inherit;
+}
 
-  <link rel="icon"
-    type="image/svg+xml"
-    href="./favicon.svg">
+button {
+  cursor: pointer;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
 
-  <link rel="apple-touch-icon"
-    href="./og-image.png">
+.app {
+  max-width: 600px;
+  margin: auto;
+  padding: 12px;
+  padding-top: max(12px, env(safe-area-inset-top));
+}
 
-  <link rel="preconnect"
-    href="https://fonts.googleapis.com">
+/* HEADER */
 
-  <link rel="preconnect"
-    href="https://fonts.gstatic.com"
-    crossorigin>
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
 
-  <link rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=Albert+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Alumni+Sans:wght@100;300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+.wayne {
+  text-align: center;
+  min-width: 58px;
+}
 
-  <link rel="stylesheet"
-    href="style.css?v=49">
+.logo {
+  font-family: Georgia, serif;
+  font-size: 38px;
+  line-height: 1;
+}
 
+.company {
+  font-size: 7px;
+  letter-spacing: 2px;
+  line-height: 1.5;
+}
+
+.brand {
+  text-align: center;
+  flex: 1;
+}
+
+.brand h1 {
+  font-size: 23px;
+  font-weight: 400;
+  letter-spacing: 4px;
+  margin: 0;
+}
+
+.brand p {
+  font-size: 7px;
+  letter-spacing: 1.4px;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+
+.clock {
+  font-family: monospace;
+  font-size: 12px;
+  text-align: right;
+}
+
+#date {
+  font-size: 8px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+/* ALFRED PORTRAIT */
+
+.portrait {
+  position: relative;
+  margin-top: 14px;
+  height: 310px;
+  border: 1px solid #596168;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #080c10;
+}
+
+.portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+}
+
+.shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    transparent 55%,
+    #050709e8 100%
+  );
+  pointer-events: none;
+}
+
+.frame {
+  position: absolute;
+  inset: 7px;
+  border: 1px solid #ffffff20;
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+.portrait-header {
+  position: absolute;
+  top: 17px;
+  left: 17px;
+  right: 17px;
+  display: flex;
+  justify-content: space-between;
+  font-family: monospace;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+
+.waveform {
+  position: absolute;
+  bottom: 15px;
+  left: 12%;
+  right: 12%;
+  height: 35px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+}
+
+.waveform span {
+  width: 2px;
+  height: 2px;
+  background: var(--red);
+  box-shadow: 0 0 5px #d3233066;
+}
+
+/* CONVERSATION */
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.mic {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--red);
+  background: #14090c;
+  display: grid;
+  place-items: center;
+}
+
+.input-box {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.input-box input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  padding: 13px;
+  font-size: 14px;
+}
+
+.send {
+  border: none;
+  background: transparent;
+  color: var(--red);
+  padding: 10px;
+}
+
+svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#notice {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  min-height: 14px;
+  margin-bottom: 10px;
+}
+
+/* APPLICATION GRID */
+
+.modules {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+}
+
+.tile {
+  position: relative;
+  min-height: 77px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: linear-gradient(
+    145deg, #11171c, #070a0d
+  );
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+
+.tile svg {
+  width: 27px;
+  height: 27px;
+}
+
+.tile::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 24px;
+  height: 1px;
+  background: #812129;
+}
+
+.tile.active {
+  border-color: var(--red);
+  background: linear-gradient(
+    145deg, #251014, #090b0e
+  );
+}
+
+.tile:active {
+  background: #281317;
+}
+
+/* INFORMATION PANELS */
+
+.dashboard {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.panel {
+  min-width: 0;
+  background: linear-gradient(
+    145deg, #0d1216, #07090c
+  );
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 11px;
+}
+
+.panel h2 {
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--red);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 1px;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 8px 0;
+  border-top: 1px solid #ffffff0b;
+  font-size: 9px;
+}
+
+.status {
+  color: var(--muted);
+  font-family: monospace;
+  font-size: 8px;
+}
+
+.empty {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.activity {
+  min-height: 110px;
+}
+
+.system-info {
+  font-family: monospace;
+  font-size: 10px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+/* MODULE VIEW */
+
+.module-view {
+  display: none;
+  min-height: 180px;
+  margin-top: 14px;
+}
+
+.module-view h2 {
+  font-size: 15px;
+  letter-spacing: 2px;
+}
+
+.module-view p {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+/* FOOTER */
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  margin-top: 14px;
+  padding: 14px 5px;
+  border-top: 1px solid var(--border);
+  font-family: monospace;
+  font-size: 8px;
+  letter-spacing: .5px;
+  color: var(--muted);
+}
+
+.red {
+  color: var(--red);
+}
+
+@media (max-width: 360px) {
+  .brand h1 {
+    font-size: 18px;
+  }
+
+  .portrait {
+    height: 270px;
+  }
+
+  .status-row {
+    font-size: 8px;
+  }
+}
+
+ 
+.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
+</style>
 </head>
 
 <body>
 
-<div class="grain" aria-hidden="true"></div>
+<!-- ICON LIBRARY -->
 
-<!-- HERO -->
+<svg xmlns="http://www.w3.org/2000/svg"
+style="display:none">
 
-<section class="hero" id="hero">
+  <symbol id="i-chat" viewBox="0 0 24 24">
+    <path d="M21 4H3v14h5v4l5-4h8z"/>
+    <path d="M7 11h1m4 0h1m4 0h1"/>
+  </symbol>
 
-  <span class="hero__eyebrow">
-    ONNX Runtime · Local Speech Engine
-  </span>
+  <symbol id="i-memory" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="5" rx="9" ry="3"/>
+    <path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>
+  </symbol>
 
-  <h1 class="hero__title">
-    Voice cloning.<br>
-    <em>In your browser.</em>
-  </h1>
+  <symbol id="i-thoughts" viewBox="0 0 24 24">
+    <path d="M12 4C7 0 3 5 5 9c-5 3-3 9 1 9 0 5 6 5 6 1V4zm0 0c5-4 9 1 7 5 5 3 3 9-1 9 0 5-6 5-6 1"/>
+    <path d="M5 9l3 2m11-2l-3 2M6 18l2-3m10 3l-2-3"/>
+  </symbol>
 
-  <p class="hero__subtitle">
-    Record or upload an authorized voice sample,
-    enter text, and generate speech.
-    <br>
-    Speech inference runs locally using ONNX
-    and WebAssembly. No speech API key required.
-  </p>
+  <symbol id="i-activity" viewBox="0 0 24 24">
+    <path d="M1 12h5l3-9 5 18 3-9h6"/>
+  </symbol>
 
-  <div class="hero__actions">
+  <symbol id="i-book" viewBox="0 0 24 24">
+    <path d="M12 5C8 2 4 2 1 4v16c4-2 8-2 11 1 3-3 7-3 11-1V4c-3-2-7-2-11 1v16"/>
+  </symbol>
 
-    <a href="#app" class="btn-primary">
-      Open Voice Studio
+  <symbol id="i-tools" viewBox="0 0 24 24">
+    <path d="M14 6l4-4 4 4-4 4-4-1L4 22l-3-3L12 8z"/>
+    <path d="M3 3l4 1 14 15-2 2L4 7z"/>
+  </symbol>
 
-      <svg viewBox="0 0 16 8"
-        width="16"
-        height="8"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5">
+  <symbol id="i-operations" viewBox="0 0 24 24">
+    <rect x="3" y="4" width="18" height="17" rx="2"/>
+    <path d="M7 2v4m10-4v4M3 9h18m-14 5h10m-10 3h6"/>
+  </symbol>
 
-        <path d="M0 4h14M10 0l4 4-4 4"/>
+  <symbol id="i-folder" viewBox="0 0 24 24">
+    <path d="M2 5h8l3 3h9v13H2z"/>
+  </symbol>
 
-      </svg>
-    </a>
+  <symbol id="i-settings" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4"/>
+    <path d="M9 2h6l1 4 4 1 2 5-3 3v4l-5 3-3-3-4 1-4-4 2-4-2-4 5-2z"/>
+  </symbol>
+
+  <symbol id="i-mic" viewBox="0 0 24 24">
+    <rect x="9" y="2" width="6" height="13" rx="3"/>
+    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>
+  </symbol>
+
+  <symbol id="i-send" viewBox="0 0 24 24">
+    <path d="M2 10L22 2l-8 20-4-8zM10 14L22 2"/>
+  </symbol>
+
+</svg>
+
+<main class="app">
+
+<header class="header">
+
+  <div class="wayne">
+    <div class="logo">W</div>
+    <div class="company">WAYNE<br>ENTERPRISES</div>
+  </div>
+
+  <div class="brand">
+    <h1>A.L.F.R.E.D.</h1>
+    <p>EXECUTIVE INTELLIGENCE SYSTEM</p>
+  </div>
+
+  <div class="clock">
+    <div id="clock"></div>
+    <div id="date"></div>
+  </div>
+
+</header>
+
+<section id="home">
+
+  <div class="portrait">
+    <img src="./alfred.jpg" alt="Alfred" onerror="this.hidden=true;document.getElementById('portrait-fallback').hidden=false"><div id="portrait-fallback" hidden style="position:absolute;inset:0;text-align:center;padding-top:20%;color:#828b94">PORTRAIT ASSET NOT INSTALLED</div>
+    <div class="shade"></div>
+    <div class="frame"></div>
+
+    <div class="portrait-header">
+      <span>ALFRED</span>
+      <span>BUILD 55</span>
+    </div>
+
+    <div class="waveform" id="waveform"></div>
+  </div>
+
+  <div class="controls">
+
+    <button class="mic" id="mic"
+      aria-label="Microphone">
+      <svg><use href="#i-mic"/></svg>
+    </button>
+
+    <div class="input-box">
+      <input id="message"
+        placeholder="Speak to Alfred..."
+        autocomplete="off">
+
+      <button class="send" id="send"
+        aria-label="Send message">
+        <svg><use href="#i-send"/></svg>
+      </button>
+    </div>
 
   </div>
 
-  <div class="hero__features">
+  <div id="notice" role="status"></div>
 
-    <div class="hero-feature">
+</section>
 
-      <svg class="hero-feature__icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5">
+<nav class="modules">
 
-        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-        <line x1="12" y1="19" x2="12" y2="23"/>
+  <button class="tile active" data-page="alfred">
+    <svg><use href="#i-chat"/></svg>
+    ALFRED
+  </button>
 
-      </svg>
+  <button class="tile" data-page="memory">
+    <svg><use href="#i-memory"/></svg>
+    MEMORY
+  </button>
 
-      <h2 class="hero-feature__title">
-        Voice Cloning
-      </h2>
+  <button class="tile" data-page="thoughts">
+    <svg><use href="#i-thoughts"/></svg>
+    THOUGHTS
+  </button>
 
-      <p class="hero-feature__desc">
-        Record from your microphone or upload
-        an existing audio recording.
-      </p>
+  <button class="tile" data-page="activity">
+    <svg><use href="#i-activity"/></svg>
+    ACTIVITY
+  </button>
 
+  <button class="tile" data-page="knowledge">
+    <svg><use href="#i-book"/></svg>
+    KNOWLEDGE
+  </button>
+
+  <button class="tile" data-page="tools">
+    <svg><use href="#i-tools"/></svg>
+    TOOLS
+  </button>
+
+  <button class="tile" data-page="operations">
+    <svg><use href="#i-operations"/></svg>
+    OPERATIONS
+  </button>
+
+  <button class="tile" data-page="archives">
+    <svg><use href="#i-folder"/></svg>
+    ARCHIVES
+  </button>
+
+  <button class="tile" data-page="settings">
+    <svg><use href="#i-settings"/></svg>
+    SETTINGS
+  </button>
+
+</nav>
+
+<section class="panel module-view" id="module">
+  <h2 id="module-title"></h2>
+  <p id="module-description"></p>
+</section>
+
+<section class="dashboard" id="dashboard">
+
+  <div class="panel">
+    <h2>SYSTEM STATUS</h2>
+
+    <div class="status-row">
+      INTELLIGENCE
+      <span class="status">UNLINKED</span>
     </div>
 
-    <div class="hero-feature">
-
-      <svg class="hero-feature__icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5">
-
-        <rect x="2" y="3" width="20" height="14" rx="2"/>
-        <line x1="8" y1="21" x2="16" y2="21"/>
-        <line x1="12" y1="17" x2="12" y2="21"/>
-
-      </svg>
-
-      <h2 class="hero-feature__title">
-        Local Inference
-      </h2>
-
-      <p class="hero-feature__desc">
-        Models are downloaded through the model
-        gateway. Speech generation runs on your device.
-      </p>
-
+    <div class="status-row">
+      MEMORY
+      <span class="status">UNLINKED</span>
     </div>
 
-    <div class="hero-feature">
-
-      <svg class="hero-feature__icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5">
-
-        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-
-      </svg>
-
-      <h2 class="hero-feature__title">
-        Streaming Audio
-      </h2>
-
-      <p class="hero-feature__desc">
-        Generate speech, save voice profiles,
-        and download generated recordings.
-      </p>
-
+    <div class="status-row">
+      VOICE ENGINE
+      <span class="status">UNLINKED</span>
     </div>
 
+    <div class="status-row">
+      COGNITIVE CORE
+      <span class="status">UNLINKED</span>
+    </div>
+
+    <div class="status-row">
+      MICROPHONE
+      <span class="status">OFF</span>
+    </div>
+
+  </div>
+
+  <div class="panel">
+    <h2>CURRENT OBJECTIVES</h2>
+    <div class="empty">
+      No objectives loaded.
+    </div>
+  </div>
+
+  <div class="panel activity">
+    <h2>RECENT ACTIVITY</h2>
+    <div class="empty">
+      No activity loaded.
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>SYSTEM INFORMATION</h2>
+    <div class="system-info">
+      ARCH / ALFRED<br>
+      BUILD / 55<br>
+      DISPLAY / ADAPTIVE<br>
+      MODE / PERSONAL ASSISTANT
+    </div>
   </div>
 
 </section>
 
-<!-- APPLICATION -->
-
-<main>
-
-<section class="app-section" id="app">
-
-  <div class="container">
-
-    <header class="app-section__header">
-
-      <h2 class="app-section__title">
-        Voice Studio
-      </h2>
-
-      <p class="app-section__sub">
-        Clone a voice, select a preset,
-        enter text, and generate speech.
-      </p>
-
-    </header>
-
-    <div class="app-grid">
-
-      <!-- LEFT COLUMN -->
-
-      <div>
-
-        <!-- VOICE CLONE -->
-
-        <div class="panel clone-panel">
-
-          <div class="clone__heading">
-
-            <svg viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round">
-
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-              <line x1="12" y1="19" x2="12" y2="23"/>
-              <line x1="8" y1="23" x2="16" y2="23"/>
-
-            </svg>
-
-            Voice Clone
-
-          </div>
-
-          <p class="clone__sub">
-            Record or upload a clear voice sample.
-            A 5–10 second recording is recommended.
-          </p>
-
-          <div class="clone__actions">
-
-            <button
-              type="button"
-              class="clone-btn"
-              id="btn-record">
-
-              <svg viewBox="0 0 24 24"
-                fill="currentColor">
-
-                <circle cx="12" cy="12" r="6"/>
-
-              </svg>
-
-              <span id="record-label">
-                Record
-              </span>
-
-              <span class="rec-timer"
-                id="rec-timer"
-                hidden>
-                0:00
-              </span>
-
-            </button>
-
-            <button
-              type="button"
-              class="clone-btn"
-              id="btn-upload">
-
-              <svg viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2">
-
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-
-              </svg>
-
-              Upload
-
-            </button>
-
-            <!-- BUILD 49: UNRESTRICTED FILE PICKER -->
-
-            <input
-              type="file"
-              id="file-upload"
-              aria-label="Select an audio recording"
-              hidden
-            >
-
-          </div>
-
-          <p class="clone__sub"
-            style="margin-top:10px;">
-
-            Select an MP3, WAV, M4A, AAC,
-            or another browser-supported audio file.
-
-          </p>
-
-          <p class="clone__status"
-            id="clone-status"
-            aria-live="polite">
-          </p>
-
-          <!-- SAVED VOICES -->
-
-          <div class="saved-voices"
-            id="saved-voices-section">
-
-            <div class="panel__label">
-              My Voices
-            </div>
-
-            <div id="saved-voices-list">
-
-              <p class="saved-empty"
-                id="saved-empty">
-
-                No saved voices yet.
-                Clone a voice to save it.
-
-              </p>
-
-            </div>
-
-          </div>
-
-          <!-- VOICE GALLERY -->
-
-          <div class="gallery">
-
-            <div class="panel__label">
-              Built-in Voices
-            </div>
-
-            <div class="gallery__grid"
-              id="voice-gallery">
-            </div>
-
-          </div>
-
-        </div>
-
-        <!-- LANGUAGE AND VOICE -->
-
-        <div class="panel">
-
-          <div class="selectors-row">
-
-            <div>
-
-              <label class="field__label"
-                for="language-select">
-
-                Language
-
-              </label>
-
-              <select class="field__select"
-                id="language-select">
-
-                <option value="english_2026-04">
-                  English (2026)
-                </option>
-
-                <option value="german">
-                  German
-                </option>
-
-                <option value="italian">
-                  Italian
-                </option>
-
-                <option value="portuguese">
-                  Portuguese
-                </option>
-
-                <option value="spanish">
-                  Spanish
-                </option>
-
-              </select>
-
-            </div>
-
-            <div>
-
-              <label class="field__label"
-                for="voice-select">
-
-                Active Voice
-
-              </label>
-
-              <select class="field__select"
-                id="voice-select">
-
-                <option value="">
-                  Loading…
-                </option>
-
-              </select>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      </div>
-
-      <!-- RIGHT COLUMN -->
-
-      <div>
-
-        <!-- TEXT INPUT -->
-
-        <div class="panel">
-
-          <label class="panel__label"
-            for="text-input">
-
-            Text to Speak
-
-          </label>
-
-          <textarea
-            class="text-area"
-            id="text-input"
-            placeholder="Type or paste text to synthesize…"
-          ></textarea>
-
-          <div class="text-meta">
-
-            <span>
-              <span id="char-count">0</span>
-              chars
-            </span>
-
-          </div>
-
-          <div class="samples">
-
-            <button
-              type="button"
-              class="sample-pill"
-              data-text="Good evening, sir. All systems are operational.">
-
-              Greeting
-
-            </button>
-
-            <button
-              type="button"
-              class="sample-pill"
-              data-text="The system diagnostics have been completed. Everything appears to be functioning normally.">
-
-              Diagnostics
-
-            </button>
-
-            <button
-              type="button"
-              class="sample-pill"
-              data-text="I would advise getting some rest, sir. Even the most capable individuals require time to recover.">
-
-              Reminder
-
-            </button>
-
-            <button
-              type="button"
-              class="sample-pill"
-              data-text="Very good, sir. I shall be ready whenever you require my assistance.">
-
-              Standby
-
-            </button>
-
-          </div>
-
-        </div>
-
-        <!-- GENERATE AUDIO -->
-
-        <div class="panel"
-          style="border:none;background:none;padding:0;">
-
-          <button
-            type="button"
-            class="btn-generate"
-            id="btn-generate"
-            disabled
-            aria-label="Generate audio">
-
-            <svg viewBox="0 0 24 24"
-              fill="currentColor">
-
-              <polygon points="5,3 19,12 5,21"/>
-
-            </svg>
-
-            <span class="btn-text">
-              Generate Audio
-            </span>
-
-            <div class="spinner"></div>
-
-          </button>
-
-          <button
-            type="button"
-            class="btn-stop"
-            id="btn-stop">
-
-            <svg viewBox="0 0 24 24"
-              fill="currentColor">
-
-              <rect x="6"
-                y="6"
-                width="12"
-                height="12"
-                rx="1"/>
-
-            </svg>
-
-            Stop
-
-          </button>
-
-        </div>
-
-        <!-- AUDIO OUTPUT -->
-
-        <div class="panel">
-
-          <div class="output__header">
-
-            <span class="panel__label"
-              style="margin-bottom:0">
-
-              Audio Output
-
-            </span>
-
-            <div class="status-indicator">
-
-              <span class="status-indicator__dot"
-                id="status-dot">
-              </span>
-
-              <span id="status-text"
-                aria-live="polite">
-
-                Initializing…
-
-              </span>
-
-            </div>
-
-          </div>
-
-          <canvas class="waveform"
-            id="waveform">
-          </canvas>
-
-          <div class="metrics">
-
-            <div class="metric">
-
-              <div class="metric__val"
-                id="stat-ttfb">
-
-                —
-
-              </div>
-
-              <div class="metric__key">
-                TTFB (ms)
-              </div>
-
-            </div>
-
-            <div class="metric">
-
-              <div class="metric__val metric__val--accent"
-                id="stat-rtfx">
-
-                —
-
-              </div>
-
-              <div class="metric__key">
-                RTFx
-              </div>
-
-            </div>
-
-            <div class="metric">
-
-              <button
-                type="button"
-                class="btn-download"
-                id="btn-download"
-                disabled>
-
-                <svg viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2">
-
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="7 10 12 15 17 10"/>
-                  <line x1="12" y1="15" x2="12" y2="3"/>
-
-                </svg>
-
-                Download
-
-              </button>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      </div>
-
-    </div>
-
-  </div>
-
-</section>
+<footer class="footer">
+  <span>WAYNE ENTERPRISES</span>
+  <span>ALFRED <b class="red">//</b> 55</span>
+  <span>PERSONAL ASSISTANT</span>
+</footer>
 
 </main>
 
-<!-- SAVE VOICE MODAL -->
+<script>
 
-<div class="save-modal"
-  id="save-modal">
+"use strict";
 
-  <div class="save-modal__card">
+const $ = id => document.getElementById(id);
 
-    <h3 class="save-modal__title">
-      Save cloned voice
-    </h3>
+/* CLOCK */
 
-    <input
-      class="save-modal__input"
-      id="save-voice-name"
-      type="text"
-      placeholder="Voice name"
-      maxlength="80"
-      autocomplete="off"
-    >
+function updateClock() {
+  const now = new Date();
 
-    <div class="save-modal__actions">
+  $("clock").textContent =
+    now.toLocaleTimeString("en-GB");
 
-      <button
-        type="button"
-        class="btn-ghost"
-        id="save-cancel"
-        style="padding:0.5rem 1rem;font-size:0.78rem;">
+  $("date").textContent =
+    now.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short"
+    }).toUpperCase();
+}
 
-        Cancel
+updateClock();
+setInterval(updateClock, 1000);
 
-      </button>
+/* IDLE WAVEFORM */
 
-      <button
-        type="button"
-        class="btn-primary"
-        id="save-confirm"
-        style="padding:0.5rem 1rem;font-size:0.78rem;">
+for (let i = 0; i < 55; i++) {
+  $("waveform").appendChild(
+    document.createElement("span")
+  );
+}
 
-        Save
+/* APPLICATION NAVIGATION */
 
-      </button>
+const descriptions = {
+  memory: "Conversation history and retained information.",
+  thoughts: "Generated reflections and ideas.",
+  activity: "Background tasks and system activity.",
+  knowledge: "Research and reference material.",
+  tools: "Calculations and personal utilities.",
+  operations: "Personal projects, schedules and planning.",
+  archives: "Saved documents and records.",
+  settings: "Voice, personality, privacy and system preferences."
+};
 
-    </div>
+document.querySelectorAll(".tile")
+.forEach(button => {
 
-  </div>
+  button.addEventListener("click", () => {
 
-</div>
+    document.querySelectorAll(".tile")
+    .forEach(tile => tile.classList.remove("active"));
 
-<!-- FOOTER -->
+    button.classList.add("active");
 
-<footer class="footer">
+    const page = button.dataset.page;
+    const home = page === "alfred";
 
-  <div class="container">
+    $("home").style.display =
+      home ? "block" : "none";
 
-    <p>
+    $("dashboard").style.display =
+      home ? "grid" : "none";
 
-      Built by
+    $("module").style.display =
+      home ? "none" : "block";
 
-      <a href="https://h3manth.com"
-        target="_blank"
-        rel="noopener">
+    if (!home) {
+      $("module-title").textContent =
+        page.toUpperCase();
 
-        Hemanth HM
+      $("module-description").textContent =
+        descriptions[page] +
+        " ";
+    }
 
-      </a>
+  });
 
-      · Powered by
+});
 
-      <a href="https://github.com/kyutai-labs/pocket-tts"
-        target="_blank"
-        rel="noopener">
+/* CONVERSATION CONTROLS */
 
-        Pocket TTS
 
-      </a>
-
-    </p>
-
-    <p class="footer__warn">
-
-      Only clone voices you have permission to use.
-      Do not use generated speech for fraud,
-      impersonation, or harmful purposes.
-
-    </p>
-
-    <p style="opacity:0.5;font-size:10px;">
-
-      BUILD 49 // AUDIO FILE COMPATIBILITY
-
-    </p>
-
-  </div>
-
-</footer>
-
-<!-- APPLICATION SCRIPTS -->
-
-<script src="main-thread-worker-shim.js?v=49"></script>
-
-<script type="module"
-  src="app.js?v=49">
-</script>
-
-</body>
-</html>
+let busy=false, recognition=null;
+const read=(k)=>{try{return JSON.parse(localStorage.getItem(k)||'[]')}catch{return []}};
+function save(k,v){localStorage.setItem(k,JSON.stringify(v))}
+function key(){return sessionStorage.getItem('alfred-key')||''}
+async function api(path,body={}){if(!key()){const k=prompt('Enter your Cloudflare DIAGNOSTIC_KEY');if(!k)throw Error('Access key required');sessionStorage.setItem('alfred-key',k)}const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key()},body:JSON.stringify(body)});if(r.status===401){sessionStorage.removeItem('alfred-key');throw Error('Access key rejected. Try again.')}const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return data}
+function speak(t){if(!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';const voices=speechSynthesis.getVoices();u.voice=voices.find(v=>v.lang==='en-GB'&&/Daniel|Arthur|Oliver/i.test(v.name))||voices.find(v=>v.lang==='en-GB')||null;u.rate=.95;u.onstart=()=>$('waveform').classList.add('speaking');u.onend=u.onerror=()=>$('waveform').classList.remove('speaking');speechSynthesis.cancel();speechSynthesis.speak(u)}
+async function sendMessage(){const message=$('message').value.trim();if(!message||busy)return;busy=true;$('send').disabled=true;$('notice').textContent='';try{const data=await api('chat',{message});if(typeof data.response!=='string')throw Error('No response received');$('message').value='';$('notice').textContent=data.response;const history=read('alfred-history');history.push({message,response:data.response,time:new Date().toISOString()});save('alfred-history',history.slice(-100));speak(data.response)}catch(e){$('notice').textContent=e.message}finally{busy=false;$('send').disabled=false}}
+$('send').onclick=sendMessage;$('message').addEventListener('keydown',e=>{if(e.key==='Enter')sendMessage()});
+$('mic').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){$('notice').textContent='Speech recognition unavailable. Use keyboard dictation or type.';return}if(recognition){recognition.stop();return}const r=new R();recognition=r;r.lang='en-US';r.onstart=()=>$('mic').setAttribute('aria-pressed','true');r.onend=()=>{recognition=null;$('mic').setAttribute('aria-pressed','false')};r.onerror=e=>$('notice').textContent='Microphone: '+e.error;r.onresult=e=>{$('message').value=e.results[0][0].transcript;sendMessage()};try{r.start()}catch(e){recognition=null;$('notice').textContent=e.message}};
+document.querySelectorAll('.tile').forEach(b=>b.addEventListener('click',()=>{const page=b.dataset.page;const m=$('module');m.querySelectorAll('.extra').forEach(e=>e.remove());if(page==='alfred')return;const panel=document.createElement('div');panel.className='extra';m.append(panel);const add=(tag,t)=>{const e=document.createElement(tag);e.textContent=t;panel.append(e);return e};if(page==='memory'||page==='activity'){add('pre',read('alfred-history').map(x=>x.time+'\nYou: '+x.message+'\nAlfred: '+x.response).reverse().join('\n\n')||'No local conversations yet.')}else if(page==='settings'){add('button','Set access key').onclick=()=>{sessionStorage.removeItem('alfred-key');const k=prompt('Cloudflare DIAGNOSTIC_KEY');if(k)sessionStorage.setItem('alfred-key',k)};add('button','Test connection').onclick=async()=>{try{add('pre',JSON.stringify(await api('status'),null,2))}catch(e){add('p',e.message)}};const link=add('a','Voice Studio');link.href='/voice-studio.html';}else if(page==='thoughts'){add('button','Run reflection').onclick=async()=>{try{add('pre',JSON.stringify(await api('diagnostic'),null,2))}catch(e){add('p',e.message)}}}else{const field=add('textarea','');field.placeholder='Add a note';const k='alfred-'+page;const list=add('pre',read(k).join('\n\n'));add('button','Save note').onclick=()=>{if(!field.value.trim())return;const a=read(k);a.push(field.value.trim());save(k,a);list.textContent=a.join('\n\n');field.value=''}}}));
+</script></body></html>
