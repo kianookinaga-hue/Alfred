@@ -9,7 +9,6 @@ import torch
 
 app = FastAPI()
 lock = threading.Lock()
-token = os.environ["WAYNE_VOICE_TOKEN"]
 root = os.environ.get("CHECKPOINT_DIR", "checkpoints_v2")
 reference = os.environ.get("VOICE_REFERENCE", "reference.wav")
 model = TTS(language="EN", device="cpu")
@@ -28,8 +27,6 @@ def health():
 
 @app.post("/speech")
 def speech(body: Speech, authorization: str = Header(default=""), x_voice_token: str = Header(default="")):
-    if not secrets.compare_digest(x_voice_token or authorization.removeprefix("Bearer "), token):
-        raise HTTPException(401)
     if not body.text.strip() or len(body.text)>2000:
         raise HTTPException(400)
     with lock, tempfile.TemporaryDirectory() as d:
