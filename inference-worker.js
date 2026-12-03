@@ -1,53 +1,41 @@
-// Pocket TTS ONNX Web Worker
-console.log("Pocket TTS Worker Starting...");
+
+"use strict";
 
 const ORT_VERSION = "1.18.0";
-const ORT_CDN_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+const ORT_CDN_BASE =
+    `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 
-// sentencepiece.js is loaded lazily via ensureSentencepieceLoaded() to reduce
-// peak memory during ORT WASM compilation (critical for iOS memory limits).
-let sentencepieceLoaded = false;
-function ensureSentencepieceLoaded() {
-    if (sentencepieceLoaded) return;
-    console.log("Loading sentencepiece tokenizer library...");
-    importScripts("./sentencepiece.js?v=2.0.5");
-    sentencepieceLoaded = true;
-}
-
-self.postMessage({ type: "status", status: "Worker Thread Started", state: "idle" });
-
-// ort is declared by the ONNX Runtime library when loaded via importScripts in loadOrt()
+const HF_CDN_BASE =
+    "https://huggingface.co/spaces/KevinAHM/pocket-tts-web/resolve/main";
 
 const DEFAULT_LANGUAGE = "english_2026-04";
-const LANGUAGE_BUNDLES = ["english_2026-04", "german", "italian", "portuguese", "spanish"];
+
+const LANGUAGE_BUNDLES = [
+    "english_2026-04",
+    "german",
+    "italian",
+    "portuguese",
+    "spanish"
+];
+
 const MODEL_STEMS = {
     mimi_encoder: "mimi_encoder_int8.onnx",
     text_conditioner: "text_conditioner_int8.onnx",
     flow_lm_main: "flow_lm_main_int8.onnx",
     flow_lm_flow: "flow_lm_flow_int8.onnx",
-    mimi_decoder: "mimi_decoder_int8.onnx",
+    mimi_decoder: "mimi_decoder_int8.onnx"
 };
-const DEBUG_LOGS = false;
-const CHUNK_GAP_SEC = 0.25;
+
 const MAX_FRAMES = 500;
-
-function checkIsIOS() {
-    return /iPad|iPhone|iPod/.test(navigator.userAgent) || 
-           (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-}
-
-function checkIsSafari() {
-    return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-}
+const CHUNK_GAP_SEC = 0.25;
 const LSD_STEPS = 1;
-const RESET_FLOW_STATE_EACH_CHUNK = true;
-const RESET_MIMI_STATE_EACH_CHUNK = true;
 
+let runtime = null;
+let runtimeReady = false;
+let sentencepieceLoaded = false;
 let currentLanguage = DEFAULT_LANGUAGE;
-let currentBundleDir = null;
 let bundleMetadata = null;
 let tokenizerProcessor = null;
-
 let bosBeforeVoice = null;
 
 let mimiEncoderSession = null;
@@ -70,56 +58,219 @@ let voiceConditioningCache = new Map();
 let stTensors = [];
 let isGenerating = false;
 let isReady = false;
+let isLoading = false;
 
-const HF_CDN_BASE = "https://huggingface.co/spaces/KevinAHM/pocket-tts-web/resolve/main";
+function emit(type, payload = {}, transfers) {
+    self.postMessage(
+        { type, ...payload },
+        transfers || []
+    );
+}
 
-function bundleDir(language) {
-    return `${HF_CDN_BASE}/onnx/${language}`;
+function status(text, state = "loading") {
+    emit("status", {
+        status: text,
+        state
+    });
+}
+
+function checkIsIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (
+            navigator.platform === "MacIntel" &&
+            navigator.maxTouchPoints > 1
+        );
+}
+
+function checkIsSafari() {
+    return /^((?!chrome|android).)*safari/i.test(
+        navigator.userAgent
+    );
+}
+
+function lowMemoryMode() {
+    return checkIsIOS() || checkIsSafari();
+}
+
+function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function bundlePath(language, filename) {
-    return `${bundleDir(language)}/${filename}`;
+    return `${HF_CDN_BASE}/onnx/${language}/${filename}`;
 }
 
-function debugLog(...args) {
-    if (DEBUG_LOGS) {
-        console.log(...args);
+/* ONNX INITIALIZATION */
+
+async function loadOrt() {
+    if (runtimeReady && runtime) return;
+
+    status("Initializing ONNX Runtime...");
+
+    if (!self.ort) {
+        const filename = lowMemoryMode()
+            ? "ort.min.js"
+            : "ort.all.min.js";
+
+        const url = ORT_CDN_BASE + filename;
+
+        try {
+            importScripts(url);
+        } catch (error) {
+            const response = await fetch(url);
+
+            if (!response.ok) {
+                throw new Error(
+                    "ONNX download failed: " + response.status
+                );
+            }
+
+            const source = await response.text();
+
+            const blob = new Blob(
+                [source],
+                { type: "application/javascript" }
+            );
+
+            const blobURL = URL.createObjectURL(blob);
+
+            try {
+                importScripts(blobURL);
+            } finally {
+                URL.revokeObjectURL(blobURL);
+            }
+        }
+    }
+
+    runtime = self.ort;
+
+    if (
+        !runtime ||
+        !runtime.Tensor ||
+        !runtime.InferenceSession
+    ) {
+        throw new Error(
+            "ONNX Runtime library unavailable."
+        );
+    }
+
+    runtime.env.wasm.wasmPaths = ORT_CDN_BASE;
+    runtime.env.logLevel = "error";
+
+    if (lowMemoryMode()) {
+        runtime.env.wasm.numThreads = 1;
+        runtime.env.wasm.simd = false;
+        runtime.env.wasm.proxy = false;
+    } else {
+        runtime.env.wasm.simd = true;
+
+        runtime.env.wasm.numThreads =
+            self.crossOriginIsolated
+                ? Math.min(
+                    navigator.hardwareConcurrency || 4,
+                    8
+                )
+                : 1;
+    }
+
+    precomputeFlowBuffers();
+
+    runtimeReady = true;
+
+    status("ONNX Runtime initialized", "idle");
+
+    console.log(
+        "ALFRED // ONNX Runtime initialized"
+    );
+}
+
+function createTensor(dtype, data, dims) {
+    if (!runtime) {
+        throw new Error("ONNX Runtime not initialized.");
+    }
+
+    return new runtime.Tensor(dtype, data, dims);
+}
+
+function precomputeFlowBuffers() {
+    stTensors = [];
+
+    const dt = 1 / LSD_STEPS;
+
+    for (let step = 0; step < LSD_STEPS; step++) {
+        const s = step / LSD_STEPS;
+        const t = s + dt;
+
+        stTensors.push({
+            s: createTensor(
+                "float32",
+                new Float32Array([s]),
+                [1, 1]
+            ),
+
+            t: createTensor(
+                "float32",
+                new Float32Array([t]),
+                [1, 1]
+            )
+        });
     }
 }
+
+/* TOKENIZER */
+
+function ensureSentencepieceLoaded() {
+    if (sentencepieceLoaded) return;
+
+    if (!self.SentencePieceProcessor) {
+        importScripts("./sentencepiece.js?v=2.0.5");
+    }
+
+    if (!self.SentencePieceProcessor) {
+        throw new Error(
+            "SentencePiece tokenizer unavailable."
+        );
+    }
+
+    sentencepieceLoaded = true;
+}
+
+/* TENSOR STATE */
 
 function makeFilledArray(shape, dtype, fill) {
     const size = shape.reduce((a, b) => a * b, 1);
-    let data;
 
     if (dtype === "int64") {
-        data = new BigInt64Array(size);
-    } else if (dtype === "bool") {
-        data = new Uint8Array(size);
-    } else {
-        data = new Float32Array(size);
-        if (fill === "nan") {
-            data.fill(NaN);
-        } else if (fill === "ones") {
-            data.fill(1);
-        }
+        return new BigInt64Array(size);
     }
+
+    if (dtype === "bool") {
+        return new Uint8Array(size);
+    }
+
+    const data = new Float32Array(size);
+
+    if (fill === "nan") data.fill(NaN);
+    if (fill === "ones") data.fill(1);
 
     return data;
 }
 
-function createTensor(dtype, data, dims) {
-    return new ort.Tensor(dtype, data, dims);
-}
-
 function initStateFromManifest(manifest) {
     const state = {};
+
     for (const entry of manifest) {
         state[entry.input_name] = createTensor(
             entry.dtype,
-            makeFilledArray(entry.shape, entry.dtype, entry.fill),
+            makeFilledArray(
+                entry.shape,
+                entry.dtype,
+                entry.fill
+            ),
             entry.shape
         );
     }
+
     return state;
 }
 
@@ -127,52 +278,61 @@ function cloneState(state) {
     return { ...state };
 }
 
-function updateStateFromManifestOutputs(state, result, manifest) {
+function updateStateFromManifestOutputs(
+    state,
+    result,
+    manifest
+) {
     for (const entry of manifest) {
-        state[entry.input_name] = result[entry.output_name];
+        state[entry.input_name] =
+            result[entry.output_name];
     }
 }
 
 function groupVoiceRecordByModule(record) {
     const grouped = {};
+
     for (const [key, value] of Object.entries(record)) {
         const slash = key.indexOf("/");
+
         if (slash === -1) continue;
+
         const moduleName = key.slice(0, slash);
         const tensorKey = key.slice(slash + 1);
+
         if (!grouped[moduleName]) {
             grouped[moduleName] = {};
         }
+
         grouped[moduleName][tensorKey] = value;
     }
+
     return grouped;
 }
 
 function adaptTypedArray(source, entry) {
     const targetShape = entry.shape;
-    const targetSize = targetShape.reduce((a, b) => a * b, 1);
-    const target = makeFilledArray(targetShape, entry.dtype, entry.fill);
 
-    if (source.shape.length === targetShape.length) {
-        const exactShape = source.shape.every((dim, idx) => dim === targetShape[idx]);
-        if (exactShape) {
-            if (entry.dtype === "int64") {
-                return new BigInt64Array(source.data);
-            }
-            if (entry.dtype === "bool") {
-                return new Uint8Array(source.data);
-            }
-            return new Float32Array(source.data);
-        }
-    }
+    const targetSize = targetShape.reduce(
+        (a, b) => a * b,
+        1
+    );
+
+    const target = makeFilledArray(
+        targetShape,
+        entry.dtype,
+        entry.fill
+    );
 
     if (source.data.length === targetSize) {
         if (entry.dtype === "int64") {
             return new BigInt64Array(source.data);
         }
+
         if (entry.dtype === "bool") {
             return new Uint8Array(source.data);
         }
+
         return new Float32Array(source.data);
     }
 
@@ -182,41 +342,56 @@ function adaptTypedArray(source, entry) {
 
     const strides = [];
     let stride = 1;
+
     for (let i = source.shape.length - 1; i >= 0; i--) {
         strides[i] = stride;
         stride *= source.shape[i];
     }
 
-    const indices = new Array(source.shape.length).fill(0);
-    const maxIndices = source.shape.map((dim, idx) => Math.min(dim, targetShape[idx]));
+    const indices = new Array(
+        source.shape.length
+    ).fill(0);
+
+    const limits = source.shape.map(
+        (dim, i) => Math.min(dim, targetShape[i])
+    );
+
+    if (limits.some(dim => dim === 0)) {
+        return target;
+    }
 
     function targetIndex(coords) {
-        let idx = 0;
-        let tStride = 1;
+        let index = 0;
+        let targetStride = 1;
+
         for (let i = targetShape.length - 1; i >= 0; i--) {
-            idx += coords[i] * tStride;
-            tStride *= targetShape[i];
+            index += coords[i] * targetStride;
+            targetStride *= targetShape[i];
         }
-        return idx;
+
+        return index;
     }
 
     let done = false;
+
     while (!done) {
-        let sourceIdx = 0;
+        let sourceIndex = 0;
+
         for (let i = 0; i < indices.length; i++) {
-            sourceIdx += indices[i] * strides[i];
+            sourceIndex += indices[i] * strides[i];
         }
-        target[targetIndex(indices)] = source.data[sourceIdx];
+
+        target[targetIndex(indices)] =
+            source.data[sourceIndex];
 
         for (let dim = indices.length - 1; dim >= 0; dim--) {
-            indices[dim] += 1;
-            if (indices[dim] < maxIndices[dim]) {
-                break;
-            }
+            indices[dim]++;
+
+            if (indices[dim] < limits[dim]) break;
+
             indices[dim] = 0;
-            if (dim === 0) {
-                done = true;
-            }
+
+            if (dim === 0) done = true;
         }
     }
 
@@ -224,88 +399,151 @@ function adaptTypedArray(source, entry) {
 }
 
 function deriveStep(moduleState) {
+    let value = 0n;
+
     if (moduleState.step) {
-        return { data: BigInt64Array.from([BigInt(moduleState.step.data[0])]), shape: [1], dtype: "int64" };
+        value = BigInt(moduleState.step.data[0]);
+    } else if (
+        moduleState.offset &&
+        !moduleState.end_offset
+    ) {
+        value = BigInt(moduleState.offset.data[0]);
+    } else if (moduleState.current_end) {
+        value = BigInt(moduleState.current_end.shape[0]);
     }
-    if (moduleState.offset && !moduleState.end_offset) {
-        return { data: BigInt64Array.from([BigInt(moduleState.offset.data[0])]), shape: [1], dtype: "int64" };
-    }
-    if (moduleState.current_end) {
-        return { data: BigInt64Array.from([BigInt(moduleState.current_end.shape[0])]), shape: [1], dtype: "int64" };
-    }
-    return { data: BigInt64Array.from([0n]), shape: [1], dtype: "int64" };
+
+    return {
+        data: BigInt64Array.from([value]),
+        shape: [1],
+        dtype: "int64"
+    };
 }
 
 function stateFromVoiceRecord(record) {
     const grouped = groupVoiceRecordByModule(record);
-    const state = initStateFromManifest(bundleMetadata.flow_lm_state_manifest);
+
+    const state = initStateFromManifest(
+        bundleMetadata.flow_lm_state_manifest
+    );
 
     for (const entry of bundleMetadata.flow_lm_state_manifest) {
         const moduleState = grouped[entry.module] || {};
+
         let source = moduleState[entry.key];
+
         if (!source && entry.key === "step") {
             source = deriveStep(moduleState);
         }
-        if (!source) {
-            continue;
-        }
 
-        const data = adaptTypedArray(source, entry);
-        state[entry.input_name] = createTensor(entry.dtype, data, entry.shape);
+        if (!source) continue;
+
+        state[entry.input_name] = createTensor(
+            entry.dtype,
+            adaptTypedArray(source, entry),
+            entry.shape
+        );
     }
 
     return state;
 }
 
+/* VOICE CONDITIONING */
+
 function prepareVoiceEmbeddingData(voiceEmb) {
     let data = voiceEmb.data;
     let dims = voiceEmb.shape.slice();
 
-    if (bundleMetadata.insert_bos_before_voice && bosBeforeVoice) {
+    if (
+        bundleMetadata.insert_bos_before_voice &&
+        bosBeforeVoice
+    ) {
         const bosData = bosBeforeVoice.data;
-        const combined = new Float32Array(bosData.length + data.length);
+
+        const combined = new Float32Array(
+            bosData.length + data.length
+        );
+
         combined.set(bosData, 0);
         combined.set(data, bosData.length);
+
         data = combined;
-        dims = [1, dims[1] + bosBeforeVoice.shape[1], dims[2]];
+
+        dims = [
+            1,
+            dims[1] + bosBeforeVoice.shape[1],
+            dims[2]
+        ];
     }
 
     return createTensor("float32", data, dims);
 }
 
 async function buildVoiceConditionedState(voiceEmb) {
-    const flowLmState = initStateFromManifest(bundleMetadata.flow_lm_state_manifest);
-    const emptySeq = createTensor("float32", new Float32Array(0), [1, 0, currentLatentDim]);
-    const voiceTensor = prepareVoiceEmbeddingData(voiceEmb);
+    const state = initStateFromManifest(
+        bundleMetadata.flow_lm_state_manifest
+    );
 
     const result = await flowLmMainSession.run({
-        sequence: emptySeq,
-        text_embeddings: voiceTensor,
-        ...flowLmState,
+        sequence: createTensor(
+            "float32",
+            new Float32Array(0),
+            [1, 0, currentLatentDim]
+        ),
+
+        text_embeddings:
+            prepareVoiceEmbeddingData(voiceEmb),
+
+        ...state
     });
 
-    updateStateFromManifestOutputs(flowLmState, result, bundleMetadata.flow_lm_state_manifest);
-    return flowLmState;
+    updateStateFromManifestOutputs(
+        state,
+        result,
+        bundleMetadata.flow_lm_state_manifest
+    );
+
+    return state;
 }
 
-async function ensurePredefinedVoiceCached(voiceName, options = {}) {
-    const { force = false, statusText = "Preparing voice..." } = options;
+async function ensurePredefinedVoiceCached(
+    voiceName,
+    options = {}
+) {
+    const {
+        force = false,
+        statusText = "Preparing voice..."
+    } = options;
+
     if (!predefinedVoiceRecords[voiceName]) {
-        throw new Error(`Unknown built-in voice: ${voiceName}`);
+        throw new Error(
+            "Unknown built-in voice: " + voiceName
+        );
     }
 
     if (!force && voiceConditioningCache.has(voiceName)) {
         return voiceConditioningCache.get(voiceName);
     }
 
-    postMessage({ type: "status", status: statusText, state: "loading" });
-    const conditioned = stateFromVoiceRecord(predefinedVoiceRecords[voiceName]);
-    voiceConditioningCache.set(voiceName, conditioned);
+    status(statusText);
+
+    const conditioned = stateFromVoiceRecord(
+        predefinedVoiceRecords[voiceName]
+    );
+
+    voiceConditioningCache.set(
+        voiceName,
+        conditioned
+    );
+
     return conditioned;
 }
 
 async function ensureCustomVoiceCached(options = {}) {
-    const { force = false, statusText = "Preparing custom voice..." } = options;
+    const {
+        force = false,
+        statusText = "Preparing custom voice..."
+    } = options;
+
     if (!customVoiceEmbedding) {
         throw new Error("No custom voice loaded.");
     }
@@ -314,76 +552,128 @@ async function ensureCustomVoiceCached(options = {}) {
         return voiceConditioningCache.get("custom");
     }
 
-    postMessage({ type: "status", status: statusText, state: "loading" });
-    const conditioned = await buildVoiceConditionedState(customVoiceEmbedding);
-    voiceConditioningCache.set("custom", conditioned);
+    status(statusText);
+
+    const conditioned =
+        await buildVoiceConditionedState(
+            customVoiceEmbedding
+        );
+
+    voiceConditioningCache.set(
+        "custom",
+        conditioned
+    );
+
     return conditioned;
 }
 
+/* MODEL DATA PARSERS */
+
 function parseNpyFloat32(buffer) {
     const view = new DataView(buffer);
+
     const magic = new Uint8Array(buffer, 0, 6);
-    const expected = [0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59];
+
+    const expected = [
+        0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59
+    ];
+
     for (let i = 0; i < expected.length; i++) {
         if (magic[i] !== expected[i]) {
-            throw new Error("Invalid NPY file");
+            throw new Error("Invalid NPY file.");
         }
     }
 
     const major = view.getUint8(6);
-    const headerLen = major === 1 ? view.getUint16(8, true) : view.getUint32(8, true);
+
+    const headerLength = major === 1
+        ? view.getUint16(8, true)
+        : view.getUint32(8, true);
+
     const headerOffset = major === 1 ? 10 : 12;
-    const headerText = new TextDecoder().decode(new Uint8Array(buffer, headerOffset, headerLen));
-    const shapeMatch = headerText.match(/\(\s*([0-9,\s]+)\)/);
-    if (!shapeMatch) {
-        throw new Error("Could not parse NPY shape");
+
+    const header = new TextDecoder().decode(
+        new Uint8Array(
+            buffer,
+            headerOffset,
+            headerLength
+        )
+    );
+
+    const match = header.match(/\(\s*([0-9,\s]+)\)/);
+
+    if (!match) {
+        throw new Error("Invalid NPY shape.");
     }
-    const shape = shapeMatch[1]
+
+    const shape = match[1]
         .split(",")
-        .map((part) => part.trim())
+        .map(value => value.trim())
         .filter(Boolean)
-        .map((part) => Number.parseInt(part, 10));
-    const dataOffset = headerOffset + headerLen;
-    const data = new Float32Array(buffer, dataOffset);
-    return { data: new Float32Array(data), shape };
+        .map(Number);
+
+    const dataOffset = headerOffset + headerLength;
+
+    return {
+        data: new Float32Array(
+            buffer.slice(dataOffset)
+        ),
+        shape
+    };
 }
 
 function parseVoiceStatesBin(buffer) {
     const view = new DataView(buffer);
+    const decoder = new TextDecoder();
+
     let offset = 0;
-    const magic = new TextDecoder().decode(new Uint8Array(buffer, offset, 5));
+
+    const magic = decoder.decode(
+        new Uint8Array(buffer, offset, 5)
+    );
+
     offset += 5;
+
     if (magic !== "PTVB1") {
-        throw new Error("Invalid voices.bin header");
+        throw new Error("Invalid voice data.");
     }
 
     const voices = {};
+
     const voiceCount = view.getUint32(offset, true);
     offset += 4;
 
-    for (let voiceIndex = 0; voiceIndex < voiceCount; voiceIndex++) {
-        const nameLen = view.getUint16(offset, true);
+    for (let i = 0; i < voiceCount; i++) {
+        const nameLength = view.getUint16(offset, true);
         offset += 2;
-        const name = new TextDecoder().decode(new Uint8Array(buffer, offset, nameLen));
-        offset += nameLen;
+
+        const name = decoder.decode(
+            new Uint8Array(buffer, offset, nameLength)
+        );
+
+        offset += nameLength;
 
         const tensorCount = view.getUint16(offset, true);
         offset += 2;
+
         const tensors = {};
 
-        for (let tensorIndex = 0; tensorIndex < tensorCount; tensorIndex++) {
-            const keyLen = view.getUint16(offset, true);
+        for (let j = 0; j < tensorCount; j++) {
+            const keyLength = view.getUint16(offset, true);
             offset += 2;
-            const key = new TextDecoder().decode(new Uint8Array(buffer, offset, keyLen));
-            offset += keyLen;
 
-            const dtypeCode = view.getUint8(offset);
-            offset += 1;
-            const rank = view.getUint8(offset);
-            offset += 1;
+            const key = decoder.decode(
+                new Uint8Array(buffer, offset, keyLength)
+            );
+
+            offset += keyLength;
+
+            const dtypeCode = view.getUint8(offset++);
+            const rank = view.getUint8(offset++);
 
             const shape = [];
-            for (let dimIndex = 0; dimIndex < rank; dimIndex++) {
+
+            for (let k = 0; k < rank; k++) {
                 shape.push(view.getUint32(offset, true));
                 offset += 4;
             }
@@ -391,22 +681,35 @@ function parseVoiceStatesBin(buffer) {
             const byteLength = view.getUint32(offset, true);
             offset += 4;
 
-            let data;
-            if (dtypeCode === 0) {
-                data = new Float32Array(buffer.slice(offset, offset + byteLength));
-            } else if (dtypeCode === 1) {
-                data = new BigInt64Array(buffer.slice(offset, offset + byteLength));
-            } else if (dtypeCode === 2) {
-                data = new Uint8Array(buffer.slice(offset, offset + byteLength));
-            } else {
-                throw new Error(`Unsupported voices.bin dtype code: ${dtypeCode}`);
-            }
+            const bytes = buffer.slice(
+                offset,
+                offset + byteLength
+            );
+
             offset += byteLength;
+
+            let data;
+            let dtype;
+
+            if (dtypeCode === 0) {
+                data = new Float32Array(bytes);
+                dtype = "float32";
+            } else if (dtypeCode === 1) {
+                data = new BigInt64Array(bytes);
+                dtype = "int64";
+            } else if (dtypeCode === 2) {
+                data = new Uint8Array(bytes);
+                dtype = "bool";
+            } else {
+                throw new Error(
+                    "Unsupported voice tensor type."
+                );
+            }
 
             tensors[key] = {
                 data,
                 shape,
-                dtype: dtypeCode === 0 ? "float32" : dtypeCode === 1 ? "int64" : "bool",
+                dtype
             };
         }
 
@@ -416,691 +719,997 @@ function parseVoiceStatesBin(buffer) {
     return voices;
 }
 
-async function ensureEncoderSessionLoaded() {
-    if (mimiEncoderSession) {
-        return;
-    }
-    postMessage({ type: "status", status: "Loading voice encoder...", state: "loading" });
-    const sessionOptions = {
+/* MODEL SESSION MANAGEMENT */
+
+function getSessionOptions() {
+    const options = {
         executionProviders: ["wasm"],
-        graphOptimizationLevel: "all",
+        graphOptimizationLevel: "all"
     };
-    if (checkIsIOS() || checkIsSafari()) {
-        console.log("iOS or Safari detected: disabling CPU Memory Arena, Memory Pattern, and Graph Optimizations for voice encoder.");
-        sessionOptions.enableCpuMemArena = false;
-        sessionOptions.enableMemPattern = false;
-        sessionOptions.graphOptimizationLevel = "disabled";
-    }
-    mimiEncoderSession = await ort.InferenceSession.create(
-        bundlePath(currentLanguage, MODEL_STEMS.mimi_encoder),
-        sessionOptions
-    );
-    postMessage({ type: "status", status: "Voice encoder ready", state: "idle" });
-}
 
-async function encodeVoiceAudio(audioData) {
-    await ensureEncoderSessionLoaded();
-    const input = createTensor("float32", audioData, [1, 1, audioData.length]);
-    const outputs = await mimiEncoderSession.run({ audio: input });
-    const embeddings = outputs[mimiEncoderSession.outputNames[0]];
-
-    let dims = embeddings.dims.slice();
-    let data = new Float32Array(embeddings.data);
-    while (dims.length > 3) {
-        if (dims[0] !== 1) break;
-        dims = dims.slice(1);
-    }
-    if (dims.length < 3) {
-        dims = [1, dims[0], dims[1]];
+    if (lowMemoryMode()) {
+        options.enableCpuMemArena = false;
+        options.enableMemPattern = false;
+        options.graphOptimizationLevel = "disabled";
     }
 
-    return { data, shape: dims };
-}
-
-function prepareTextPrompt(text) {
-    let prompt = text.trim();
-    if (!prompt) {
-        return { text: "", framesAfterEos: 1 };
-    }
-
-    prompt = prompt.replace(/\r/g, " ").replace(/\n/g, " ").replace(/\s+/g, " ");
-    if (bundleMetadata.remove_semicolons) {
-        prompt = prompt.replace(/;/g, ",");
-    }
-
-    const wordCount = prompt.split(/\s+/).filter(Boolean).length;
-    let framesAfterEos = wordCount <= 4 ? 3 : 1;
-    if (bundleMetadata.model_recommended_frames_after_eos != null) {
-        framesAfterEos = Number(bundleMetadata.model_recommended_frames_after_eos);
-    }
-
-    if (prompt && !/[A-ZÀ-Þ]/.test(prompt[0])) {
-        prompt = prompt[0].toUpperCase() + prompt.slice(1);
-    }
-    if (prompt && /[0-9A-Za-zÀ-ÿ]/.test(prompt[prompt.length - 1])) {
-        prompt += ".";
-    }
-    if (bundleMetadata.pad_with_spaces_for_short_inputs && wordCount < 5) {
-        prompt = "        " + prompt;
-    }
-
-    return { text: prompt, framesAfterEos };
-}
-
-const SENTENCE_SPLIT_RE = /[^.!?]+[.!?]+|[^.!?]+$/g;
-
-function splitTextIntoSentences(text) {
-    const matches = text.match(SENTENCE_SPLIT_RE);
-    if (!matches) return [];
-    return matches.map((sentence) => sentence.trim()).filter(Boolean);
-}
-
-function splitTokenIdsIntoChunks(tokenIds, maxTokens) {
-    const chunks = [];
-    for (let i = 0; i < tokenIds.length; i += maxTokens) {
-        const chunkText = tokenizerProcessor.decodeIds(tokenIds.slice(i, i + maxTokens)).trim();
-        if (chunkText) {
-            chunks.push(chunkText);
-        }
-    }
-    return chunks;
-}
-
-function splitIntoBestSentences(text) {
-    const prepared = prepareTextPrompt(text);
-    if (!prepared.text) {
-        return { chunks: [], framesAfterEos: prepared.framesAfterEos };
-    }
-
-    const sentences = splitTextIntoSentences(prepared.text);
-    if (!sentences.length) {
-        return { chunks: [prepared.text], framesAfterEos: prepared.framesAfterEos };
-    }
-
-    const chunks = [];
-    let currentChunk = "";
-
-    for (const sentenceText of sentences) {
-        const sentenceTokenIds = tokenizerProcessor.encodeIds(sentenceText);
-        const sentenceTokens = sentenceTokenIds.length;
-
-        if (sentenceTokens > currentMaxTokenPerChunk) {
-            if (currentChunk) {
-                chunks.push(currentChunk.trim());
-                currentChunk = "";
-            }
-            const splitChunks = splitTokenIdsIntoChunks(sentenceTokenIds, currentMaxTokenPerChunk);
-            for (const splitChunk of splitChunks) {
-                if (splitChunk) {
-                    chunks.push(splitChunk.trim());
-                }
-            }
-            continue;
-        }
-
-        if (!currentChunk) {
-            currentChunk = sentenceText;
-            continue;
-        }
-
-        const combined = `${currentChunk} ${sentenceText}`;
-        const combinedTokens = tokenizerProcessor.encodeIds(combined).length;
-        if (combinedTokens > currentMaxTokenPerChunk) {
-            chunks.push(currentChunk.trim());
-            currentChunk = sentenceText;
-        } else {
-            currentChunk = combined;
-        }
-    }
-
-    if (currentChunk) {
-        chunks.push(currentChunk.trim());
-    }
-
-    return { chunks, framesAfterEos: prepared.framesAfterEos };
-}
-
-function precomputeFlowBuffers() {
-    stTensors = [];
-    const dt = 1.0 / LSD_STEPS;
-    for (let step = 0; step < LSD_STEPS; step++) {
-        const s = step / LSD_STEPS;
-        const t = s + dt;
-        stTensors.push({
-            s: createTensor("float32", new Float32Array([s]), [1, 1]),
-            t: createTensor("float32", new Float32Array([t]), [1, 1]),
-        });
-    }
-}
-
-async function loadOrt() {
-    if (typeof ort !== "undefined" && ort) {
-        return;
-    }
-
-    const isIOSOrSafari = checkIsIOS() || checkIsSafari();
-
-    postMessage({ type: "status", status: "Loading ONNX Runtime...", state: "loading" });
-
-    // Use ort.min.js (540KB, WASM-only backend) instead of ort.all.min.js (1.1MB, all backends)
-    // to halve the JS parse memory overhead before WASM compilation.
-    const ortScript = isIOSOrSafari ? "ort.min.js" : "ort.all.min.js";
-    const ortUrl = `${ORT_CDN_BASE}${ortScript}`;
-
-    // Direct importScripts avoids the fetch→text→Blob→blobURL pipeline
-    // which held 3 copies of the script in memory simultaneously.
-    try {
-        importScripts(ortUrl);
-    } catch (e) {
-        // Fallback: try fetch+blob approach if direct importScripts fails (e.g. CORS)
-        console.warn("Direct importScripts failed, trying fetch fallback:", e.message);
-        const response = await fetch(ortUrl);
-        if (!response.ok) throw new Error(`Failed to load ONNX Runtime from CDN (${response.status})`);
-        const scriptText = await response.text();
-        const blob = new Blob([scriptText], { type: "application/javascript" });
-        const blobUrl = URL.createObjectURL(blob);
-        try {
-            importScripts(blobUrl);
-        } finally {
-            URL.revokeObjectURL(blobUrl);
-        }
-    }
-
-    ort.env.wasm.wasmPaths = ORT_CDN_BASE;
-    // Disable ORT internal logging to reduce memory allocations
-    ort.env.logLevel = "error";
-
-    if (isIOSOrSafari) {
-        console.log("iOS/Safari: SIMD off, 1 thread, minimal memory footprint.");
-        ort.env.wasm.simd = false;
-        ort.env.wasm.numThreads = 1;
-        // Disable proxy worker — we're already in a worker, spawning another doubles overhead
-        ort.env.wasm.proxy = false;
-    } else {
-        ort.env.wasm.simd = true;
-        ort.env.wasm.numThreads = self.crossOriginIsolated
-            ? Math.min(navigator.hardwareConcurrency || 4, 8)
-            : 1;
-    }
-    precomputeFlowBuffers();
+    return options;
 }
 
 async function releaseSession(session) {
-    if (!session) {
-        return;
-    }
-    if (typeof session.release === "function") {
+    if (
+        session &&
+        typeof session.release === "function"
+    ) {
         await session.release();
     }
 }
 
-async function loadBundle(language, { initialLoad = false } = {}) {
-    if (!LANGUAGE_BUNDLES.includes(language)) {
-        throw new Error(`Unsupported language bundle: ${language}`);
+async function releaseModels() {
+    const sessions = [
+        mimiEncoderSession,
+        textConditionerSession,
+        flowLmMainSession,
+        flowLmFlowSession,
+        mimiDecoderSession
+    ];
+
+    for (const session of sessions) {
+        await releaseSession(session);
     }
 
-    await loadOrt();
-
-    postMessage({ type: "status", status: `Loading ${language} bundle...`, state: "loading" });
-    currentLanguage = language;
-    currentBundleDir = bundleDir(language);
-
-    const metadataResponse = await fetch(bundlePath(language, "bundle.json"));
-    if (!metadataResponse.ok) {
-        throw new Error(`Failed to load bundle metadata for ${language}`);
-    }
-    bundleMetadata = await metadataResponse.json();
-
-    currentSampleRate = Number(bundleMetadata.sample_rate);
-    currentSamplesPerFrame = Number(bundleMetadata.samples_per_frame);
-    currentLatentDim = Number(bundleMetadata.latent_dim);
-    currentConditioningDim = Number(bundleMetadata.conditioning_dim);
-    currentMaxTokenPerChunk = Number(bundleMetadata.max_token_per_chunk || 50);
-    isReady = false;
-
-    await Promise.all([
-        releaseSession(mimiEncoderSession),
-        releaseSession(textConditionerSession),
-        releaseSession(flowLmMainSession),
-        releaseSession(flowLmFlowSession),
-        releaseSession(mimiDecoderSession),
-    ]);
     mimiEncoderSession = null;
     textConditionerSession = null;
     flowLmMainSession = null;
     flowLmFlowSession = null;
     mimiDecoderSession = null;
 
-    const sessionOptions = {
-        executionProviders: ["wasm"],
-        graphOptimizationLevel: "all",
-    };
+    voiceConditioningCache.clear();
+}
 
-    if (checkIsIOS() || checkIsSafari()) {
-        console.log("iOS or Safari detected: disabling CPU Memory Arena, Memory Pattern, and Graph Optimizations to save memory.");
-        sessionOptions.enableCpuMemArena = false;
-        sessionOptions.enableMemPattern = false;
-        sessionOptions.graphOptimizationLevel = "disabled";
-    }
+async function loadModel(language, name, number) {
+    status(`Loading model ${number}/4...`);
 
-    let textCondRes, flowMainRes, flowFlowRes, decoderRes;
-    if (checkIsIOS() || checkIsSafari()) {
-        try {
-            postMessage({ type: "status", status: "Loading model 1/4...", state: "loading" });
-            textCondRes = await ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.text_conditioner), sessionOptions);
-        } catch (e) {
-            throw new Error(`Failed to load model 1/4 (text_conditioner): ${e.message}`);
-        }
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        try {
-            postMessage({ type: "status", status: "Loading model 2/4...", state: "loading" });
-            flowMainRes = await ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.flow_lm_main), sessionOptions);
-        } catch (e) {
-            throw new Error(`Failed to load model 2/4 (flow_lm_main): ${e.message}`);
-        }
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        try {
-            postMessage({ type: "status", status: "Loading model 3/4...", state: "loading" });
-            flowFlowRes = await ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.flow_lm_flow), sessionOptions);
-        } catch (e) {
-            throw new Error(`Failed to load model 3/4 (flow_lm_flow): ${e.message}`);
-        }
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        try {
-            postMessage({ type: "status", status: "Loading model 4/4...", state: "loading" });
-            decoderRes = await ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.mimi_decoder), sessionOptions);
-        } catch (e) {
-            throw new Error(`Failed to load model 4/4 (mimi_decoder): ${e.message}`);
-        }
-    } else {
-        try {
-            const results = await Promise.all([
-                ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.text_conditioner), sessionOptions),
-                ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.flow_lm_main), sessionOptions),
-                ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.flow_lm_flow), sessionOptions),
-                ort.InferenceSession.create(bundlePath(language, MODEL_STEMS.mimi_decoder), sessionOptions),
-            ]);
-            textCondRes = results[0];
-            flowMainRes = results[1];
-            flowFlowRes = results[2];
-            decoderRes = results[3];
-        } catch (e) {
-            throw new Error(`Failed parallel load of models: ${e.message}`);
-        }
-    }
-
-    textConditionerSession = textCondRes;
-    flowLmMainSession = flowMainRes;
-    flowLmFlowSession = flowFlowRes;
-    mimiDecoderSession = decoderRes;
-
-    const tokenizerResponse = await fetch(bundlePath(language, bundleMetadata.tokenizer_file));
-    if (!tokenizerResponse.ok) {
-        throw new Error(`Failed to load tokenizer for ${language}`);
-    }
-    const tokenizerBuffer = await tokenizerResponse.arrayBuffer();
-    ensureSentencepieceLoaded();
-    tokenizerProcessor = new self.SentencePieceProcessor();
-    await tokenizerProcessor.loadFromArrayBuffer(tokenizerBuffer);
-
-    bosBeforeVoice = null;
-    if (bundleMetadata.bos_before_voice_file) {
-        const bosResponse = await fetch(bundlePath(language, bundleMetadata.bos_before_voice_file));
-        if (bosResponse.ok) {
-            bosBeforeVoice = parseNpyFloat32(await bosResponse.arrayBuffer());
-        }
-    }
-
-    predefinedVoiceRecords = {};
-    const voicesResponse = await fetch(bundlePath(language, "voices.bin"));
-    if (voicesResponse.ok) {
-        predefinedVoiceRecords = parseVoiceStatesBin(await voicesResponse.arrayBuffer());
-    }
-
-    voiceConditioningCache = new Map();
-    let defaultVoice = bundleMetadata.predefined_voices?.includes("alba") ? "alba" : null;
-    if (!defaultVoice) {
-        defaultVoice = Object.keys(predefinedVoiceRecords)[0] || null;
-    }
-    currentVoiceName = defaultVoice;
-
-    if (defaultVoice) {
-        await ensurePredefinedVoiceCached(defaultVoice, {
-            force: true,
-            statusText: `Preparing voice (${defaultVoice})...`,
-        });
-    }
-
-    if (customVoiceEmbedding) {
-        voiceConditioningCache.delete("custom");
-    }
-
-    isReady = true;
-
-    postMessage({
-        type: "voices_loaded",
-        voices: bundleMetadata.predefined_voices || Object.keys(predefinedVoiceRecords),
-        defaultVoice,
-        language,
-    });
-    postMessage({
-        type: "bundle_loaded",
-        language,
-        sampleRate: currentSampleRate,
-        initialLoad,
-    });
-    postMessage({ type: "status", status: "Ready", state: "idle" });
-    postMessage({ type: "model_status", status: "ready", text: `Ready (${language})` });
-    if (initialLoad) {
-        postMessage({ type: "loaded" });
+    try {
+        return await runtime.InferenceSession.create(
+            bundlePath(language, MODEL_STEMS[name]),
+            getSessionOptions()
+        );
+    } catch (error) {
+        throw new Error(
+            `Model ${number}/4 (${name}): ${error.message}`
+        );
     }
 }
 
-self.onmessage = async (e) => {
-    const { type, data } = e.data;
+async function ensureEncoderSessionLoaded() {
+    if (mimiEncoderSession) return;
+
+    status("Loading voice encoder...");
+
+    mimiEncoderSession =
+        await runtime.InferenceSession.create(
+            bundlePath(
+                currentLanguage,
+                MODEL_STEMS.mimi_encoder
+            ),
+            getSessionOptions()
+        );
+
+    status("Voice encoder ready", "idle");
+}
+
+async function encodeVoiceAudio(audioData) {
+    await ensureEncoderSessionLoaded();
+
+    const audio = audioData instanceof Float32Array
+        ? audioData
+        : new Float32Array(audioData);
+
+    if (!audio.length) {
+        throw new Error("Empty audio recording.");
+    }
+
+    const input = createTensor(
+        "float32",
+        audio,
+        [1, 1, audio.length]
+    );
+
+    const outputs = await mimiEncoderSession.run({
+        audio: input
+    });
+
+    const embeddings =
+        outputs[mimiEncoderSession.outputNames[0]];
+
+    let dims = embeddings.dims.slice();
+
+    const data = new Float32Array(
+        embeddings.data
+    );
+
+    while (dims.length > 3 && dims[0] === 1) {
+        dims = dims.slice(1);
+    }
+
+    if (dims.length === 2) {
+        dims = [1, dims[0], dims[1]];
+    }
+
+    if (lowMemoryMode()) {
+        await releaseSession(mimiEncoderSession);
+        mimiEncoderSession = null;
+    }
+
+    return {
+        data,
+        shape: dims
+    };
+}
+
+/* LANGUAGE BUNDLE */
+
+async function loadBundle(
+    language,
+    { initialLoad = false } = {}
+) {
+    if (!LANGUAGE_BUNDLES.includes(language)) {
+        throw new Error("Unsupported language.");
+    }
+
+    if (isLoading) {
+        throw new Error("Models are already loading.");
+    }
+
+    isLoading = true;
+    isReady = false;
 
     try {
-        if (type === "load") {
-            await loadBundle(DEFAULT_LANGUAGE, { initialLoad: true });
-            return;
+        await loadOrt();
+
+        status(`Loading ${language} bundle...`);
+
+        const metadataResponse = await fetch(
+            bundlePath(language, "bundle.json")
+        );
+
+        if (!metadataResponse.ok) {
+            throw new Error(
+                "Unable to download bundle metadata."
+            );
         }
 
-        if (type === "set_language") {
-            if (isGenerating) {
-                postMessage({ type: "error", error: "Cannot switch language while generation is running." });
-                return;
+        bundleMetadata = await metadataResponse.json();
+
+        currentLanguage = language;
+
+        currentSampleRate = Number(
+            bundleMetadata.sample_rate
+        );
+
+        currentSamplesPerFrame = Number(
+            bundleMetadata.samples_per_frame
+        );
+
+        currentLatentDim = Number(
+            bundleMetadata.latent_dim
+        );
+
+        currentConditioningDim = Number(
+            bundleMetadata.conditioning_dim
+        );
+
+        currentMaxTokenPerChunk = Number(
+            bundleMetadata.max_token_per_chunk || 50
+        );
+
+        await releaseModels();
+
+        textConditionerSession = await loadModel(
+            language,
+            "text_conditioner",
+            1
+        );
+
+        await delay(500);
+
+        flowLmMainSession = await loadModel(
+            language,
+            "flow_lm_main",
+            2
+        );
+
+        await delay(500);
+
+        flowLmFlowSession = await loadModel(
+            language,
+            "flow_lm_flow",
+            3
+        );
+
+        await delay(500);
+
+        mimiDecoderSession = await loadModel(
+            language,
+            "mimi_decoder",
+            4
+        );
+
+        status("Loading tokenizer...");
+
+        const tokenizerResponse = await fetch(
+            bundlePath(
+                language,
+                bundleMetadata.tokenizer_file
+            )
+        );
+
+        if (!tokenizerResponse.ok) {
+            throw new Error("Tokenizer download failed.");
+        }
+
+        const tokenizerBuffer =
+            await tokenizerResponse.arrayBuffer();
+
+        ensureSentencepieceLoaded();
+
+        tokenizerProcessor =
+            new self.SentencePieceProcessor();
+
+        await tokenizerProcessor.loadFromArrayBuffer(
+            tokenizerBuffer
+        );
+
+        bosBeforeVoice = null;
+
+        if (bundleMetadata.bos_before_voice_file) {
+            const response = await fetch(
+                bundlePath(
+                    language,
+                    bundleMetadata.bos_before_voice_file
+                )
+            );
+
+            if (response.ok) {
+                bosBeforeVoice = parseNpyFloat32(
+                    await response.arrayBuffer()
+                );
             }
-            await loadBundle(data.language, { initialLoad: false });
-            return;
         }
 
-        if (type === "stop") {
-            isGenerating = false;
-            postMessage({ type: "status", status: "Stopped", state: "idle" });
-            return;
+        status("Loading voice profiles...");
+
+        predefinedVoiceRecords = {};
+
+        const voicesResponse = await fetch(
+            bundlePath(language, "voices.bin")
+        );
+
+        if (voicesResponse.ok) {
+            predefinedVoiceRecords =
+                parseVoiceStatesBin(
+                    await voicesResponse.arrayBuffer()
+                );
         }
 
-        if (!isReady) {
-            postMessage({ type: "error", error: "Models are not loaded yet." });
-            return;
+        voiceConditioningCache = new Map();
+
+        const availableVoices = Object.keys(
+            predefinedVoiceRecords
+        );
+
+        const defaultVoice =
+            availableVoices.includes("alba")
+                ? "alba"
+                : availableVoices[0] || null;
+
+        currentVoiceName = defaultVoice;
+
+        if (defaultVoice) {
+            await ensurePredefinedVoiceCached(
+                defaultVoice,
+                {
+                    force: true,
+                    statusText:
+                        `Preparing voice (${defaultVoice})...`
+                }
+            );
         }
 
-        if (type === "encode_voice") {
-            if (isGenerating) {
-                postMessage({ type: "error", error: "Cannot encode a voice while generation is running." });
-                return;
-            }
-            customVoiceEmbedding = await encodeVoiceAudio(data.audio);
-            currentVoiceName = "custom";
-            await ensureCustomVoiceCached({ force: true, statusText: "Preparing custom voice..." });
-            postMessage({ type: "voice_encoded", voiceName: "custom" });
-            postMessage({ type: "status", status: "Ready", state: "idle" });
-            return;
+        isReady = true;
+
+        emit("voices_loaded", {
+            voices:
+                bundleMetadata.predefined_voices ||
+                availableVoices,
+            defaultVoice,
+            language
+        });
+
+        emit("bundle_loaded", {
+            language,
+            sampleRate: currentSampleRate,
+            initialLoad
+        });
+
+        status("Ready", "idle");
+
+        emit("model_status", {
+            status: "ready",
+            text: `Ready (${language})`
+        });
+
+        if (initialLoad) {
+            emit("loaded");
         }
 
-        if (type === "set_voice") {
-            if (isGenerating) {
-                postMessage({ type: "error", error: "Cannot switch voice while generation is running." });
-                return;
-            }
-            if (data.voiceName === "custom") {
-                await ensureCustomVoiceCached({ statusText: "Preparing custom voice..." });
-                currentVoiceName = "custom";
-            } else {
-                await ensurePredefinedVoiceCached(data.voiceName, {
-                    statusText: `Preparing voice (${data.voiceName})...`,
-                });
-                currentVoiceName = data.voiceName;
-            }
-            postMessage({ type: "voice_set", voiceName: currentVoiceName });
-            postMessage({ type: "status", status: "Ready", state: "idle" });
-            return;
+    } catch (error) {
+        isReady = false;
+
+        try {
+            await releaseModels();
+        } catch (cleanupError) {
+            console.warn(cleanupError);
         }
 
-        if (type === "generate") {
-            if (isGenerating) {
-                return;
-            }
-            await startGeneration(data.text, data.voice || currentVoiceName);
-        }
-    } catch (err) {
-        console.error("Worker error:", err);
-        postMessage({ type: "error", error: err.toString() });
+        throw error;
+
+    } finally {
+        isLoading = false;
     }
-};
+}
+
+/* TEXT PREPARATION */
+
+function prepareTextPrompt(text) {
+    let prompt = String(text || "").trim();
+
+    if (!prompt) {
+        return {
+            text: "",
+            framesAfterEos: 1
+        };
+    }
+
+    prompt = prompt
+        .replace(/\r/g, " ")
+        .replace(/\n/g, " ")
+        .replace(/\s+/g, " ");
+
+    if (bundleMetadata.remove_semicolons) {
+        prompt = prompt.replace(/;/g, ",");
+    }
+
+    const wordCount = prompt
+        .split(/\s+/)
+        .filter(Boolean)
+        .length;
+
+    let framesAfterEos =
+        wordCount <= 4 ? 3 : 1;
+
+    if (
+        bundleMetadata.model_recommended_frames_after_eos
+        != null
+    ) {
+        framesAfterEos = Number(
+            bundleMetadata.model_recommended_frames_after_eos
+        );
+    }
+
+    if (!/[A-ZÀ-Þ]/.test(prompt[0])) {
+        prompt =
+            prompt[0].toUpperCase() +
+            prompt.slice(1);
+    }
+
+    if (/[0-9A-Za-zÀ-ÿ]$/.test(prompt)) {
+        prompt += ".";
+    }
+
+    if (
+        bundleMetadata.pad_with_spaces_for_short_inputs &&
+        wordCount < 5
+    ) {
+        prompt = "        " + prompt;
+    }
+
+    return {
+        text: prompt,
+        framesAfterEos
+    };
+}
+
+function splitIntoBestSentences(text) {
+    const prepared = prepareTextPrompt(text);
+
+    if (!prepared.text) {
+        return {
+            chunks: [],
+            framesAfterEos: prepared.framesAfterEos
+        };
+    }
+
+    const sentences =
+        prepared.text.match(
+            /[^.!?]+[.!?]+|[^.!?]+$/g
+        ) || [prepared.text];
+
+    const chunks = [];
+
+    let currentChunk = "";
+
+    for (const sentence of sentences) {
+        const value = sentence.trim();
+
+        if (!value) continue;
+
+        const ids = tokenizerProcessor.encodeIds(value);
+
+        if (ids.length > currentMaxTokenPerChunk) {
+            if (currentChunk) {
+                chunks.push(currentChunk);
+                currentChunk = "";
+            }
+
+            for (
+                let i = 0;
+                i < ids.length;
+                i += currentMaxTokenPerChunk
+            ) {
+                const part = tokenizerProcessor.decodeIds(
+                    ids.slice(
+                        i,
+                        i + currentMaxTokenPerChunk
+                    )
+                ).trim();
+
+                if (part) chunks.push(part);
+            }
+
+            continue;
+        }
+
+        const combined = currentChunk
+            ? `${currentChunk} ${value}`
+            : value;
+
+        if (
+            tokenizerProcessor.encodeIds(combined).length >
+            currentMaxTokenPerChunk
+        ) {
+            if (currentChunk) {
+                chunks.push(currentChunk);
+            }
+
+            currentChunk = value;
+        } else {
+            currentChunk = combined;
+        }
+    }
+
+    if (currentChunk) {
+        chunks.push(currentChunk);
+    }
+
+    return {
+        chunks,
+        framesAfterEos: prepared.framesAfterEos
+    };
+}
+
+/* SPEECH GENERATION */
 
 async function startGeneration(text, voiceName) {
     isGenerating = true;
-    postMessage({ type: "status", status: "Generating...", state: "running" });
-    postMessage({ type: "generation_started", data: { time: performance.now() } });
+
+    status("Generating...", "running");
+
+    emit("generation_started", {
+        data: {
+            time: performance.now()
+        }
+    });
 
     try {
-        const { chunks, framesAfterEos } = splitIntoBestSentences(text);
+        const {
+            chunks,
+            framesAfterEos
+        } = splitIntoBestSentences(text);
+
         if (!chunks.length) {
-            throw new Error("No text to generate");
+            throw new Error("No text supplied.");
         }
 
         if (voiceName === "custom") {
-            await ensureCustomVoiceCached({ statusText: "Preparing custom voice..." });
+            await ensureCustomVoiceCached();
         } else {
-            await ensurePredefinedVoiceCached(voiceName, {
-                statusText: `Preparing voice (${voiceName})...`,
-            });
+            await ensurePredefinedVoiceCached(voiceName);
         }
+
         currentVoiceName = voiceName;
 
-        await runGenerationPipeline(voiceName, chunks, framesAfterEos);
-    } catch (err) {
-        console.error("Generation error:", err);
-        postMessage({ type: "error", error: err.toString() });
+        await runGenerationPipeline(
+            voiceName,
+            chunks,
+            framesAfterEos
+        );
+
+    } catch (error) {
+        emit("error", {
+            error: error.toString()
+        });
+
     } finally {
         if (isGenerating) {
-            postMessage({ type: "stream_ended" });
-            postMessage({ type: "status", status: "Finished", state: "idle" });
+            emit("stream_ended");
+            status("Finished", "idle");
         }
+
         isGenerating = false;
     }
 }
 
-async function runGenerationPipeline(voiceName, chunks, framesAfterEos) {
-    let mimiState = initStateFromManifest(bundleMetadata.mimi_state_manifest);
-    const emptySeq = createTensor("float32", new Float32Array(0), [1, 0, currentLatentDim]);
-    const emptyTextEmb = createTensor("float32", new Float32Array(0), [1, 0, currentConditioningDim]);
-    const baseFlowState = voiceConditioningCache.get(voiceName);
-    if (!baseFlowState) {
-        throw new Error(`Voice conditioning cache missing for '${voiceName}'.`);
-    }
-    let flowLmState = cloneState(baseFlowState);
+async function runGenerationPipeline(
+    voiceName,
+    chunks,
+    framesAfterEos
+) {
+    const baseFlowState =
+        voiceConditioningCache.get(voiceName);
 
-    const firstChunkFrames = 3;
-    const normalChunkFrames = 12;
-    const allGeneratedLatents = [];
-    let isFirstAudioChunk = true;
-    let totalFlowLmTime = 0;
+    if (!baseFlowState) {
+        throw new Error("Voice state unavailable.");
+    }
+
+    const emptySeq = createTensor(
+        "float32",
+        new Float32Array(0),
+        [1, 0, currentLatentDim]
+    );
+
+    const emptyTextEmb = createTensor(
+        "float32",
+        new Float32Array(0),
+        [1, 0, currentConditioningDim]
+    );
+
+    let firstAudio = true;
+    let totalFrames = 0;
+    let totalFlowTime = 0;
     let totalDecodeTime = 0;
+
     const generationStart = performance.now();
 
-    for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+    for (
+        let chunkIndex = 0;
+        chunkIndex < chunks.length;
+        chunkIndex++
+    ) {
         if (!isGenerating) break;
 
-        if (RESET_FLOW_STATE_EACH_CHUNK && chunkIdx > 0) {
-            flowLmState = cloneState(baseFlowState);
-        }
-        if (RESET_MIMI_STATE_EACH_CHUNK && chunkIdx > 0) {
-            mimiState = initStateFromManifest(bundleMetadata.mimi_state_manifest);
-        }
+        const flowState = cloneState(baseFlowState);
 
-        const chunkText = chunks[chunkIdx];
-        let isFirstAudioChunkOfTextChunk = true;
-        const tokenIds = tokenizerProcessor.encodeIds(chunkText);
-        const textInput = createTensor(
-            "int64",
-            BigInt64Array.from(tokenIds.map((token) => BigInt(token))),
-            [1, tokenIds.length]
+        const mimiState = initStateFromManifest(
+            bundleMetadata.mimi_state_manifest
         );
 
-        let textEmb = (await textConditionerSession.run({ token_ids: textInput }))[textConditionerSession.outputNames[0]];
+        const ids = tokenizerProcessor.encodeIds(
+            chunks[chunkIndex]
+        );
+
+        const textInput = createTensor(
+            "int64",
+            BigInt64Array.from(
+                ids.map(id => BigInt(id))
+            ),
+            [1, ids.length]
+        );
+
+        const textResult =
+            await textConditionerSession.run({
+                token_ids: textInput
+            });
+
+        let textEmb =
+            textResult[textConditionerSession.outputNames[0]];
+
         if (textEmb.dims.length === 2) {
-            textEmb = createTensor("float32", new Float32Array(textEmb.data), [1, textEmb.dims[0], textEmb.dims[1]]);
+            textEmb = createTensor(
+                "float32",
+                new Float32Array(textEmb.data),
+                [
+                    1,
+                    textEmb.dims[0],
+                    textEmb.dims[1]
+                ]
+            );
         }
 
-        const condResult = await flowLmMainSession.run({
-            sequence: emptySeq,
-            text_embeddings: textEmb,
-            ...flowLmState,
-        });
-        updateStateFromManifestOutputs(flowLmState, condResult, bundleMetadata.flow_lm_state_manifest);
-
-        const chunkLatents = [];
-        let chunkDecodedFrames = 0;
-        let currentLatent = createTensor("float32", new Float32Array(currentLatentDim).fill(NaN), [1, 1, currentLatentDim]);
-        let eosStep = null;
-        let chunkEnded = false;
-        let chunkGenTimeMs = 0;
-
-        for (let step = 0; step < MAX_FRAMES; step++) {
-            if (!isGenerating) break;
-            if (step > 0 && step % 4 === 0) {
-                await new Promise((resolve) => setTimeout(resolve, 0));
-            }
-
-            const stepStart = performance.now();
-            const arResult = await flowLmMainSession.run({
-                sequence: currentLatent,
-                text_embeddings: emptyTextEmb,
-                ...flowLmState,
+        const conditioned =
+            await flowLmMainSession.run({
+                sequence: emptySeq,
+                text_embeddings: textEmb,
+                ...flowState
             });
-            const stepElapsed = performance.now() - stepStart;
-            chunkGenTimeMs += stepElapsed;
-            totalFlowLmTime += stepElapsed;
 
-            const conditioning = arResult.conditioning;
-            const eosLogit = arResult.eos_logit.data[0];
-            const isEos = eosLogit > -4.0;
-            if (isEos && eosStep == null) {
-                eosStep = step;
-            }
-            const shouldStop = eosStep != null && step >= eosStep + framesAfterEos;
+        updateStateFromManifestOutputs(
+            flowState,
+            conditioned,
+            bundleMetadata.flow_lm_state_manifest
+        );
 
-            const temperature = 0.7;
-            const std = Math.sqrt(temperature);
-            const latentData = new Float32Array(currentLatentDim);
-            for (let i = 0; i < currentLatentDim; i++) {
-                let u = 0;
-                let v = 0;
-                while (u === 0) u = Math.random();
-                while (v === 0) v = Math.random();
-                latentData[i] = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v) * std;
-            }
+        let currentLatent = createTensor(
+            "float32",
+            new Float32Array(currentLatentDim).fill(NaN),
+            [1, 1, currentLatentDim]
+        );
 
-            const dt = 1.0 / LSD_STEPS;
-            for (let lsdIndex = 0; lsdIndex < LSD_STEPS; lsdIndex++) {
-                const flowResult = await flowLmFlowSession.run({
-                    c: conditioning,
-                    s: stTensors[lsdIndex].s,
-                    t: stTensors[lsdIndex].t,
-                    x: createTensor("float32", latentData, [1, currentLatentDim]),
-                });
-                const flowDir = flowResult.flow_dir.data;
-                for (let i = 0; i < currentLatentDim; i++) {
-                    latentData[i] += flowDir[i] * dt;
-                }
-            }
+        let eosStep = null;
+        let chunkStart = true;
+        let pending = [];
+        let chunkTime = 0;
+        let chunkEnded = false;
 
-            chunkLatents.push(new Float32Array(latentData));
-            allGeneratedLatents.push(new Float32Array(latentData));
-            currentLatent = createTensor("float32", latentData, [1, 1, currentLatentDim]);
-            updateStateFromManifestOutputs(flowLmState, arResult, bundleMetadata.flow_lm_state_manifest);
+        async function decodePending(last) {
+            if (!pending.length) return;
 
-            const pending = chunkLatents.length - chunkDecodedFrames;
-            let decodeSize = 0;
-            if (shouldStop) {
-                decodeSize = pending;
-            } else if (isFirstAudioChunk && pending >= firstChunkFrames) {
-                decodeSize = firstChunkFrames;
-            } else if (pending >= normalChunkFrames) {
-                decodeSize = normalChunkFrames;
-            }
+            const frameCount = pending.length;
 
-            if (decodeSize > 0) {
-                const decodeLatents = new Float32Array(decodeSize * currentLatentDim);
-                for (let frame = 0; frame < decodeSize; frame++) {
-                    decodeLatents.set(chunkLatents[chunkDecodedFrames + frame], frame * currentLatentDim);
-                }
+            const latents = new Float32Array(
+                frameCount * currentLatentDim
+            );
 
-                const decoderStart = performance.now();
-                const decodeResult = await mimiDecoderSession.run({
-                    latent: createTensor("float32", decodeLatents, [1, decodeSize, currentLatentDim]),
-                    ...mimiState,
-                });
-                const decoderElapsed = performance.now() - decoderStart;
-                chunkGenTimeMs += decoderElapsed;
-                totalDecodeTime += decoderElapsed;
+            pending.forEach((frame, index) => {
+                latents.set(
+                    frame,
+                    index * currentLatentDim
+                );
+            });
 
-                for (const entry of bundleMetadata.mimi_state_manifest) {
-                    mimiState[entry.input_name] = decodeResult[entry.output_name];
-                }
+            const start = performance.now();
 
-                chunkDecodedFrames += decodeSize;
-                const audioFloat32 = new Float32Array(decodeResult[mimiDecoderSession.outputNames[0]].data);
-                const isLastChunk = shouldStop && chunkIdx === chunks.length - 1;
+            const result = await mimiDecoderSession.run({
+                latent: createTensor(
+                    "float32",
+                    latents,
+                    [1, frameCount, currentLatentDim]
+                ),
+                ...mimiState
+            });
 
-                postMessage({
-                    type: "audio_chunk",
-                    data: audioFloat32,
+            const elapsed = performance.now() - start;
+
+            totalDecodeTime += elapsed;
+            chunkTime += elapsed;
+
+            updateStateFromManifestOutputs(
+                mimiState,
+                result,
+                bundleMetadata.mimi_state_manifest
+            );
+
+            const audio = new Float32Array(
+                result[mimiDecoderSession.outputNames[0]].data
+            );
+
+            emit(
+                "audio_chunk",
+                {
+                    data: audio,
                     metrics: {
                         bbTime: 0,
                         decTime: 0,
-                        chunkDuration: audioFloat32.length / currentSampleRate,
-                        genTimeSec: chunkGenTimeMs / 1000,
-                        isFirst: isFirstAudioChunk,
-                        isLast: isLastChunk,
-                        chunkStart: isFirstAudioChunkOfTextChunk,
-                    },
-                }, [audioFloat32.buffer]);
+                        chunkDuration:
+                            audio.length / currentSampleRate,
+                        genTimeSec: chunkTime / 1000,
+                        isFirst: firstAudio,
+                        isLast: last,
+                        chunkStart
+                    }
+                },
+                [audio.buffer]
+            );
 
-                isFirstAudioChunk = false;
-                isFirstAudioChunkOfTextChunk = false;
-                chunkGenTimeMs = 0;
+            firstAudio = false;
+            chunkStart = false;
+            chunkTime = 0;
+            pending = [];
+        }
+
+        for (let step = 0; step < MAX_FRAMES; step++) {
+            if (!isGenerating) break;
+
+            if (step > 0 && step % 4 === 0) {
+                await delay(0);
             }
 
-            if (shouldStop) {
+            const start = performance.now();
+
+            const arResult = await flowLmMainSession.run({
+                sequence: currentLatent,
+                text_embeddings: emptyTextEmb,
+                ...flowState
+            });
+
+            const elapsed = performance.now() - start;
+
+            totalFlowTime += elapsed;
+            chunkTime += elapsed;
+
+            const conditioning = arResult.conditioning;
+
+            const eosLogit = arResult.eos_logit.data[0];
+
+            if (eosLogit > -4 && eosStep === null) {
+                eosStep = step;
+            }
+
+            const shouldStop =
+                eosStep !== null &&
+                step >= eosStep + framesAfterEos;
+
+            const latent = new Float32Array(
+                currentLatentDim
+            );
+
+            const std = Math.sqrt(0.7);
+
+            for (let i = 0; i < latent.length; i++) {
+                let u = 0;
+                let v = 0;
+
+                while (u === 0) u = Math.random();
+                while (v === 0) v = Math.random();
+
+                latent[i] =
+                    Math.sqrt(-2 * Math.log(u)) *
+                    Math.cos(2 * Math.PI * v) *
+                    std;
+            }
+
+            const dt = 1 / LSD_STEPS;
+
+            for (let i = 0; i < LSD_STEPS; i++) {
+                const flowResult =
+                    await flowLmFlowSession.run({
+                        c: conditioning,
+                        s: stTensors[i].s,
+                        t: stTensors[i].t,
+                        x: createTensor(
+                            "float32",
+                            latent,
+                            [1, currentLatentDim]
+                        )
+                    });
+
+                const direction =
+                    flowResult.flow_dir.data;
+
+                for (let j = 0; j < latent.length; j++) {
+                    latent[j] += direction[j] * dt;
+                }
+            }
+
+            pending.push(
+                new Float32Array(latent)
+            );
+
+            totalFrames++;
+
+            currentLatent = createTensor(
+                "float32",
+                latent,
+                [1, 1, currentLatentDim]
+            );
+
+            updateStateFromManifestOutputs(
+                flowState,
+                arResult,
+                bundleMetadata.flow_lm_state_manifest
+            );
+
+            const finalFrame =
+                shouldStop || step === MAX_FRAMES - 1;
+
+            const threshold = firstAudio ? 3 : 12;
+
+            if (
+                finalFrame ||
+                pending.length >= threshold
+            ) {
+                await decodePending(
+                    finalFrame &&
+                    chunkIndex === chunks.length - 1
+                );
+            }
+
+            if (finalFrame) {
                 chunkEnded = true;
                 break;
             }
         }
 
-        if (chunkEnded && isGenerating && chunkIdx < chunks.length - 1) {
-            const gapSamples = Math.max(1, Math.floor(CHUNK_GAP_SEC * currentSampleRate));
-            const silence = new Float32Array(gapSamples);
-            postMessage({
-                type: "audio_chunk",
-                data: silence,
-                metrics: {
-                    bbTime: 0,
-                    decTime: 0,
-                    chunkDuration: gapSamples / currentSampleRate,
-                    isFirst: false,
-                    isLast: false,
-                    isSilence: true,
+        if (
+            chunkEnded &&
+            isGenerating &&
+            chunkIndex < chunks.length - 1
+        ) {
+            const silence = new Float32Array(
+                Math.max(
+                    1,
+                    Math.floor(
+                        CHUNK_GAP_SEC * currentSampleRate
+                    )
+                )
+            );
+
+            emit(
+                "audio_chunk",
+                {
+                    data: silence,
+                    metrics: {
+                        bbTime: 0,
+                        decTime: 0,
+                        chunkDuration:
+                            silence.length / currentSampleRate,
+                        genTimeSec: 0,
+                        isFirst: false,
+                        isLast: false,
+                        isSilence: true
+                    }
                 },
-            }, [silence.buffer]);
+                [silence.buffer]
+            );
         }
     }
 
-    const totalTime = (performance.now() - generationStart) / 1000;
-    const audioSeconds = allGeneratedLatents.length * currentSamplesPerFrame / currentSampleRate;
-    const genTime = (totalFlowLmTime + totalDecodeTime) / 1000;
-    const rtfx = genTime > 0 ? audioSeconds / genTime : 0;
+    const totalTime =
+        (performance.now() - generationStart) / 1000;
 
-    debugLog(`Generation complete for ${voiceName} in ${totalTime.toFixed(2)}s (RTFx ${rtfx.toFixed(2)}x)`);
-    postMessage({
-        type: "status",
+    const audioDuration =
+        totalFrames *
+        currentSamplesPerFrame /
+        currentSampleRate;
+
+    const genTime =
+        (totalFlowTime + totalDecodeTime) / 1000;
+
+    const rtfx =
+        genTime > 0
+            ? audioDuration / genTime
+            : 0;
+
+    emit("status", {
         status: `Finished (RTFx: ${rtfx.toFixed(2)}x)`,
         state: "idle",
-        metrics: { rtfx, genTime, totalTime, audioDuration: audioSeconds },
+        metrics: {
+            rtfx,
+            genTime,
+            totalTime,
+            audioDuration
+        }
     });
 }
+
+/* MESSAGE INTERFACE */
+
+self.onmessage = async function (event) {
+    const {
+        type,
+        data = {}
+    } = event.data || {};
+
+    try {
+        if (type === "load") {
+            await loadBundle(
+                DEFAULT_LANGUAGE,
+                { initialLoad: true }
+            );
+
+            return;
+        }
+
+        if (type === "stop") {
+            isGenerating = false;
+            status("Stopped", "idle");
+            return;
+        }
+
+        if (type === "set_language") {
+            if (isGenerating) {
+                throw new Error(
+                    "Stop generation before switching languages."
+                );
+            }
+
+            await loadBundle(data.language);
+
+            return;
+        }
+
+        if (!isReady) {
+            throw new Error("Models are not loaded yet.");
+        }
+
+        if (type === "encode_voice") {
+            if (isGenerating) {
+                throw new Error(
+                    "Stop generation before cloning a voice."
+                );
+            }
+
+            customVoiceEmbedding =
+                await encodeVoiceAudio(data.audio);
+
+            currentVoiceName = "custom";
+
+            await ensureCustomVoiceCached({
+                force: true
+            });
+
+            emit("voice_encoded", {
+                voiceName: "custom"
+            });
+
+            status("Ready", "idle");
+
+            return;
+        }
+
+        if (type === "set_voice") {
+            if (isGenerating) {
+                throw new Error(
+                    "Stop generation before switching voices."
+                );
+            }
+
+            if (data.voiceName === "custom") {
+                await ensureCustomVoiceCached();
+            } else {
+                await ensurePredefinedVoiceCached(
+                    data.voiceName
+                );
+            }
+
+            currentVoiceName = data.voiceName;
+
+            emit("voice_set", {
+                voiceName: currentVoiceName
+            });
+
+            status("Ready", "idle");
+
+            return;
+        }
+
+        if (type === "generate") {
+            if (isGenerating) return;
+
+            await startGeneration(
+                data.text,
+                data.voice || currentVoiceName
+            );
+        }
+
+    } catch (error) {
+        console.error(
+            "ALFRED // Inference error:",
+            error
+        );
+
+        emit("error", {
+            error: error.toString()
+        });
+    }
+};
+
+emit("status", {
+    status: "Alfred inference engine started",
+    state: "idle"
+});
+
+console.log(
+    "ALFRED // INFERENCE ENGINE BUILD 45"
+);
