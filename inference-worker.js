@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 48;
+const BUILD = 49;
 
 const ORT_VERSION = "1.18.0";
 
@@ -124,6 +124,14 @@ function bundlePath(language, filename) {
 
 async function fetchResource(url, label) {
     let lastError = null;
+    let modelCache = null;
+    try {
+        if (typeof caches !== "undefined") {
+            modelCache = await caches.open("alfred-models-english-v49");
+            const cached = await modelCache.match(url);
+            if (cached) return cached;
+        }
+    } catch (_) {}
 
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
@@ -164,6 +172,9 @@ async function fetchResource(url, label) {
                 throw error;
             }
 
+            if (modelCache) {
+                try { await modelCache.put(url, response.clone()); } catch (_) {}
+            }
             return response;
 
         } catch (error) {
