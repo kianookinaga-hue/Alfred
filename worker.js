@@ -1,15 +1,23 @@
 import { cognitiveCycle } from "./cognitive-core.js";
+import { think } from "./brain.js";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // ALFRED DIAGNOSTIC ENDPOINT
+    // ALFRED API
 
-    if (url.pathname === "/api/diagnostic") {
+    if (url.pathname.startsWith("/api/")) {
+      const headers = {
+        "Cache-Control": "no-store"
+      };
+
       if (request.method !== "POST") {
-        return new Response("Method not allowed", {
-          status: 405
+        return Response.json({
+          error: "Method not allowed"
+        }, {
+          status: 405,
+          headers
         });
       }
 
@@ -21,39 +29,111 @@ export default {
         authorization !==
           `Bearer ${env.DIAGNOSTIC_KEY}`
       ) {
-        return new Response("Unauthorized", {
-          status: 401
+        return Response.json({
+          error: "Unauthorized"
+        }, {
+          status: 401,
+          headers
         });
       }
 
       try {
-        const state = await cognitiveCycle(env);
+
+        // CONVERSATIONAL INTELLIGENCE
+
+        if (url.pathname === "/api/chat") {
+          const body = await request.json();
+
+          if (
+            typeof body.message !== "string" ||
+            !body.message.trim() ||
+            body.message.length > 4000
+          ) {
+            return Response.json({
+              error: "Invalid message"
+            }, {
+              status: 400,
+              headers
+            });
+          }
+
+          const result = await think(
+            body.message,
+            env
+          );
+
+          return Response.json(result, {
+            headers
+          });
+        }
+
+        // MANUAL COGNITIVE DIAGNOSTIC
+
+        if (url.pathname === "/api/diagnostic") {
+          const state = await cognitiveCycle(env);
+
+          return Response.json({
+            status: "operational",
+            intelligence: "online",
+            memory: "online",
+            cycles: state.cycles,
+            lastActive: state.lastActive,
+            reflection:
+              state.observations.at(-1)
+          }, {
+            headers
+          });
+        }
+
+        // SYSTEM STATUS
+
+        if (url.pathname === "/api/status") {
+          const state = await env.MEMORY.get(
+            "alfred-state", "json"
+          );
+
+          return Response.json({
+            assistant: "Alfred",
+            server: "online",
+            aiBinding: Boolean(env.AI),
+            memoryBinding: Boolean(env.MEMORY),
+            cycles: state?.cycles || 0,
+            lastActive: state?.lastActive || null
+          }, {
+            headers
+          });
+        }
 
         return Response.json({
-          status: "operational",
-          intelligence: "online",
-          memory: "online",
-          cycles: state.cycles,
-          lastActive: state.lastActive,
-          reflection:
-            state.observations.at(-1)
+          error: "Unknown endpoint"
+        }, {
+          status: 404,
+          headers
         });
 
       } catch (error) {
+        console.error(
+          "[ALFRED] API failure:",
+          error.message
+        );
+
         return Response.json({
           status: "failed",
           error: error.message
         }, {
-          status: 500
+          status: 500,
+          headers
         });
       }
     }
 
-    // VOICE MODEL GATEWAY
+    // EXISTING APPLICATION
 
     if (!url.pathname.startsWith("/models/")) {
       return env.ASSETS.fetch(request);
     }
+
+    // VOICE MODEL GATEWAY
 
     if (!["GET", "HEAD"].includes(request.method)) {
       return new Response("Method not allowed", {
@@ -122,14 +202,14 @@ export default {
     }
   },
 
-  // BACKGROUND COGNITIVE ENGINE
+  // BACKGROUND INTELLIGENCE
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
       (async () => {
         try {
           console.log(
-            "[ALFRED] Cognitive cycle initiated"
+            "[ALFRED] Cognitive cycle started"
           );
 
           const state = await cognitiveCycle(env);
