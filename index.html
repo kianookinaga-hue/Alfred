@@ -759,24 +759,20 @@ localStorage.removeItem('alfred-muted');
 let speechQueue=Promise.resolve();
 function speak(t){const task=speechQueue.then(()=>playLocalSpeech(t));speechQueue=task.catch(()=>{});return task}
 async function playLocalSpeech(t){
- 
+ if(localStorage.getItem('alfred-muted')==='1')return;
+ if(!('speechSynthesis' in window))throw Error('Device speech unavailable');
  speaking=true;
+ $('waveform').classList.add('speaking');
  try{
-  if(bootPromise)await bootPromise;
-  const v=bootVoice||chooseClone(await savedClones());
-  if(!v)throw Error('Alfred voice unavailable');
-  unlockCloneAudio();await cloneContext?.resume();
-  if(cloneContext?.state!=='running')throw Error('Tap screen to enable audio');
-  await prepareClone(v);
-  const chunks=await exchange('generate',{text:t,voice:'custom'},'stream_ended');
-  const count=chunks.reduce((n,p)=>n+p.length,0);
-  if(!count)throw Error('No audio generated');
-  const buffer=cloneContext.createBuffer(1,count,24000);
-  let offset=0;for(const chunk of chunks){buffer.copyToChannel(chunk,0,offset);offset+=chunk.length}
-  const src=cloneContext.createBufferSource();src.buffer=buffer;src.connect(cloneContext.destination);
-  $('waveform').classList.add('speaking');
-  await new Promise((resolve,reject)=>{src.onended=resolve;try{src.start()}catch(e){reject(e)}});
- }catch(e){cloneReady=null;cloneWorker?.terminate?.();cloneWorker=null;bootPromise=null;$('notice').textContent=t+'\nCloned voice error: '+e.message;}
+ await new Promise((resolve,reject)=>{
+ const u=new SpeechSynthesisUtterance(t);
+ u.lang='en-GB';u.rate=.95;
+ const voices=speechSynthesis.getVoices();
+ u.voice=voices.find(v=>v.name===localStorage.getItem('alfred-voice'))||voices.find(v=>v.lang==='en-GB'&&/Daniel|Arthur|Oliver/i.test(v.name))||voices.find(v=>v.lang==='en-GB')||null;
+ u.onend=resolve;u.onerror=e=>reject(Error('Speech playback: '+e.error));
+ speechSynthesis.resume();speechSynthesis.speak(u);
+ });
+ }catch(e){$('notice').textContent=t+'\n'+e.message;greetingStarted=false;}
  finally{speaking=false;$('waveform').classList.remove('speaking');if(handsFree)setTimeout(resumeListening,450)}
 }
 document.querySelector('[data-page="settings"]').addEventListener('click',async()=>{const p=document.querySelector('#module .extra');if(!p)return;const label=document.createElement('label');label.textContent='Saved cloned voice';const s=document.createElement('select');label.append(s);p.append(label);try{const voices=await savedClones();for(const v of voices){const o=document.createElement('option');o.value=String(v.id);o.textContent=v.name;s.append(o)}if(!voices.length){label.append(' No saved voices. Create one in Voice Studio.');return} s.value=localStorage.getItem('alfred-clone-id')||String((voices.find(v=>/alfred/i.test(v.name))||voices[0]).id);const b=document.createElement('button');b.textContent='Enable cloned voice';p.append(b);b.onclick=()=>{unlockCloneAudio();localStorage.setItem('alfred-clone-id',s.value);localStorage.removeItem('alfred-clone-disabled');speak('Good evening. Alfred at your service.')};}catch(e){label.append(' '+e.message)}});
@@ -786,9 +782,9 @@ function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.g
 async function preloadAlfred(){const voices=await savedClones();bootVoice=chooseClone(voices);if(!bootVoice){$('notice').textContent='Downloading Alfred voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'no-cache'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));$('notice').textContent='Voice recording decoded. Loading speech model…';await prepareClone(bootVoice);$('notice').textContent='Alfred voice ready. Tap to hear greeting.';refreshStatus();}
 async function greetAlfred(){if(greetingStarted||busy||speaking||document.hidden)return;try{if(greetingStarted||busy||speaking)return;greetingStarted=true;const h=new Date().getHours();await speak((h<12?'Good morning':h<18?'Good afternoon':'Good evening')+'. How are you today?');}catch(e){$('notice').textContent=e.message}}
 localStorage.removeItem('alfred-clone-disabled');
-bootPromise=preloadAlfred();bootPromise.then(greetAlfred).catch(e=>{bootPromise=null;cloneReady=null;cloneWorker?.terminate?.();cloneWorker=null;$('notice').textContent=e.message});
+$('notice').textContent='Tap to enable Alfred voice.';
 function firstInteraction(){unlockCloneAudio();greetAlfred();}
-window.addEventListener('load',firstInteraction,{once:true});
+
 document.addEventListener('pointerdown',firstInteraction,{capture:true});
 document.addEventListener('keydown',firstInteraction,{once:true,capture:true});
 refreshStatus();
