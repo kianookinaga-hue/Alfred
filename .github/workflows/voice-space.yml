@@ -30,5 +30,6 @@ jobs:
           info = api.space_info("Vengeance2004/Alfred-Voice")
           if not info.private:
               raise RuntimeError("Voice reference requires a private Space")
+          api.add_space_secret(repo_id="Vengeance2004/Alfred-Voice", key="WAYNE_VOICE_TOKEN", value=os.environ["HF_TOKEN"])
           api.upload_folder(repo_id="Vengeance2004/Alfred-Voice", repo_type="space", folder_path="voice-server")
           PY
