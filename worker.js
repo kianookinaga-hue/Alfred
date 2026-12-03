@@ -563,9 +563,11 @@ Both interfaces share this intelligence. Only claim application actions when con
 `;
 
 
+      const simple=/^(?:hello|hi|hey|good morning|good evening|how are you|thank you|thanks|good night)[.!? ]*$/i.test(message.trim());
+      const selectedModel=simple?"@cf/meta/llama-3.1-8b-instruct-fp8-fast":MODEL;
       const result = await env.AI.run(
 
-        MODEL,
+        selectedModel,
 
         {
 
@@ -579,7 +581,7 @@ Both interfaces share this intelligence. Only claim application actions when con
                 : "")
             },
 
-            ...conversation.slice(-10),
+            ...conversation.slice(simple?-2:-10),
 
             {
               role: "user",
@@ -588,7 +590,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           ],
 
-          max_tokens: /\b(?:explain|compare|analyze|analyse|code|plan|detail|design|why|how)\b/i.test(message) ? 600 : 180,
+          max_tokens: simple?60:/\b(?:explain|compare|analyze|analyse|code|plan|detail|design|why|how)\b/i.test(message) ? 600 : 180,
 
           temperature: 0.2
 
@@ -616,7 +618,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
         engine: "ALFRED 2.0",
 
-        model: MODEL,
+        model: selectedModel,
 
         timestamp: now.toISOString()
 
