@@ -1,0 +1,3 @@
+# Alfred voice server
+
+Python 3.9 CPU environment. Install OpenVoice V2 and MeloTTS from their official repositories (https://github.com/myshell-ai/OpenVoice and https://github.com/myshell-ai/MeloTTS), following their installation instructions, then install fastapi and uvicorn. Download official OpenVoice V2 checkpoints into checkpoints_v2. Supply an authorized reference recording as reference.wav. Set WAYNE_VOICE_TOKEN to a strong secret. Run uvicorn app:app --host 0.0.0.0 --port 7860. Deploy behind HTTPS. Configure Alfred's Worker secrets WAYNE_VOICE_URL and WAYNE_VOICE_TOKEN only after /health and authenticated /speech are tested. This prototype is not yet runtime tested.
