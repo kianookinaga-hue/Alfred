@@ -45,10 +45,12 @@ export default {
           if(size>1100000) return Response.json({error:"Audio too long"},{status:413,headers});
           const audio=new Uint8Array(await request.arrayBuffer());
           if(audio.length<44||audio.length>1100000||String.fromCharCode(...audio.slice(0,4))!=="RIFF") return Response.json({error:"Invalid WAV audio"},{status:400,headers});
-          const result=await env.AI.run("@cf/openai/whisper",{audio:Array.from(audio)});
+          let binary="";for(let i=0;i<audio.length;i+=8192)binary+=String.fromCharCode(...audio.subarray(i,i+8192));
+          const result=await env.AI.run("@cf/openai/whisper-large-v3-turbo",{audio:btoa(binary),language:"en",task:"transcribe",vad_filter:true,condition_on_previous_text:false});
           const segments=Array.isArray(result.segments)?result.segments:[];
           const reliable=segments.filter(s=>!(s.no_speech_prob>0.6)&&!(s.avg_logprob< -1.2));
-          const transcript=segments.length?reliable.map(s=>s.text||"").join(" ").trim():String(result.text||"").trim();
+          let transcript=segments.length?reliable.map(s=>s.text||"").join(" ").trim():String(result.text||"").trim();
+          if(/^(?:thank you(?: for (?:watching|listening))?|thanks for watching|please subscribe|subtitles by)[.! ]*$/i.test(transcript)&&audio.length<64044)transcript="";
           return Response.json({text:transcript},{headers});
         }
         if(url.pathname === "/api/organizer") return organizer(request,env);
