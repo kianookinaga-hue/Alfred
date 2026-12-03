@@ -16,7 +16,7 @@ function speak(t){
  try{unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
  speaking=true;voiceStatus.textContent='Preparing speech';let chunks=[],length=0,next=0,last=null;
  const flush=()=>{if(!length||epoch!==cloneEpoch)return;const buffer=cloneContext.createBuffer(1,length,24000);const samples=buffer.getChannelData(0);let offset=0;for(const chunk of chunks){samples.set(chunk,offset);offset+=chunk.length}chunks=[];length=0;const node=cloneContext.createBufferSource();node.buffer=buffer;node.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.06);node.start(next);next+=buffer.duration;cloneNodes.add(node);voiceStatus.textContent='Speaking';last=new Promise(resolve=>{node.onended=()=>{cloneNodes.delete(node);resolve()}})};
- await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;chunks.push(pcm.slice());length+=pcm.length;if(length>=48000)flush()});
+ await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;chunks.push(pcm.slice());length+=pcm.length;if(length>=(next===0?24000:48000))flush()});
  if(epoch!==cloneEpoch)return false;flush();if(last)await last;else throw Error('Voice engine returned no audio');
  return epoch===cloneEpoch;
  }catch(e){voiceStatus.textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;if(voiceStatus.textContent==='Speaking')voiceStatus.textContent='Voice ready'}
