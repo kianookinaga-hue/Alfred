@@ -39,6 +39,15 @@ export default {
       }
 
       try {
+        if (url.pathname === "/api/transcribe") {
+          if (!env.AI) return Response.json({error:"Speech recognition service unavailable"},{status:503,headers});
+          const size=Number(request.headers.get("Content-Length")||0);
+          if(size>1100000) return Response.json({error:"Audio too long"},{status:413,headers});
+          const audio=new Uint8Array(await request.arrayBuffer());
+          if(audio.length<44||audio.length>1100000||String.fromCharCode(...audio.slice(0,4))!=="RIFF") return Response.json({error:"Invalid WAV audio"},{status:400,headers});
+          const result=await env.AI.run("@cf/openai/whisper",{audio:Array.from(audio)});
+          return Response.json({text:result.text||""},{headers});
+        }
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
