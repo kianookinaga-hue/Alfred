@@ -1,798 +1,1191 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#050709">
-<title>ALFRED</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#090b0e"><title>Alfred</title><style>html,body{margin:0;height:100%;background:#090b0e}body{box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}#app{height:100%;height:100dvh;max-height:100%}@media(max-width:500px){#app .alfred-sidebar{display:none}#app .alfred-message{margin-left:0}#app .alfred-header{letter-spacing:1px}}</style></head><body><main id="app"></main><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
 
-<style>
-:root {
-  --bg: #050709;
-  --panel: #0b1014;
-  --border: #343d44;
-  --red: #d32330;
-  --text: #dce0e4;
-  --muted: #828b94;
-}
+(() => {
 
-* {
-  box-sizing: border-box;
-}
+  const KEY = "wayne-alfred-memory-v1";
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: Arial, sans-serif;
-}
+  const API = "/api/alfred";
 
-button, input {
-  font: inherit;
-}
+  const started = Date.now();
 
-button {
-  cursor: pointer;
-  color: inherit;
-  -webkit-tap-highlight-color: transparent;
-}
+  let memory = {
+    facts: [],
+    history: []
+  };
 
-.app {
-  max-width: 600px;
-  margin: auto;
-  padding: 12px;
-  padding-top: max(12px, env(safe-area-inset-top));
-}
+  let busy = false;
 
-/* HEADER */
+  try {
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 0 16px;
-  border-bottom: 1px solid var(--border);
-}
+    const saved = JSON.parse(
+      localStorage.getItem(KEY) || "{}"
+    );
 
-.wayne {
-  text-align: center;
-  min-width: 58px;
-}
+    memory.facts = Array.isArray(saved.facts)
+      ? saved.facts
+      : [];
 
-.logo {
-  font-family: Georgia, serif;
-  font-size: 38px;
-  line-height: 1;
-}
+    memory.history = Array.isArray(saved.history)
+      ? saved.history
+      : [];
 
-.company {
-  font-size: 7px;
-  letter-spacing: 2px;
-  line-height: 1.5;
-}
+  } catch {}
 
-.brand {
-  text-align: center;
-  flex: 1;
-}
+  function saveMemory() {
 
-.brand h1 {
-  font-size: 23px;
-  font-weight: 400;
-  letter-spacing: 4px;
-  margin: 0;
-}
+    try {
 
-.brand p {
-  font-size: 7px;
-  letter-spacing: 1.4px;
-  color: var(--muted);
-  margin: 8px 0 0;
-}
+      localStorage.setItem(
+        KEY,
+        JSON.stringify(memory)
+      );
 
-.clock {
-  font-family: monospace;
-  font-size: 12px;
-  text-align: right;
-}
+    } catch(error) {
 
-#date {
-  font-size: 8px;
-  color: var(--muted);
-  margin-top: 5px;
-}
+      console.error("Memory error:", error);
 
-/* ALFRED PORTRAIT */
-
-.portrait {
-  position: relative;
-  margin-top: 14px;
-  height: 310px;
-  border: 1px solid #596168;
-  overflow: hidden;
-  border-radius: 8px;
-  background: #080c10;
-}
-
-.portrait img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 35%;
-}
-
-.shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    transparent 55%,
-    #050709e8 100%
-  );
-  pointer-events: none;
-}
-
-.frame {
-  position: absolute;
-  inset: 7px;
-  border: 1px solid #ffffff20;
-  border-radius: 5px;
-  pointer-events: none;
-}
-
-.portrait-header {
-  position: absolute;
-  top: 17px;
-  left: 17px;
-  right: 17px;
-  display: flex;
-  justify-content: space-between;
-  font-family: monospace;
-  font-size: 10px;
-  letter-spacing: 1px;
-}
-
-.waveform {
-  position: absolute;
-  bottom: 15px;
-  left: 12%;
-  right: 12%;
-  height: 35px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 3px;
-}
-
-.waveform span {
-  width: 2px;
-  height: 2px;
-  background: var(--red);
-  box-shadow: 0 0 5px #d3233066;
-}
-
-/* CONVERSATION */
-
-.controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 14px 0;
-}
-
-.mic {
-  flex-shrink: 0;
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  border: 1px solid var(--red);
-  background: #14090c;
-  display: grid;
-  place-items: center;
-}
-
-.input-box {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
-}
-
-.input-box input {
-  width: 100%;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  padding: 13px;
-  font-size: 14px;
-}
-
-.send {
-  border: none;
-  background: transparent;
-  color: var(--red);
-  padding: 10px;
-}
-
-svg {
-  width: 23px;
-  height: 23px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#notice {
-  font-size: 11px;
-  color: var(--muted);
-  text-align: center;
-  min-height: 14px;
-  margin-bottom: 10px;
-}
-
-/* APPLICATION GRID */
-
-.modules {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
-}
-
-.tile {
-  position: relative;
-  min-height: 77px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  background: linear-gradient(
-    145deg, #11171c, #070a0d
-  );
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 10px;
-  letter-spacing: 1px;
-}
-
-.tile svg {
-  width: 27px;
-  height: 27px;
-}
-
-.tile::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 24px;
-  height: 1px;
-  background: #812129;
-}
-
-.tile.active {
-  border-color: var(--red);
-  background: linear-gradient(
-    145deg, #251014, #090b0e
-  );
-}
-
-.tile:active {
-  background: #281317;
-}
-
-/* INFORMATION PANELS */
-
-.dashboard {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 9px;
-  margin-top: 14px;
-}
-
-.panel {
-  min-width: 0;
-  background: linear-gradient(
-    145deg, #0d1216, #07090c
-  );
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 11px;
-}
-
-.panel h2 {
-  margin: 0 0 10px;
-  padding-left: 8px;
-  border-left: 2px solid var(--red);
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 1px;
-}
-
-.status-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-  padding: 8px 0;
-  border-top: 1px solid #ffffff0b;
-  font-size: 9px;
-}
-
-.status {
-  color: var(--muted);
-  font-family: monospace;
-  font-size: 8px;
-}
-
-.empty {
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--muted);
-}
-
-.activity {
-  min-height: 110px;
-}
-
-.system-info {
-  font-family: monospace;
-  font-size: 10px;
-  line-height: 1.8;
-  color: var(--muted);
-}
-
-/* MODULE VIEW */
-
-.module-view {
-  display: none;
-  min-height: 180px;
-  margin-top: 14px;
-}
-
-.module-view h2 {
-  font-size: 15px;
-  letter-spacing: 2px;
-}
-
-.module-view p {
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--muted);
-}
-
-/* FOOTER */
-
-.footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 5px;
-  margin-top: 14px;
-  padding: 14px 5px;
-  border-top: 1px solid var(--border);
-  font-family: monospace;
-  font-size: 8px;
-  letter-spacing: .5px;
-  color: var(--muted);
-}
-
-.red {
-  color: var(--red);
-}
-
-@media (max-width: 360px) {
-  .brand h1 {
-    font-size: 18px;
-  }
-
-  .portrait {
-    height: 270px;
-  }
-
-  .status-row {
-    font-size: 8px;
-  }
-}
-
- 
-.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
-#notice{white-space:pre-wrap;font-size:14px;line-height:1.6;text-align:left}.extra button{margin:4px}.extra a{color:#dce0e4}.extra pre{max-height:45vh;overflow:auto}.extra label{display:block;margin:10px 0}.extra select{background:#10161a;color:#dce0e4;padding:8px}</style>
-</head>
-
-<body>
-
-<!-- ICON LIBRARY -->
-
-<svg xmlns="http://www.w3.org/2000/svg"
-style="display:none">
-
-  <symbol id="i-chat" viewBox="0 0 24 24">
-    <path d="M21 4H3v14h5v4l5-4h8z"/>
-    <path d="M7 11h1m4 0h1m4 0h1"/>
-  </symbol>
-
-  <symbol id="i-memory" viewBox="0 0 24 24">
-    <ellipse cx="12" cy="5" rx="9" ry="3"/>
-    <path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/>
-  </symbol>
-
-  <symbol id="i-thoughts" viewBox="0 0 24 24">
-    <path d="M12 4C7 0 3 5 5 9c-5 3-3 9 1 9 0 5 6 5 6 1V4zm0 0c5-4 9 1 7 5 5 3 3 9-1 9 0 5-6 5-6 1"/>
-    <path d="M5 9l3 2m11-2l-3 2M6 18l2-3m10 3l-2-3"/>
-  </symbol>
-
-  <symbol id="i-activity" viewBox="0 0 24 24">
-    <path d="M1 12h5l3-9 5 18 3-9h6"/>
-  </symbol>
-
-  <symbol id="i-book" viewBox="0 0 24 24">
-    <path d="M12 5C8 2 4 2 1 4v16c4-2 8-2 11 1 3-3 7-3 11-1V4c-3-2-7-2-11 1v16"/>
-  </symbol>
-
-  <symbol id="i-tools" viewBox="0 0 24 24">
-    <path d="M14 6l4-4 4 4-4 4-4-1L4 22l-3-3L12 8z"/>
-    <path d="M3 3l4 1 14 15-2 2L4 7z"/>
-  </symbol>
-
-  <symbol id="i-operations" viewBox="0 0 24 24">
-    <rect x="3" y="4" width="18" height="17" rx="2"/>
-    <path d="M7 2v4m10-4v4M3 9h18m-14 5h10m-10 3h6"/>
-  </symbol>
-
-  <symbol id="i-folder" viewBox="0 0 24 24">
-    <path d="M2 5h8l3 3h9v13H2z"/>
-  </symbol>
-
-  <symbol id="i-settings" viewBox="0 0 24 24">
-    <circle cx="12" cy="12" r="4"/>
-    <path d="M9 2h6l1 4 4 1 2 5-3 3v4l-5 3-3-3-4 1-4-4 2-4-2-4 5-2z"/>
-  </symbol>
-
-  <symbol id="i-mic" viewBox="0 0 24 24">
-    <rect x="9" y="2" width="6" height="13" rx="3"/>
-    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>
-  </symbol>
-
-  <symbol id="i-send" viewBox="0 0 24 24">
-    <path d="M2 10L22 2l-8 20-4-8zM10 14L22 2"/>
-  </symbol>
-
-</svg>
-
-<main class="app">
-
-<header class="header">
-
-  <div class="wayne">
-    <div class="logo">W</div>
-    <div class="company">WAYNE<br>ENTERPRISES</div>
-  </div>
-
-  <div class="brand">
-    <h1>A.L.F.R.E.D.</h1>
-    <p>EXECUTIVE INTELLIGENCE SYSTEM</p>
-  </div>
-
-  <div class="clock">
-    <div id="clock"></div>
-    <div id="date"></div>
-  </div>
-
-</header>
-
-<section id="home">
-
-  <div class="portrait">
-    <img src="./IMG_5336.jpeg" alt="Alfred" onerror="this.hidden=true;document.getElementById('portrait-fallback').hidden=false"><div id="portrait-fallback" hidden style="position:absolute;inset:0;text-align:center;padding-top:20%;color:#828b94">PORTRAIT ASSET NOT INSTALLED</div>
-    <div class="shade"></div>
-    <div class="frame"></div>
-
-    <div class="portrait-header">
-      <span>ALFRED</span>
-      <span>BUILD 61</span>
-    </div>
-
-    <div class="waveform" id="waveform"></div>
-  </div>
-
-  <div class="controls">
-
-    <button class="mic" id="mic"
-      aria-label="Microphone">
-      <svg><use href="#i-mic"/></svg>
-    </button>
-
-    <div class="input-box" hidden style="display:none"><input id="message" type="hidden"><button id="send" hidden></button></div><span id="voice-session-label">Start voice conversation</span>
-
-  </div>
-
-  <div id="notice" role="status"></div>
-
-</section>
-
-<nav class="modules">
-
-  <button class="tile active" data-page="alfred">
-    <svg><use href="#i-chat"/></svg>
-    ALFRED
-  </button>
-
-  <button class="tile" data-page="memory">
-    <svg><use href="#i-memory"/></svg>
-    MEMORY
-  </button>
-
-  <button class="tile" data-page="thoughts">
-    <svg><use href="#i-thoughts"/></svg>
-    THOUGHTS
-  </button>
-
-  <button class="tile" data-page="activity">
-    <svg><use href="#i-activity"/></svg>
-    ACTIVITY
-  </button>
-
-  <button class="tile" data-page="knowledge">
-    <svg><use href="#i-book"/></svg>
-    KNOWLEDGE
-  </button>
-
-  <button class="tile" data-page="tools">
-    <svg><use href="#i-tools"/></svg>
-    TOOLS
-  </button>
-
-  <button class="tile" data-page="operations">
-    <svg><use href="#i-operations"/></svg>
-    OPERATIONS
-  </button>
-
-  <button class="tile" data-page="archives">
-    <svg><use href="#i-folder"/></svg>
-    ARCHIVES
-  </button>
-
-  <button class="tile" data-page="settings">
-    <svg><use href="#i-settings"/></svg>
-    SETTINGS
-  </button>
-
-</nav>
-
-<section class="panel module-view" id="module">
-  <h2 id="module-title"></h2>
-  <p id="module-description"></p>
-</section>
-
-<section class="dashboard" id="dashboard">
-
-  <div class="panel">
-    <h2>SYSTEM STATUS</h2>
-
-    <div class="status-row">
-      INTELLIGENCE
-      <span class="status">UNLINKED</span>
-    </div>
-
-    <div class="status-row">
-      MEMORY
-      <span class="status">UNLINKED</span>
-    </div>
-
-    <div class="status-row">
-      VOICE ENGINE
-      <span class="status">UNLINKED</span>
-    </div>
-
-    <div class="status-row">
-      COGNITIVE CORE
-      <span class="status">UNLINKED</span>
-    </div>
-
-    <div class="status-row">
-      MICROPHONE
-      <span class="status">OFF</span>
-    </div>
-
-  </div>
-
-  <div class="panel">
-    <h2>CURRENT OBJECTIVES</h2>
-    <div class="empty">
-      No objectives loaded.
-    </div>
-  </div>
-
-  <div class="panel activity">
-    <h2>RECENT ACTIVITY</h2>
-    <div class="empty">
-      No activity loaded.
-    </div>
-  </div>
-
-  <div class="panel">
-    <h2>SYSTEM INFORMATION</h2>
-    <div class="system-info">
-      ARCH / ALFRED<br>
-      BUILD / 55<br>
-      DISPLAY / ADAPTIVE<br>
-      MODE / PERSONAL ASSISTANT
-    </div>
-  </div>
-
-</section>
-
-<footer class="footer">
-  <span>WAYNE ENTERPRISES</span>
-  <span>ALFRED <b class="red">//</b> 56</span>
-  <span>PERSONAL ASSISTANT</span>
-</footer>
-
-</main>
-
-<script src="main-thread-worker-shim.js?v=49"></script>
-<script>
-
-"use strict";
-
-const $ = id => document.getElementById(id);
-
-/* CLOCK */
-
-function updateClock() {
-  const now = new Date();
-
-  $("clock").textContent =
-    now.toLocaleTimeString("en-GB");
-
-  $("date").textContent =
-    now.toLocaleDateString("en-GB", {
-      day: "2-digit",
-      month: "short"
-    }).toUpperCase();
-}
-
-updateClock();
-setInterval(updateClock, 1000);
-
-/* IDLE WAVEFORM */
-
-for (let i = 0; i < 55; i++) {
-  $("waveform").appendChild(
-    document.createElement("span")
-  );
-}
-
-/* APPLICATION NAVIGATION */
-
-const descriptions = {
-  memory: "Conversation history and retained information.",
-  thoughts: "Generated reflections and ideas.",
-  activity: "Background tasks and system activity.",
-  knowledge: "Research and reference material.",
-  tools: "Calculations and personal utilities.",
-  operations: "Personal projects, schedules and planning.",
-  archives: "Saved documents and records.",
-  settings: "Voice, personality, privacy and system preferences."
-};
-
-document.querySelectorAll(".tile")
-.forEach(button => {
-
-  button.addEventListener("click", () => {
-
-    document.querySelectorAll(".tile")
-    .forEach(tile => tile.classList.remove("active"));
-
-    button.classList.add("active");
-
-    const page = button.dataset.page;
-    const home = page === "alfred";
-
-    $("home").style.display =
-      home ? "block" : "none";
-
-    $("dashboard").style.display =
-      home ? "grid" : "none";
-
-    $("module").style.display =
-      home ? "none" : "block";
-
-    if (!home) {
-      $("module-title").textContent =
-        page.toUpperCase();
-
-      $("module-description").textContent =
-        descriptions[page] +
-        " ";
     }
 
-  });
+  }
 
-});
+  function getTime() {
 
-/* CONVERSATION CONTROLS */
+    return new Date().toLocaleTimeString(
+      "en-US",
+      {
+        timeZone: "Pacific/Honolulu",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true
+      }
+    ) + " HST";
+
+  }
+
+  function getDate() {
+
+    return new Date().toLocaleDateString(
+      "en-US",
+      {
+        timeZone: "Pacific/Honolulu",
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric"
+      }
+    );
+
+  }
+
+  function greeting() {
+
+    const hour = Number(
+
+      new Intl.DateTimeFormat(
+        "en-US",
+        {
+          timeZone: "Pacific/Honolulu",
+          hour: "numeric",
+          hourCycle: "h23"
+        }
+      ).format(new Date())
+
+    );
+
+    if (hour < 12) {
+
+      return "Good morning, sir. How are you getting on today?";
+
+    }
+
+    if (hour < 18) {
+
+      return "Good afternoon, sir. What's on your mind?";
+
+    }
+
+    return "Good evening, sir. I trust the day hasn't been entirely disastrous.";
+
+  }
+
+  function addHistory(role, content) {
+
+    memory.history.push({
+
+      role,
+      content,
+      timestamp: new Date().toISOString()
+
+    });
+
+    memory.history =
+      memory.history.slice(-100);
+
+    saveMemory();
+
+  }
 
 
-let busy=false, recognition=null, handsFree=false, speaking=false;
-const read=(k)=>{try{return JSON.parse(localStorage.getItem(k)||'[]')}catch{return []}};
-function save(k,v){localStorage.setItem(k,JSON.stringify(v))}
-function key(){return localStorage.getItem('alfred-key')||''}
-async function api(path,body={}){if(!key()){const k=prompt('Enter your Cloudflare DIAGNOSTIC_KEY');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key()},body:JSON.stringify(body)});if(r.status===401){localStorage.removeItem('alfred-key');throw Error('Access key rejected. Try again.')}const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return data}
-function deviceSpeak(t){if(localStorage.getItem("alfred-muted")==="1")return;if(!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';const voices=speechSynthesis.getVoices();u.voice=voices.find(v=>v.name===localStorage.getItem('alfred-voice'))||voices.find(v=>v.lang==='en-GB'&&/Daniel|Arthur|Oliver/i.test(v.name))||voices.find(v=>v.lang==='en-GB')||null;u.rate=.95;u.onstart=()=>{speaking=true;$('waveform').classList.add('speaking')};u.onend=u.onerror=()=>{speaking=false;$('waveform').classList.remove('speaking');if(handsFree)setTimeout(resumeListening,450)};speechSynthesis.cancel();speechSynthesis.speak(u)}
-async function sendMessage(){const message=$('message').value.trim();if(!message||busy)return;unlockCloneAudio();busy=true;$('send').disabled=true;$('notice').textContent='';let reply='',pending='',queue=Promise.resolve();const enqueue=t=>{if(!t.trim())return;queue=speak(t.trim())};try{if(!key()){const k=prompt('Enter your Cloudflare DIAGNOSTIC_KEY');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}const r=await fetch('/api/chat-stream',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key()},body:JSON.stringify({message}),signal:AbortSignal.timeout(45000)});if(!r.ok){if(r.status===401)localStorage.removeItem('alfred-key');throw Error('Connection failed: '+r.status)}$('message').value='';const reader=r.body.getReader(),decoder=new TextDecoder();let raw='';while(true){const {done,value}=await reader.read();if(done)break;raw+=decoder.decode(value,{stream:true});const lines=raw.split('\n');raw=lines.pop();for(const line of lines){if(!line.trim())continue;const d=JSON.parse(line);if(typeof d.delta!=='string')continue;reply+=d.delta;pending+=d.delta;$('notice').textContent='';const match=pending.match(/^(.{12,}?[.!?])(?:\s|$)/s);if(match){enqueue(match[1]);pending=pending.slice(match[0].length)}}}enqueue(pending);const history=read('alfred-history');history.push({message,response:reply,time:new Date().toISOString()});save('alfred-history',history.slice(-100));await queue;refreshStatus()}catch(e){$('notice').textContent=e.message;await queue.catch(()=>{})}finally{busy=false;$('send').disabled=false;if(handsFree)setTimeout(resumeListening,450)}}
-$('send').onclick=sendMessage;$('message').addEventListener('keydown',e=>{if(e.key==='Enter')sendMessage()});
-function startRecognition(){if(busy||speaking||recognition)return;const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){$('notice').textContent='Speech recognition unavailable in this browser.';return}if(recognition){recognition.stop();return}unlockCloneAudio();const r=new R();recognition=r;r.lang='en-US';r.onstart=()=>$('mic').setAttribute('aria-pressed','true');r.onend=()=>{recognition=null;$('mic').setAttribute('aria-pressed','false');if(handsFree)setTimeout(resumeListening,450)};r.onerror=e=>{if(e.error==='no-speech'||e.error==='aborted')return;handsFree=false;updateHandsFree();$('notice').textContent='Microphone: '+e.error};r.onresult=e=>{$('message').value=e.results[0][0].transcript;sendMessage()};try{r.start()}catch(e){recognition=null;$('notice').textContent=e.message}};
-document.querySelectorAll('.tile').forEach(b=>b.addEventListener('click',()=>{const page=b.dataset.page;const m=$('module');m.querySelectorAll('.extra').forEach(e=>e.remove());if(page==='alfred')return;const panel=document.createElement('div');panel.className='extra';m.append(panel);const add=(tag,t)=>{const e=document.createElement(tag);e.textContent=t;panel.append(e);return e};if(page==='memory'||page==='activity'){add('pre',read('alfred-history').map(x=>x.time+'\nYou: '+x.message+'\nAlfred: '+x.response).reverse().join('\n\n')||'No local conversations yet.')}else if(page==='settings'){add('button','Set access key').onclick=()=>{localStorage.removeItem('alfred-key');const k=prompt('Cloudflare DIAGNOSTIC_KEY');if(k)localStorage.setItem('alfred-key',k)};add('button','Test connection').onclick=async()=>{try{add('pre',JSON.stringify(await api('status'),null,2))}catch(e){add('p',e.message)}};const link=add('a','Voice Studio');link.href='/voice-studio.html';}else if(page==='thoughts'){add('button','Run reflection').onclick=async()=>{try{add('pre',JSON.stringify(await api('diagnostic'),null,2))}catch(e){add('p',e.message)}}}else{const field=add('textarea','');field.placeholder='Add a note';const k='alfred-'+page;const list=add('pre',read(k).join('\n\n'));add('button','Save note').onclick=()=>{if(!field.value.trim())return;const a=read(k);a.push(field.value.trim());save(k,a);list.textContent=a.join('\n\n');field.value=''}}}));
+  function localCommand(text) {
 
-async function refreshStatus(){const rows=document.querySelectorAll('.status-row .status');rows[2].textContent='ALFRED 2.0';rows[4].textContent=navigator.mediaDevices?.getUserMedia?'AVAILABLE':'UNAVAILABLE';if(!key())return;try{const s=await api('status');rows[0].textContent=s.aiBinding?'CONNECTED':'UNLINKED';rows[1].textContent=s.memoryBinding?'CONNECTED':'UNLINKED';rows[3].textContent=String(s.cycles)+' CYCLES'}catch(e){rows[0].textContent='CHECK ACCESS'}}
-document.querySelectorAll('.tile').forEach(b=>b.addEventListener('click',()=>{const p=b.dataset.page;const panel=document.querySelector('#module .extra');if(!panel)return;const add=(tag,t)=>{const e=document.createElement(tag);e.textContent=t;panel.append(e);return e};if(p==='memory'||p==='thoughts'){add('button','Load server history').onclick=async()=>{try{const d=await api(p==='memory'?'memory':'reflections');add('pre',p==='memory'?d.history.map(x=>x.role+': '+x.content).join('\n\n'):d.observations.map(x=>x.timestamp+'\n'+x.content).join('\n\n'))}catch(e){add('p',e.message)}}}if(p==='knowledge'){const q=add('input','');q.placeholder='Research topic';add('button','Web search').onclick=()=>{if(q.value.trim())window.open('https://www.google.com/search?q='+encodeURIComponent(q.value),'_blank','noopener')}}if(p==='tools'){const a=add('input',''),b=add('input','');a.type=b.type='number';a.placeholder='First number';b.placeholder='Second number';const s=add('select','');for(const op of ['+','−','×','÷']){const o=document.createElement('option');o.textContent=op;s.append(o)}const result=add('p','');add('button','Calculate').onclick=()=>{const x=Number(a.value),y=Number(b.value);result.textContent=!a.value||!b.value?'Enter both numbers':String(s.value==='+'?x+y:s.value==='−'?x-y:s.value==='×'?x*y:y===0?'Cannot divide by zero':x/y)}}if(p==='settings'){add('button','Test original recording').onclick=async()=>{try{const a=new Audio('/alfred-voice.mp3.mp3');await a.play();add('p','Original recording playing')}catch(e){add('p','Recording playback failed: '+e.message)}};add('button','Test speech').onclick=()=>{unlockCloneAudio();speak('Alfred at your service.')};const label=add('label','Device voice ');const s=document.createElement('select');label.append(s);if('speechSynthesis' in window){for(const v of speechSynthesis.getVoices()){const o=document.createElement('option');o.value=v.name;o.textContent=v.name+' ('+v.lang+')';s.append(o)}s.value=localStorage.getItem('alfred-voice')||'';s.onchange=()=>localStorage.setItem('alfred-voice',s.value)}add('button','Test voice').onclick=()=>speak('Good evening. Alfred at your service.');add('button','Toggle speech').onclick=()=>{const muted=localStorage.getItem('alfred-muted')!=='1';localStorage.setItem('alfred-muted',muted?'1':'0');if(muted&&'speechSynthesis' in window)speechSynthesis.cancel();add('p',muted?'Speech disabled':'Speech enabled')};add('button','Lock session').onclick=()=>{localStorage.removeItem('alfred-key');location.reload()}}}));
+    const command =
+      text.toLowerCase().trim();
 
-const handsButton=document.createElement('button');handsButton.textContent='Start conversation';handsButton.style.cssText='background:#10161a;color:#c6cbd0;border:1px solid #343d44;border-radius:6px;padding:8px;margin-top:10px;font-size:12px';$('notice').before(handsButton);
-function updateHandsFree(){handsButton.textContent=handsFree?'End conversation':'Start conversation';handsButton.setAttribute('aria-pressed',String(handsFree));$('voice-session-label').textContent=handsFree?'Voice session active':'Start voice conversation'}
-function resumeListening(){if(handsFree&&!busy&&!speaking&&!recognition&&!document.hidden)startRecognition()}
-handsButton.onclick=()=>{unlockCloneAudio();handsFree=!handsFree;updateHandsFree();if(handsFree){greetingStarted=true;if(!(window.SpeechRecognition||window.webkitSpeechRecognition)){handsFree=false;updateHandsFree();$('notice').textContent='Hands-free speech is not supported in this browser. Use a browser with speech recognition.';return}resumeListening()}else if(recognition)recognition.stop()};
-$('mic').onclick=()=>handsButton.click();
-document.addEventListener('visibilitychange',()=>{if(document.hidden){handsFree=false;updateHandsFree();if(recognition)recognition.stop()}});
+    if (command === "clear conversation") {
 
-let cloneWorker, cloneContext, cloneReady, cloneJob;
-function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;cloneContext ||= new A();cloneContext.resume().catch(()=>{});}catch{}}
-async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
-function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
-async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=52'):new Worker('./inference-worker.js?v=52');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
+      memory.history = [];
 
-let speechQueue=Promise.resolve(), generationQueue=Promise.resolve(), pendingSpeech=0;
-const voiceStatus=document.createElement('div');voiceStatus.style.cssText='font-size:11px;color:#828b94;margin-top:6px';$('notice').after(voiceStatus);
-let cloneNodes=new Set(),cloneEpoch=0,liveEpoch=0,liveTimer;
-function cancelClone(){cloneEpoch++;for(const n of cloneNodes){try{n.stop()}catch{}}cloneNodes.clear();}
-function speak(t){
- if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
- const epoch=cloneEpoch;
- const task=speechQueue.then(async()=>{
- if(epoch!==cloneEpoch)return false;
- try{unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
- speaking=true;let next=cloneContext.currentTime+.18;let last=null;
- await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.04);n.start(next);next+=b.duration;cloneNodes.add(n);last=new Promise(resolve=>{n.onended=()=>{cloneNodes.delete(n);resolve()}});$('waveform').classList.add('speaking');});
- if(last)await last;else if(epoch===cloneEpoch)throw Error('Voice engine returned no audio');return epoch===cloneEpoch;
- }catch(e){$('notice').textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;$('waveform').classList.remove('speaking');if(handsFree)setTimeout(resumeListening,450)}
- });speechQueue=task.catch(()=>false);return task;
-}
-document.querySelector('[data-page="settings"]').addEventListener('click',async()=>{const p=document.querySelector('#module .extra');if(!p)return;const label=document.createElement('label');label.textContent='Saved cloned voice';const s=document.createElement('select');label.append(s);p.append(label);try{const voices=await savedClones();for(const v of voices){const o=document.createElement('option');o.value=String(v.id);o.textContent=v.name;s.append(o)}if(!voices.length){label.append(' No saved voices. Create one in Voice Studio.');return} s.value=localStorage.getItem('alfred-clone-id')||String((voices.find(v=>/alfred/i.test(v.name))||voices[0]).id);const b=document.createElement('button');b.textContent='Save cloned voice selection';p.append(b);b.onclick=()=>{unlockCloneAudio();localStorage.setItem('alfred-clone-id',s.value);if(!speaking&&!busy){bootPromise=null;speak('Good evening. Alfred at your service.')}};}catch(e){label.append(' '+e.message)}});
+      saveMemory();
 
-let greetingStarted=false, bootVoice=null, bootPromise=null;
-function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
-async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';refreshStatus();}
-async function greetAlfred(){if(greetingStarted||busy||speaking||document.hidden)return;try{if(greetingStarted||busy||speaking)return;greetingStarted=true;const h=new Date().getHours();await speak((h<12?'Good morning':h<18?'Good afternoon':'Good evening')+'. How are you today?');}catch(e){$('notice').textContent=e.message}}
-localStorage.removeItem('alfred-clone-disabled');
-voiceStatus.textContent='Device voice ready';
-function firstInteraction(){unlockCloneAudio();if(!greetingStarted&&!busy&&!speaking&&!document.hidden){greetingStarted=true;const h=new Date().getHours();speak((h<12?'Good morning':h<18?'Good afternoon':'Good evening')+'. Alfred at your service.').then(ok=>{if(!ok)greetingStarted=false});}}
+      return "Conversation cleared, sir.";
+
+    }
+
+    if (command === "confirm forget memory") {
+
+      memory.facts = [];
+
+      saveMemory();
+
+      return "Your saved facts have been cleared.";
+
+    }
+
+    if (command === "forget memory") {
+
+      return "To erase your saved facts, type confirm forget memory.";
+
+    }
+
+    if (command.startsWith("remember ")) {
+
+      const fact = text.slice(9).trim();
+
+      if (!fact) {
+
+        return "What would you like me to remember?";
+
+      }
+
+      memory.facts.push({
+
+        content: fact.slice(0, 1000),
+
+        created: new Date().toISOString()
+
+      });
+
+      memory.facts =
+        memory.facts.slice(-100);
+
+      saveMemory();
+
+      return "Noted, sir. I've saved that.";
+
+    }
+
+    if (
+      command === "recall" ||
+      command === "what do you remember"
+    ) {
+
+      if (!memory.facts.length) {
+
+        return "I haven't saved any personal facts yet, sir.";
+
+      }
+
+      return memory.facts.map(
+
+        (fact, index) =>
+
+          `${index + 1}. ${fact.content || fact.text || ""}`
+
+      ).join("\n");
+
+    }
+
+    const match = command.match(
+
+      /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)[.!]?$/i
+
+    );
+
+    if (match) {
+
+      const id =
+        applications[match[1]];
+
+      if (
+        id &&
+        typeof window.launchApp === "function"
+      ) {
+
+        window.launchApp(id);
+
+        return "I've requested that application to open, sir.";
+
+      }
+
+    }
+
+    return null;
+
+  }
+
+  function getContext() {
+
+    return {
+
+      assistant: "Alfred",
+
+      system: "Alfred standalone",
+
+      build: window.WayneDesktop?.build || 38,
+
+      time: getTime(),
+
+      date: getDate(),
+
+      online: navigator.onLine,
+
+      runningApplications:
+
+        window.WayneWindowManager
+          ?.getOpenApps?.() || [],
+
+      uptimeSeconds:
+
+        Math.floor(
+          (Date.now() - started) / 1000
+        )
+
+    };
+
+  }
+
+  const applications = {
+
+    "file explorer": "files",
+
+    "files": "files",
+
+    "browser": "browser",
+
+    "terminal": "terminal",
+
+    "notepad": "notes",
+
+    "notes": "notes",
+
+    "media player": "media",
+
+    "system monitor": "monitor",
+
+    "settings": "settings",
+
+    "wayne search": "wayne"
+
+  };
 
 
-refreshStatus();
-async function checkInitiative(){
- if(document.hidden||busy||speaking||!key()||!greetingStarted||recognition||localStorage.getItem('alfred-proactive')==='off')return;
- try{const d=await api('initiative'),i=d.initiative;if(!i?.message||!i.timestamp||Date.now()-Date.parse(i.timestamp)>86400000||localStorage.getItem('alfred-last-initiative')===i.timestamp)return;
- if(busy||speaking||recognition||document.hidden)return;
- $('notice').textContent='';if(await speak(i.message))localStorage.setItem('alfred-last-initiative',i.timestamp);
- }catch(e){console.warn('Initiative check failed',e)}
-}
-setInterval(checkInitiative,60000);
-document.querySelector('[data-page="settings"]').addEventListener('click',()=>{const p=document.querySelector('#module .extra');if(!p)return;const b=document.createElement('button');const update=()=>b.textContent='Proactive conversation: '+(localStorage.getItem('alfred-proactive')==='off'?'OFF':'ON');update();b.onclick=()=>{localStorage.setItem('alfred-proactive',localStorage.getItem('alfred-proactive')==='off'?'on':'off');update()};p.append(b)});
+  async function requestIntelligence(message) {
 
-let liveSpoken=0;let liveSocket,liveAudio,liveStream,liveNode,liveSource,liveGain,liveNext=0,livePlaying=new Set(),liveActive=false,liveUser='',liveReply='',liveReady=false;
-function liveStatus(t){$('notice').textContent=t;$('voice-session-label').textContent=liveActive?'End voice conversation':'Start voice conversation';$('mic').setAttribute('aria-pressed',String(liveActive));handsButton.textContent=liveActive?'End conversation':'Start conversation';voiceStatus.textContent='Alfred custom voice / Gemini';}
-function clearLiveAudio(){for(const n of livePlaying){try{n.stop()}catch{}}livePlaying.clear();liveNext=0;$('waveform').classList.remove('speaking')}
-function stopLive(t='Conversation ended'){liveEpoch++;clearTimeout(liveTimer);liveUser='';liveReply='';liveSpoken=0;liveActive=false;liveReady=false;cancelClone();clearLiveAudio();if(liveSocket){liveSocket.onclose=null;liveSocket.close();liveSocket=null}liveStream?.getTracks().forEach(t=>t.stop());liveNode?.disconnect();liveSource?.disconnect();liveGain?.disconnect();liveAudio?.close().catch(()=>{});liveAudio=null;liveStatus(t)}
-function playLive(data){if(!liveAudio)return;const raw=atob(data), bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),pcm=new Int16Array(bytes.buffer);const b=liveAudio.createBuffer(1,pcm.length,24000),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=pcm[i]/32768;const n=liveAudio.createBufferSource();n.buffer=b;n.connect(liveAudio.destination);liveNext=Math.max(liveAudio.currentTime+.03,liveNext);n.start(liveNext);liveNext+=b.duration;livePlaying.add(n);$('waveform').classList.add('speaking');n.onended=()=>{livePlaying.delete(n);if(!livePlaying.size)$('waveform').classList.remove('speaking')}}
-async function startLive(){if(liveActive){stopLive();return}const session=++liveEpoch;liveActive=true;unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null; $('notice').textContent='Voice clone: '+e.message;throw e;});bootPromise.catch(()=>{});liveStatus('Connecting…');try{const A=window.AudioContext||window.webkitAudioContext;liveAudio=new A();await liveAudio.resume();const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});if(session!==liveEpoch){stream.getTracks().forEach(t=>t.stop());return}liveStream=stream;const d=await api('live-token');if(session!==liveEpoch)return;const ws=new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token='+encodeURIComponent(d.token));liveSocket=ws;liveTimer=setTimeout(()=>{if(session===liveEpoch&&!liveReady)stopLive('Gemini connection timed out')},20000);ws.onopen=()=>ws.send(JSON.stringify({setup:d.setup}));ws.onerror=()=>stopLive('Gemini connection failed');ws.onclose=e=>stopLive('Gemini disconnected ('+e.code+')');ws.onmessage=async e=>{try{const m=JSON.parse(typeof e.data==='string'?e.data:await e.data.text());if(session!==liveEpoch)return;if(m.setupComplete){clearTimeout(liveTimer);liveReady=true;liveStatus('Connected');return}const c=m.serverContent;if(!c)return;if(c.interrupted){clearLiveAudio();cancelClone();liveReply='';liveUser='';liveSpoken=0;}if(c.inputTranscription?.text)liveUser+=c.inputTranscription.text;if(c.outputTranscription?.text){liveReply+=c.outputTranscription.text;const pending=liveReply.slice(liveSpoken);const match=pending.match(/^([\s\S]{24,}?[.!?])(?:\s|$)/);if(match){liveSpoken+=match[0].length;speak(match[1].trim());}}// Native Gemini audio is intentionally not played.
-if(c.turnComplete){if(liveReply.slice(liveSpoken).trim())speak(liveReply.slice(liveSpoken).trim());else if(!liveReply.trim()&&liveUser.trim())$('notice').textContent='Gemini returned no spoken transcript. Please try again.';if(liveUser.trim()&&liveReply.trim())api('live-memory',{user:liveUser,assistant:liveReply}).catch(()=>{});liveUser='';liveReply='';liveSpoken=0}}catch(err){stopLive('Audio error: '+err.message)}};liveSource=liveAudio.createMediaStreamSource(liveStream);liveNode=liveAudio.createScriptProcessor(1024,1,1);liveGain=liveAudio.createGain();liveGain.gain.value=0;liveSource.connect(liveNode);liveNode.connect(liveGain);liveGain.connect(liveAudio.destination);liveNode.onaudioprocess=e=>{if(!liveReady||ws.readyState!==1||speaking||ws.bufferedAmount>65536)return;const a=e.inputBuffer.getChannelData(0),ratio=liveAudio.sampleRate/16000,n=Math.floor(a.length/ratio),pcm=new Int16Array(n);for(let i=0;i<n;i++){const v=Math.max(-1,Math.min(1,a[Math.floor(i*ratio)]));pcm[i]=v*32767}const bytes=new Uint8Array(pcm.buffer);let str='';for(const b of bytes)str+=String.fromCharCode(b);ws.send(JSON.stringify({realtimeInput:{audio:{data:btoa(str),mimeType:'audio/pcm;rate=16000'}}}))};}catch(e){if(session===liveEpoch)stopLive(e.message)}}
-function toggleDirectVoice(){if(handsFree){handsFree=false;updateHandsFree();recognition?.abort();cancelClone();return}const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){$('notice').textContent='Speech recognition is unavailable on this device.';return}unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>{$('notice').textContent=e.message});handsFree=true;greetingStarted=true;updateHandsFree();resumeListening();}handsButton.onclick=toggleDirectVoice;$('mic').onclick=toggleDirectVoice;document.addEventListener('visibilitychange',()=>{if(document.hidden){if(liveActive)stopLive('Conversation paused');if(handsFree){handsFree=false;updateHandsFree();recognition?.abort();cancelClone()}}});window.addEventListener('pagehide',()=>{if(liveActive)stopLive()});voiceStatus.textContent='Alfred 2.0 / custom voice ready to initialize';document.querySelectorAll('.status-row .status')[2].textContent='ALFRED 2.0';
+    const history = memory.history
 
-</script></body></html>
+      .slice(-12)
+
+      .map(item => ({
+
+        role: item.role,
+
+        content: String(
+          item.content || ""
+        ).slice(0, 1500)
+
+      }));
+
+    const controller =
+      new AbortController();
+
+    const timeout = setTimeout(
+
+      () => controller.abort(),
+
+      45000
+
+    );
+
+    try {
+
+      const payload = {
+        message,
+        history,
+        memory: memory.facts.slice(-20)
+          .filter(fact => typeof fact?.content === "string")
+          .map(fact => ({ content: fact.content.slice(0, 160) }))
+      };
+
+      let body = JSON.stringify(payload);
+      while (body.length > 24000 && history.length) {
+        history.shift();
+        body = JSON.stringify(payload);
+      }
+
+      while (body.length > 24000 && payload.memory.length) {
+        payload.memory.shift();
+        body = JSON.stringify(payload);
+      }
+
+      const response = await fetch(API, {
+
+        method: "POST",
+
+        credentials: "same-origin",
+
+        headers: {
+
+          "Content-Type": "application/json", "Authorization": "Bearer " + getAccessKey()
+
+        },
+
+        signal: controller.signal,
+
+        body
+
+      });
+
+      if (response.status === 401 || response.status === 403) {
+
+        localStorage.removeItem("alfred-key");
+        throw new Error(
+          "Authentication required. Send again to enter your access key."
+        );
+
+      }
+
+      if (!response.ok) {
+
+        throw new Error(
+          "Intelligence server returned " +
+          response.status
+        );
+
+      }
+
+      const data = await response.json();
+
+      if (
+        typeof data.reply !== "string" ||
+        !data.reply.trim()
+      ) {
+
+        throw new Error(
+          "Invalid intelligence response."
+        );
+
+      }
+
+      return data.reply.trim();
+
+    } finally {
+
+      clearTimeout(timeout);
+
+    }
+
+  }
+
+  async function respond(input) {
+
+    const message =
+      String(input || "").trim().slice(0, 2000);
+
+    if (!message) {
+
+      return "I'm listening, sir.";
+
+    }
+
+    if (busy) {
+
+      return "One moment, sir.";
+
+    }
+
+    busy = true;
+
+    try {
+
+      const local =
+        localCommand(message);
+
+      if (local !== null) {
+
+        if (
+          message.toLowerCase() !==
+          "clear conversation"
+        ) {
+
+          addHistory("user", message);
+
+          addHistory("assistant", local);
+
+        }
+
+        return local;
+
+      }
+
+      const reply =
+        await requestIntelligence(message);
+
+      addHistory("user", message);
+
+      addHistory("assistant", reply);
+
+      return reply;
+
+    } catch(error) {
+
+      console.error(
+
+        "ALFRED INTELLIGENCE ERROR",
+
+        error
+
+      );
+
+      return (
+
+        "I'm afraid my intelligence connection " +
+
+        "is unavailable, sir.\n\n" +
+
+        "Diagnostic: " + error.message
+
+      );
+
+    } finally {
+
+      busy = false;
+
+    }
+
+  }
+
+  window.WayneBrain = {
+
+    version: "2.0.0",
+
+    mode: "NEURAL",
+
+    respond,
+
+    greeting,
+
+    getTime,
+
+    getDate,
+
+    getContext,
+
+    getHistory() {
+
+      return memory.history.map(
+
+        item => ({...item})
+
+      );
+
+    },
+
+    getMemory() {
+
+      return memory.facts.map(
+
+        item => ({...item})
+
+      );
+
+    }
+
+  };
+
+})();
+</script><script>"use strict";
+
+(() => {
+
+  window.WayneAlfred = function(container) {
+
+    const brain = window.WayneBrain;
+
+    let disposed = false;
+    let busy = false;
+
+    container.innerHTML = `
+      <style>
+
+        .alfred-ui {
+          height: 100%;
+          min-height: 0;
+          display: flex;
+          flex-direction: column;
+          background: #090b0e;
+          color: #c5c9cf;
+          font-family: Arial, sans-serif;
+          font-size: 12px;
+        }
+
+        .alfred-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 12px;
+          background: #17191d;
+          border-bottom: 1px solid #41454b;
+          letter-spacing: 2px;
+          font-size: 10px;
+        }
+
+        .alfred-body {
+          flex: 1;
+          min-height: 0;
+          display: flex;
+        }
+
+        .alfred-sidebar {
+          width: 135px;
+          flex-shrink: 0;
+          background: #111317;
+          border-right: 1px solid #353940;
+          padding: 12px;
+          overflow: auto;
+          text-align: center;
+        }
+
+        .alfred-emblem {
+          width: 100%;
+          padding: 16px 5px;
+          background: radial-gradient(
+            ellipse,
+            #30343a,
+            #101215
+          );
+          border: 1px solid #41454b;
+        }
+
+        .alfred-name {
+          font-size: 15px;
+          letter-spacing: 5px;
+          margin-top: 14px;
+        }
+
+        .alfred-subtitle {
+          font-size: 8px;
+          letter-spacing: 1px;
+          color: #777d85;
+          margin-top: 6px;
+          line-height: 1.6;
+        }
+
+        .alfred-state {
+          margin-top: 12px;
+          color: #829e8c;
+          font-size: 9px;
+          letter-spacing: 2px;
+        }
+
+        .alfred-indicator {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          display: inline-block;
+          background: #829e8c;
+          margin-right: 5px;
+        }
+
+        .alfred-indicator.active {
+          background: #a32b35;
+          animation: alfredPulse 1s infinite;
+        }
+
+        @keyframes alfredPulse {
+          50% {
+            opacity: .3;
+          }
+        }
+
+        .alfred-main {
+          flex: 1;
+          min-width: 0;
+          min-height: 0;
+          display: flex;
+          flex-direction: column;
+        }
+
+        .alfred-chat {
+          flex: 1;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 12px;
+        }
+
+        .alfred-message {
+          padding: 10px 12px;
+          margin-bottom: 10px;
+          background: #15171b;
+          border: 1px solid #30343a;
+          border-left: 2px solid #737981;
+        }
+
+        .alfred-message.user {
+          background: #21171a;
+          border-left-color: #a32b35;
+          margin-left: 20px;
+        }
+
+        .alfred-author {
+          font-size: 9px;
+          letter-spacing: 2px;
+          color: #90969d;
+          margin-bottom: 7px;
+        }
+
+        .alfred-message.user
+        .alfred-author {
+          color: #ba5962;
+        }
+
+        .alfred-text {
+          font-size: 13px;
+          line-height: 1.6;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+
+        .alfred-tools {
+          display: flex;
+          gap: 5px;
+          padding: 6px;
+          overflow-x: auto;
+          border-top: 1px solid #30343a;
+        }
+
+        .alfred-button {
+          padding: 7px 10px;
+          background: #202329;
+          border: 1px solid #41454b;
+          border-radius: 3px;
+          color: #c5c9cf;
+          font-size: 10px;
+          white-space: nowrap;
+          cursor: pointer;
+        }
+
+        .alfred-button:active {
+          background: #67242b;
+        }
+
+        .alfred-button:disabled {
+          opacity: .4;
+          cursor: default;
+        }
+
+        .alfred-form {
+          display: flex;
+          gap: 6px;
+          padding: 8px;
+          background: #15171b;
+          border-top: 1px solid #353940;
+        }
+
+        .alfred-input {
+          flex: 1;
+          min-width: 0;
+          background: #090b0e;
+          border: 1px solid #41454b;
+          color: #e0e2e5;
+          padding: 10px;
+          font-size: 16px;
+          outline: none;
+          border-radius: 3px;
+        }
+
+        .alfred-input:focus {
+          border-color: #a32b35;
+        }
+
+        .alfred-send {
+          background: #67242b;
+          border-color: #a32b35;
+        }
+
+        .alfred-footer {
+          display: flex;
+          justify-content: space-between;
+          padding: 6px 10px;
+          background: #111317;
+          color: #777d85;
+          font-size: 8px;
+          letter-spacing: 1px;
+        }
+
+        @media (max-height: 400px) {
+
+          .alfred-sidebar {
+            width: 105px;
+            padding: 8px;
+          }
+
+          .alfred-name {
+            font-size: 12px;
+            letter-spacing: 3px;
+          }
+
+          .alfred-emblem {
+            padding: 10px 4px;
+          }
+
+        }
+
+      </style>
+
+      <section class="alfred-ui">
+
+        <header class="alfred-header">
+
+          <span>
+            WAYNE ENTERPRISES // ALFRED
+          </span>
+
+          <span class="alfred-engine">
+            INITIALIZING
+          </span>
+
+        </header>
+
+        <div class="alfred-body">
+
+          <aside class="alfred-sidebar">
+
+            <div class="alfred-emblem">
+
+              <svg viewBox="195 95 810 245"
+                   width="100%">
+
+                <path
+                  d="M199 201 L202 184
+                  Q289 137 422 97
+                  L428 148
+                  Q450 174 492 206
+                  L504 208 L562 246
+                  L569 219 L585 186
+                  L589 228 L600 230
+                  L611 228 L616 186
+                  L632 219 L638 246
+                  L696 208 L709 206
+                  Q750 174 772 148
+                  L778 97
+                  Q911 137 998 184
+                  L1002 201 L974 190
+                  L959 188 L858 220
+                  L836 265 L720 274
+                  L629 335 H571
+                  L480 274 L364 265
+                  L342 220 L241 188
+                  L226 190 Z"
+                  fill="#a32b35"
+                />
+
+              </svg>
+
+            </div>
+
+            <div class="alfred-name">
+              ALFRED
+            </div>
+
+            <div class="alfred-subtitle">
+              PERSONAL INTELLIGENCE<br>
+              SYSTEM // 2.0
+            </div>
+
+            <div class="alfred-state">
+
+              <span class="alfred-indicator">
+              </span>
+
+              <span class="alfred-state-text">
+                STANDBY
+              </span>
+
+            </div>
+
+            <div class="alfred-subtitle">
+              CONVERSATIONAL ENGINE
+            </div>
+
+          </aside>
+
+          <main class="alfred-main">
+
+            <div class="alfred-chat"
+                 role="log"
+                 aria-live="polite">
+            </div>
+
+            <div class="alfred-tools">
+
+              <button class="alfred-button"
+                      data-action="memory">
+                MEMORY
+              </button>
+
+              <button class="alfred-button"
+                      data-action="diagnostics">
+                DIAGNOSTICS
+              </button>
+
+              <button class="alfred-button"
+                      data-action="clear">
+                CLEAR CHAT
+              </button>
+
+            </div>
+
+            <form class="alfred-form">
+
+              <input
+                class="alfred-input"
+                type="text"
+                placeholder="Speak to Alfred..."
+                autocomplete="off"
+                maxlength="2000"
+                aria-label="Message Alfred"
+              >
+
+              <button
+                class="alfred-button alfred-send"
+                type="submit">
+                SEND
+              </button>
+
+            </form>
+
+          </main>
+
+        </div>
+
+        <footer class="alfred-footer">
+
+          <span>OʻAHU // HAWAII</span>
+
+          <span class="alfred-version">
+            INTELLIGENCE 2.0
+          </span>
+
+        </footer>
+
+      </section>
+    `;
+
+    const $ = selector =>
+      container.querySelector(selector);
+
+    const chat = $(".alfred-chat");
+    const input = $(".alfred-input");
+    const sendButton = $(".alfred-send");
+
+    function setState(state) {
+
+      if (disposed) return;
+
+      $(".alfred-state-text").textContent =
+        state;
+
+      $(".alfred-indicator")
+        .classList.toggle(
+          "active",
+          state === "THINKING"
+        );
+
+    }
+
+    function addMessage(role, content) {
+
+      if (disposed) return;
+
+      const message =
+        document.createElement("div");
+
+      message.className =
+        "alfred-message " +
+        (role === "user" ? "user" : "");
+
+      const author =
+        document.createElement("div");
+
+      author.className = "alfred-author";
+
+      author.textContent =
+        role === "user" ? "YOU" : "ALFRED";
+
+      const text =
+        document.createElement("div");
+
+      text.className = "alfred-text";
+
+      text.textContent = String(content);
+
+      message.append(author, text);
+
+      chat.appendChild(message);
+
+      while (chat.children.length > 100) {
+
+        chat.firstElementChild.remove();
+
+      }
+
+      chat.scrollTop = chat.scrollHeight;
+
+    }
+
+    async function send(message) {
+
+      message = String(message || "").trim();
+
+      if (!message || busy || disposed) return;
+
+      if (!brain?.respond) {
+
+        addMessage(
+          "assistant",
+          "My intelligence engine is unavailable."
+        );
+
+        setState("OFFLINE");
+
+        return;
+
+      }
+
+      busy = true;
+
+      sendButton.disabled = true;
+
+      input.value = "";
+
+      setState("THINKING");
+
+      addMessage("user", message);
+
+      try {
+
+        const reply =
+          await brain.respond(message);
+
+        if (disposed) return;
+
+        if (
+          message.toLowerCase() ===
+          "clear conversation"
+        ) {
+
+          chat.replaceChildren();
+
+        }
+
+        addMessage("assistant", reply);
+
+        if (
+          String(reply).includes(
+            "Diagnostic:"
+          )
+        ) {
+
+          setState("CONNECTION ERROR");
+
+        } else {
+
+          setState("READY");
+
+        }
+
+      } catch(error) {
+
+        if (disposed) return;
+
+        addMessage(
+          "assistant",
+          "I'm afraid something has gone wrong, sir."
+        );
+
+        setState("ERROR");
+
+        console.error(error);
+
+      } finally {
+
+        busy = false;
+
+        if (!disposed) {
+
+          sendButton.disabled = false;
+
+        }
+
+      }
+
+    }
+
+    $(".alfred-form").addEventListener(
+
+      "submit",
+
+      event => {
+
+        event.preventDefault();
+
+        send(input.value);
+
+      }
+
+    );
+
+    $(".alfred-tools").addEventListener(
+
+      "click",
+
+      event => {
+
+        const button =
+          event.target.closest("[data-action]");
+
+        if (!button || busy) return;
+
+        const action = button.dataset.action;
+
+        if (action === "memory") {
+
+          send("recall");
+
+        }
+
+        if (action === "diagnostics") {
+
+          const context =
+            brain?.getContext?.() || {};
+
+          addMessage(
+            "assistant",
+
+            "SYSTEM DIAGNOSTICS\\n\\n" +
+
+            "Brain: " +
+            (brain?.version || "Unavailable") +
+
+            "\\nMode: " +
+            (brain?.mode || "Unknown") +
+
+            "\\nNetwork: " +
+            (navigator.onLine
+              ? "Online"
+              : "Offline") +
+
+            "\\nTime: " +
+            (context.time || "Unavailable") +
+
+            "\\nRunning applications: " +
+            (
+              context.runningApplications
+                ?.join(", ") || "None reported"
+            ) +
+
+            "\\nAI connection: " +
+            "Not verified by this diagnostic."
+          );
+
+        }
+
+        if (action === "clear") {
+
+          if (
+            confirm(
+              "Clear Alfred's conversation history?"
+            )
+          ) {
+
+            send("clear conversation");
+
+          }
+
+        }
+
+      }
+
+    );
+
+    $(".alfred-engine").textContent =
+      brain?.respond
+        ? "ENGINE LOADED"
+        : "ENGINE OFFLINE";
+
+    $(".alfred-version").textContent =
+      "INTELLIGENCE // " +
+      (brain?.version || "OFFLINE");
+
+    const history =
+      brain?.getHistory?.() || [];
+
+    if (history.length) {
+
+      history.forEach(item => {
+
+        addMessage(
+          item.role,
+          item.content || item.text || ""
+        );
+
+      });
+
+    } else {
+
+      addMessage(
+
+        "assistant",
+
+        brain?.greeting?.() ||
+        "Alfred intelligence is unavailable."
+
+      );
+
+    }
+
+    setState(
+      brain?.respond ? "READY" : "OFFLINE"
+    );
+
+    return function cleanup() {
+
+      disposed = true;
+
+    };
+
+  };
+
+  if (
+    typeof window.registerApp === "function"
+  ) {
+
+    window.registerApp(
+      "alfred",
+      window.WayneAlfred
+    );
+
+  }
+
+})();
+</script><script>window.WayneAlfred(document.getElementById('app'));</script></body></html>
