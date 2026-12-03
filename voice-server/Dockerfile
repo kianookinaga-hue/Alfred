@@ -8,5 +8,7 @@ RUN pip install --no-cache-dir "numpy<2" "torch==2.1.2" "torchaudio==2.1.2" --ex
 RUN pip install --no-cache-dir git+https://github.com/myshell-ai/OpenVoice.git git+https://github.com/myshell-ai/MeloTTS.git fastapi uvicorn
 RUN python -m unidic download
 COPY --chown=app:app . .
+RUN python -c "import urllib.request,zipfile; urllib.request.urlretrieve('https://myshell-public-repo-host.s3.amazonaws.com/openvoice/checkpoints_v2_0417.zip','/tmp/checkpoints.zip'); zipfile.ZipFile('/tmp/checkpoints.zip').extractall('.')" && rm /tmp/checkpoints.zip
+RUN test -f checkpoints_v2/converter/checkpoint.pth && ffmpeg -y -i reference.mp3 -ac 1 -ar 22050 reference.wav
 EXPOSE 7860
 CMD ["uvicorn","app:app","--host","0.0.0.0","--port","7860"]
