@@ -4,7 +4,52 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // ALFRED VOICE MODEL GATEWAY
+    // ALFRED DIAGNOSTIC ENDPOINT
+
+    if (url.pathname === "/api/diagnostic") {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", {
+          status: 405
+        });
+      }
+
+      const authorization =
+        request.headers.get("Authorization");
+
+      if (
+        !env.DIAGNOSTIC_KEY ||
+        authorization !==
+          `Bearer ${env.DIAGNOSTIC_KEY}`
+      ) {
+        return new Response("Unauthorized", {
+          status: 401
+        });
+      }
+
+      try {
+        const state = await cognitiveCycle(env);
+
+        return Response.json({
+          status: "operational",
+          intelligence: "online",
+          memory: "online",
+          cycles: state.cycles,
+          lastActive: state.lastActive,
+          reflection:
+            state.observations.at(-1)
+        });
+
+      } catch (error) {
+        return Response.json({
+          status: "failed",
+          error: error.message
+        }, {
+          status: 500
+        });
+      }
+    }
+
+    // VOICE MODEL GATEWAY
 
     if (!url.pathname.startsWith("/models/")) {
       return env.ASSETS.fetch(request);
@@ -16,7 +61,8 @@ export default {
       });
     }
 
-    const path = url.pathname.slice("/models/".length);
+    const path =
+      url.pathname.slice("/models/".length);
 
     if (
       !path ||
@@ -49,23 +95,17 @@ export default {
         redirect: "follow"
       });
 
-      const outputHeaders = new Headers(
-        response.headers
-      );
+      const outputHeaders =
+        new Headers(response.headers);
 
       outputHeaders.delete("set-cookie");
 
-      if (response.ok) {
-        outputHeaders.set(
-          "Cache-Control",
-          "public, max-age=86400"
-        );
-      } else {
-        outputHeaders.set(
-          "Cache-Control",
-          "no-store"
-        );
-      }
+      outputHeaders.set(
+        "Cache-Control",
+        response.ok
+          ? "public, max-age=86400"
+          : "no-store"
+      );
 
       return new Response(response.body, {
         status: response.status,
@@ -73,52 +113,39 @@ export default {
       });
 
     } catch (error) {
-      return new Response(
-        JSON.stringify({
-          error: "Model download failed",
-          detail: error.message
-        }),
-        {
-          status: 502,
-          headers: {
-            "Content-Type": "application/json"
-          }
-        }
-      );
+      return Response.json({
+        error: "Model download failed",
+        detail: error.message
+      }, {
+        status: 502
+      });
     }
   },
 
-  // ALFRED AUTONOMOUS COGNITIVE ENGINE
+  // BACKGROUND COGNITIVE ENGINE
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
       (async () => {
         try {
           console.log(
-            "[ALFRED] Cognitive cycle initiated."
+            "[ALFRED] Cognitive cycle initiated"
           );
-
-          if (!env.AI || !env.MEMORY) {
-            throw new Error(
-              "Required bindings unavailable."
-            );
-          }
 
           const state = await cognitiveCycle(env);
 
           console.log(
-            "[ALFRED] Cognitive cycle completed.",
-            {
-              cycles: state.cycles,
-              lastActive: state.lastActive
-            }
+            "[ALFRED] Cognitive cycle completed",
+            state.cycles
           );
 
         } catch (error) {
           console.error(
-            "[ALFRED] Cognitive cycle failed:",
+            "[ALFRED] Cognitive failure:",
             error.message
           );
+
+          throw error;
         }
       })()
     );
