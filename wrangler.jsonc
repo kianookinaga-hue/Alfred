@@ -21,9 +21,27 @@
     }
   ],
   "triggers": {
-    "crons": ["*/15 * * * *"]
+    "crons": [
+      "*/15 * * * *"
+    ]
   },
   "observability": {
     "enabled": true
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SPEECH_BRIDGE",
+        "class_name": "SpeechBridge"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "speech-v1",
+      "new_sqlite_classes": [
+        "SpeechBridge"
+      ]
+    }
+  ]
 }
