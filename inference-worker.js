@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 50;
+const BUILD = 51;
 
 const ORT_VERSION = "1.18.0";
 
@@ -1039,7 +1039,7 @@ async function encodeVoiceAudio(audioData) {
 
 async function loadBundle(
     language,
-    { initialLoad = false } = {}
+    { initialLoad = false, customOnly = false } = {}
 ) {
     if (!LANGUAGE_BUNDLES.includes(language)) {
         throw new Error("Unsupported language.");
@@ -1172,6 +1172,12 @@ async function loadBundle(
             );
         }
 
+        let availableVoices = [], defaultVoice = "custom";
+        if (customOnly) {
+            predefinedVoiceRecords = {};
+            voiceConditioningCache = new Map();
+            currentVoiceName = "custom";
+        } else {
         status("Loading voice profiles...");
 
         const voicesResponse = await fetchResource(
@@ -1186,7 +1192,7 @@ async function loadBundle(
 
         voiceConditioningCache = new Map();
 
-        const availableVoices = Object.keys(
+        availableVoices = Object.keys(
             predefinedVoiceRecords
         );
 
@@ -1196,7 +1202,7 @@ async function loadBundle(
             );
         }
 
-        const defaultVoice =
+        defaultVoice =
             availableVoices.includes("alba")
                 ? "alba"
                 : availableVoices[0];
@@ -1211,6 +1217,8 @@ async function loadBundle(
                     `Preparing voice (${defaultVoice})...`
             }
         );
+
+        }
 
         isReady = true;
 
@@ -1828,7 +1836,7 @@ self.onmessage = async function (event) {
         if (type === "load") {
             await loadBundle(
                 DEFAULT_LANGUAGE,
-                { initialLoad: true }
+                { initialLoad: true, customOnly: data.customOnly === true }
             );
 
             return;
