@@ -1,12 +1,21 @@
 
 "use strict";
 
+/* ==========================================
+   ALFRED // NEURAL SPEECH ENGINE
+   BUILD 48
+   CLOUDFLARE MODEL GATEWAY
+========================================== */
+
+const BUILD = 48;
+
 const ORT_VERSION = "1.18.0";
+
 const ORT_CDN_BASE =
     `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 
 const HF_CDN_BASE =
-    "https://huggingface.co/spaces/KevinAHM/pocket-tts-web/resolve/main";
+    self.location.origin + "/models";
 
 const DEFAULT_LANGUAGE = "english_2026-04";
 
@@ -33,6 +42,7 @@ const LSD_STEPS = 1;
 let runtime = null;
 let runtimeReady = false;
 let sentencepieceLoaded = false;
+
 let currentLanguage = DEFAULT_LANGUAGE;
 let bundleMetadata = null;
 let tokenizerProcessor = null;
@@ -53,17 +63,22 @@ let currentMaxTokenPerChunk = 50;
 let predefinedVoiceRecords = {};
 let customVoiceEmbedding = null;
 let currentVoiceName = null;
+
 let voiceConditioningCache = new Map();
 
 let stTensors = [];
+
 let isGenerating = false;
 let isReady = false;
 let isLoading = false;
+let generationActive = false;
 
-function emit(type, payload = {}, transfers) {
+/* COMMUNICATION */
+
+function emit(type, payload = {}, transfers = []) {
     self.postMessage(
         { type, ...payload },
-        transfers || []
+        transfers
     );
 }
 
@@ -74,12 +89,21 @@ function status(text, state = "loading") {
     });
 }
 
+function delay(ms) {
+    return new Promise(resolve =>
+        setTimeout(resolve, ms)
+    );
+}
+
+/* DEVICE DETECTION */
+
 function checkIsIOS() {
-    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (
-            navigator.platform === "MacIntel" &&
-            navigator.maxTouchPoints > 1
-        );
+    return /iPad|iPhone|iPod/.test(
+        navigator.userAgent
+    ) || (
+        navigator.platform === "MacIntel" &&
+        navigator.maxTouchPoints > 1
+    );
 }
 
 function checkIsSafari() {
@@ -92,12 +116,79 @@ function lowMemoryMode() {
     return checkIsIOS() || checkIsSafari();
 }
 
-function delay(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
+/* MODEL GATEWAY */
 
 function bundlePath(language, filename) {
     return `${HF_CDN_BASE}/onnx/${language}/${filename}`;
+}
+
+async function fetchResource(url, label) {
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            console.log(
+                `ALFRED // Downloading ${label}`,
+                url
+            );
+
+            const response = await fetch(url, {
+                method: "GET",
+                credentials: "same-origin",
+                cache: "default"
+            });
+
+            if (!response.ok) {
+                const error = new Error(
+                    `${label}: HTTP ${response.status}`
+                );
+
+                error.permanent =
+                    response.status >= 400 &&
+                    response.status < 500 &&
+                    response.status !== 429;
+
+                throw error;
+            }
+
+            const contentType =
+                response.headers.get("content-type") || "";
+
+            if (contentType.includes("text/html")) {
+                const error = new Error(
+                    `${label}: Server returned HTML instead of model data`
+                );
+
+                error.permanent = true;
+
+                throw error;
+            }
+
+            return response;
+
+        } catch (error) {
+            lastError = error;
+
+            console.warn(
+                `ALFRED // ${label} attempt ${attempt}:`,
+                error.message
+            );
+
+            if (error.permanent) break;
+
+            if (attempt < 3) {
+                status(
+                    `Retrying ${label} (${attempt + 1}/3)...`
+                );
+
+                await delay(attempt * 1000);
+            }
+        }
+    }
+
+    throw new Error(
+        `${label} failed: ${lastError?.message || "Unknown error"}`
+    );
 }
 
 /* ONNX INITIALIZATION */
@@ -116,12 +207,14 @@ async function loadOrt() {
 
         try {
             importScripts(url);
+
         } catch (error) {
             const response = await fetch(url);
 
             if (!response.ok) {
                 throw new Error(
-                    "ONNX download failed: " + response.status
+                    "ONNX download failed: " +
+                    response.status
                 );
             }
 
@@ -161,6 +254,7 @@ async function loadOrt() {
         runtime.env.wasm.numThreads = 1;
         runtime.env.wasm.simd = false;
         runtime.env.wasm.proxy = false;
+
     } else {
         runtime.env.wasm.simd = true;
 
@@ -182,14 +276,25 @@ async function loadOrt() {
     console.log(
         "ALFRED // ONNX Runtime initialized"
     );
+
+    console.log(
+        "ALFRED // MODEL GATEWAY:",
+        HF_CDN_BASE
+    );
 }
 
 function createTensor(dtype, data, dims) {
     if (!runtime) {
-        throw new Error("ONNX Runtime not initialized.");
+        throw new Error(
+            "ONNX Runtime not initialized."
+        );
     }
 
-    return new runtime.Tensor(dtype, data, dims);
+    return new runtime.Tensor(
+        dtype,
+        data,
+        dims
+    );
 }
 
 function precomputeFlowBuffers() {
@@ -223,7 +328,9 @@ function ensureSentencepieceLoaded() {
     if (sentencepieceLoaded) return;
 
     if (!self.SentencePieceProcessor) {
-        importScripts("./sentencepiece.js?v=2.0.5");
+        importScripts(
+            "./sentencepiece.js?v=2.0.5"
+        );
     }
 
     if (!self.SentencePieceProcessor) {
@@ -238,7 +345,10 @@ function ensureSentencepieceLoaded() {
 /* TENSOR STATE */
 
 function makeFilledArray(shape, dtype, fill) {
-    const size = shape.reduce((a, b) => a * b, 1);
+    const size = shape.reduce(
+        (a, b) => a * b,
+        1
+    );
 
     if (dtype === "int64") {
         return new BigInt64Array(size);
@@ -326,7 +436,10 @@ function adaptTypedArray(source, entry) {
 
     if (source.data.length === targetSize) {
         if (entry.dtype === "int64") {
-            return new BigInt64Array(source.data);
+            return BigInt64Array.from(
+                source.data,
+                value => BigInt(value)
+            );
         }
 
         if (entry.dtype === "bool") {
@@ -336,7 +449,10 @@ function adaptTypedArray(source, entry) {
         return new Float32Array(source.data);
     }
 
-    if (source.shape.length !== targetShape.length) {
+    if (
+        source.shape.length !== targetShape.length ||
+        source.shape.length === 0
+    ) {
         return target;
     }
 
@@ -381,8 +497,12 @@ function adaptTypedArray(source, entry) {
             sourceIndex += indices[i] * strides[i];
         }
 
+        const value = source.data[sourceIndex];
+
         target[targetIndex(indices)] =
-            source.data[sourceIndex];
+            entry.dtype === "int64"
+                ? BigInt(value)
+                : Number(value);
 
         for (let dim = indices.length - 1; dim >= 0; dim--) {
             indices[dim]++;
@@ -403,13 +523,17 @@ function deriveStep(moduleState) {
 
     if (moduleState.step) {
         value = BigInt(moduleState.step.data[0]);
+
     } else if (
         moduleState.offset &&
         !moduleState.end_offset
     ) {
         value = BigInt(moduleState.offset.data[0]);
+
     } else if (moduleState.current_end) {
-        value = BigInt(moduleState.current_end.shape[0]);
+        value = BigInt(
+            moduleState.current_end.shape[0]
+        );
     }
 
     return {
@@ -475,7 +599,11 @@ function prepareVoiceEmbeddingData(voiceEmb) {
         ];
     }
 
-    return createTensor("float32", data, dims);
+    return createTensor(
+        "float32",
+        data,
+        dims
+    );
 }
 
 async function buildVoiceConditionedState(voiceEmb) {
@@ -545,7 +673,9 @@ async function ensureCustomVoiceCached(options = {}) {
     } = options;
 
     if (!customVoiceEmbedding) {
-        throw new Error("No custom voice loaded.");
+        throw new Error(
+            "No custom voice loaded."
+        );
     }
 
     if (!force && voiceConditioningCache.has("custom")) {
@@ -600,7 +730,9 @@ function parseNpyFloat32(buffer) {
         )
     );
 
-    const match = header.match(/\(\s*([0-9,\s]+)\)/);
+    const match = header.match(
+        /\(\s*([0-9,\s]+)\)/
+    );
 
     if (!match) {
         throw new Error("Invalid NPY shape.");
@@ -648,7 +780,11 @@ function parseVoiceStatesBin(buffer) {
         offset += 2;
 
         const name = decoder.decode(
-            new Uint8Array(buffer, offset, nameLength)
+            new Uint8Array(
+                buffer,
+                offset,
+                nameLength
+            )
         );
 
         offset += nameLength;
@@ -663,7 +799,11 @@ function parseVoiceStatesBin(buffer) {
             offset += 2;
 
             const key = decoder.decode(
-                new Uint8Array(buffer, offset, keyLength)
+                new Uint8Array(
+                    buffer,
+                    offset,
+                    keyLength
+                )
             );
 
             offset += keyLength;
@@ -674,7 +814,10 @@ function parseVoiceStatesBin(buffer) {
             const shape = [];
 
             for (let k = 0; k < rank; k++) {
-                shape.push(view.getUint32(offset, true));
+                shape.push(
+                    view.getUint32(offset, true)
+                );
+
                 offset += 4;
             }
 
@@ -694,12 +837,15 @@ function parseVoiceStatesBin(buffer) {
             if (dtypeCode === 0) {
                 data = new Float32Array(bytes);
                 dtype = "float32";
+
             } else if (dtypeCode === 1) {
                 data = new BigInt64Array(bytes);
                 dtype = "int64";
+
             } else if (dtypeCode === 2) {
                 data = new Uint8Array(bytes);
                 dtype = "bool";
+
             } else {
                 throw new Error(
                     "Unsupported voice tensor type."
@@ -755,7 +901,14 @@ async function releaseModels() {
     ];
 
     for (const session of sessions) {
-        await releaseSession(session);
+        try {
+            await releaseSession(session);
+        } catch (error) {
+            console.warn(
+                "Session cleanup:",
+                error.message
+            );
+        }
     }
 
     mimiEncoderSession = null;
@@ -770,11 +923,22 @@ async function releaseModels() {
 async function loadModel(language, name, number) {
     status(`Loading model ${number}/4...`);
 
+    const url = bundlePath(
+        language,
+        MODEL_STEMS[name]
+    );
+
+    console.log(
+        `ALFRED // Model ${number}/4:`,
+        url
+    );
+
     try {
         return await runtime.InferenceSession.create(
-            bundlePath(language, MODEL_STEMS[name]),
+            url,
             getSessionOptions()
         );
+
     } catch (error) {
         throw new Error(
             `Model ${number}/4 (${name}): ${error.message}`
@@ -787,12 +951,19 @@ async function ensureEncoderSessionLoaded() {
 
     status("Loading voice encoder...");
 
+    const url = bundlePath(
+        currentLanguage,
+        MODEL_STEMS.mimi_encoder
+    );
+
+    console.log(
+        "ALFRED // Voice encoder:",
+        url
+    );
+
     mimiEncoderSession =
         await runtime.InferenceSession.create(
-            bundlePath(
-                currentLanguage,
-                MODEL_STEMS.mimi_encoder
-            ),
+            url,
             getSessionOptions()
         );
 
@@ -807,45 +978,50 @@ async function encodeVoiceAudio(audioData) {
         : new Float32Array(audioData);
 
     if (!audio.length) {
-        throw new Error("Empty audio recording.");
+        throw new Error(
+            "Empty audio recording."
+        );
     }
 
-    const input = createTensor(
-        "float32",
-        audio,
-        [1, 1, audio.length]
-    );
+    try {
+        const input = createTensor(
+            "float32",
+            audio,
+            [1, 1, audio.length]
+        );
 
-    const outputs = await mimiEncoderSession.run({
-        audio: input
-    });
+        const outputs = await mimiEncoderSession.run({
+            audio: input
+        });
 
-    const embeddings =
-        outputs[mimiEncoderSession.outputNames[0]];
+        const embeddings =
+            outputs[mimiEncoderSession.outputNames[0]];
 
-    let dims = embeddings.dims.slice();
+        let dims = embeddings.dims.slice();
 
-    const data = new Float32Array(
-        embeddings.data
-    );
+        const data = new Float32Array(
+            embeddings.data
+        );
 
-    while (dims.length > 3 && dims[0] === 1) {
-        dims = dims.slice(1);
+        while (dims.length > 3 && dims[0] === 1) {
+            dims = dims.slice(1);
+        }
+
+        if (dims.length === 2) {
+            dims = [1, dims[0], dims[1]];
+        }
+
+        return {
+            data,
+            shape: dims
+        };
+
+    } finally {
+        if (lowMemoryMode()) {
+            await releaseSession(mimiEncoderSession);
+            mimiEncoderSession = null;
+        }
     }
-
-    if (dims.length === 2) {
-        dims = [1, dims[0], dims[1]];
-    }
-
-    if (lowMemoryMode()) {
-        await releaseSession(mimiEncoderSession);
-        mimiEncoderSession = null;
-    }
-
-    return {
-        data,
-        shape: dims
-    };
 }
 
 /* LANGUAGE BUNDLE */
@@ -859,7 +1035,9 @@ async function loadBundle(
     }
 
     if (isLoading) {
-        throw new Error("Models are already loading.");
+        throw new Error(
+            "Models are already loading."
+        );
     }
 
     isLoading = true;
@@ -870,34 +1048,44 @@ async function loadBundle(
 
         status(`Loading ${language} bundle...`);
 
-        const metadataResponse = await fetch(
-            bundlePath(language, "bundle.json")
+        const metadataResponse = await fetchResource(
+            bundlePath(language, "bundle.json"),
+            "Bundle metadata"
         );
 
-        if (!metadataResponse.ok) {
+        bundleMetadata =
+            await metadataResponse.json();
+
+        if (
+            !bundleMetadata.flow_lm_state_manifest ||
+            !bundleMetadata.mimi_state_manifest ||
+            !bundleMetadata.tokenizer_file
+        ) {
             throw new Error(
-                "Unable to download bundle metadata."
+                "Invalid or incomplete bundle metadata."
             );
         }
 
-        bundleMetadata = await metadataResponse.json();
+        console.log(
+            "ALFRED // Bundle metadata received"
+        );
 
         currentLanguage = language;
 
         currentSampleRate = Number(
-            bundleMetadata.sample_rate
+            bundleMetadata.sample_rate || 24000
         );
 
         currentSamplesPerFrame = Number(
-            bundleMetadata.samples_per_frame
+            bundleMetadata.samples_per_frame || 1920
         );
 
         currentLatentDim = Number(
-            bundleMetadata.latent_dim
+            bundleMetadata.latent_dim || 32
         );
 
         currentConditioningDim = Number(
-            bundleMetadata.conditioning_dim
+            bundleMetadata.conditioning_dim || 1024
         );
 
         currentMaxTokenPerChunk = Number(
@@ -905,6 +1093,8 @@ async function loadBundle(
         );
 
         await releaseModels();
+
+        customVoiceEmbedding = null;
 
         textConditionerSession = await loadModel(
             language,
@@ -938,16 +1128,13 @@ async function loadBundle(
 
         status("Loading tokenizer...");
 
-        const tokenizerResponse = await fetch(
+        const tokenizerResponse = await fetchResource(
             bundlePath(
                 language,
                 bundleMetadata.tokenizer_file
-            )
+            ),
+            "Tokenizer"
         );
-
-        if (!tokenizerResponse.ok) {
-            throw new Error("Tokenizer download failed.");
-        }
 
         const tokenizerBuffer =
             await tokenizerResponse.arrayBuffer();
@@ -964,34 +1151,30 @@ async function loadBundle(
         bosBeforeVoice = null;
 
         if (bundleMetadata.bos_before_voice_file) {
-            const response = await fetch(
+            const response = await fetchResource(
                 bundlePath(
                     language,
                     bundleMetadata.bos_before_voice_file
-                )
+                ),
+                "Voice conditioning data"
             );
 
-            if (response.ok) {
-                bosBeforeVoice = parseNpyFloat32(
-                    await response.arrayBuffer()
-                );
-            }
+            bosBeforeVoice = parseNpyFloat32(
+                await response.arrayBuffer()
+            );
         }
 
         status("Loading voice profiles...");
 
-        predefinedVoiceRecords = {};
-
-        const voicesResponse = await fetch(
-            bundlePath(language, "voices.bin")
+        const voicesResponse = await fetchResource(
+            bundlePath(language, "voices.bin"),
+            "Voice profiles"
         );
 
-        if (voicesResponse.ok) {
-            predefinedVoiceRecords =
-                parseVoiceStatesBin(
-                    await voicesResponse.arrayBuffer()
-                );
-        }
+        predefinedVoiceRecords =
+            parseVoiceStatesBin(
+                await voicesResponse.arrayBuffer()
+            );
 
         voiceConditioningCache = new Map();
 
@@ -999,30 +1182,32 @@ async function loadBundle(
             predefinedVoiceRecords
         );
 
+        if (!availableVoices.length) {
+            throw new Error(
+                "No built-in voices were found."
+            );
+        }
+
         const defaultVoice =
             availableVoices.includes("alba")
                 ? "alba"
-                : availableVoices[0] || null;
+                : availableVoices[0];
 
         currentVoiceName = defaultVoice;
 
-        if (defaultVoice) {
-            await ensurePredefinedVoiceCached(
-                defaultVoice,
-                {
-                    force: true,
-                    statusText:
-                        `Preparing voice (${defaultVoice})...`
-                }
-            );
-        }
+        await ensurePredefinedVoiceCached(
+            defaultVoice,
+            {
+                force: true,
+                statusText:
+                    `Preparing voice (${defaultVoice})...`
+            }
+        );
 
         isReady = true;
 
         emit("voices_loaded", {
-            voices:
-                bundleMetadata.predefined_voices ||
-                availableVoices,
+            voices: availableVoices,
             defaultVoice,
             language
         });
@@ -1033,25 +1218,23 @@ async function loadBundle(
             initialLoad
         });
 
-        status("Ready", "idle");
-
         emit("model_status", {
             status: "ready",
             text: `Ready (${language})`
         });
 
-        if (initialLoad) {
-            emit("loaded");
-        }
+        emit("loaded");
+
+        status("Ready", "idle");
+
+        console.log(
+            "ALFRED // SPEECH ENGINE ONLINE"
+        );
 
     } catch (error) {
         isReady = false;
 
-        try {
-            await releaseModels();
-        } catch (cleanupError) {
-            console.warn(cleanupError);
-        }
+        await releaseModels();
 
         throw error;
 
@@ -1184,6 +1367,7 @@ function splitIntoBestSentences(text) {
             }
 
             currentChunk = value;
+
         } else {
             currentChunk = combined;
         }
@@ -1202,6 +1386,9 @@ function splitIntoBestSentences(text) {
 /* SPEECH GENERATION */
 
 async function startGeneration(text, voiceName) {
+    if (generationActive) return;
+
+    generationActive = true;
     isGenerating = true;
 
     status("Generating...", "running");
@@ -1211,6 +1398,8 @@ async function startGeneration(text, voiceName) {
             time: performance.now()
         }
     });
+
+    let failed = false;
 
     try {
         const {
@@ -1224,19 +1413,24 @@ async function startGeneration(text, voiceName) {
 
         if (voiceName === "custom") {
             await ensureCustomVoiceCached();
+
         } else {
             await ensurePredefinedVoiceCached(voiceName);
         }
 
         currentVoiceName = voiceName;
 
-        await runGenerationPipeline(
-            voiceName,
-            chunks,
-            framesAfterEos
-        );
+        if (isGenerating) {
+            await runGenerationPipeline(
+                voiceName,
+                chunks,
+                framesAfterEos
+            );
+        }
 
     } catch (error) {
+        failed = true;
+
         emit("error", {
             error: error.toString()
         });
@@ -1244,10 +1438,14 @@ async function startGeneration(text, voiceName) {
     } finally {
         if (isGenerating) {
             emit("stream_ended");
-            status("Finished", "idle");
+
+            if (!failed) {
+                status("Finished", "idle");
+            }
         }
 
         isGenerating = false;
+        generationActive = false;
     }
 }
 
@@ -1260,7 +1458,9 @@ async function runGenerationPipeline(
         voiceConditioningCache.get(voiceName);
 
     if (!baseFlowState) {
-        throw new Error("Voice state unavailable.");
+        throw new Error(
+            "Voice state unavailable."
+        );
     }
 
     const emptySeq = createTensor(
@@ -1302,7 +1502,8 @@ async function runGenerationPipeline(
         const textInput = createTensor(
             "int64",
             BigInt64Array.from(
-                ids.map(id => BigInt(id))
+                ids,
+                id => BigInt(id)
             ),
             [1, ids.length]
         );
@@ -1313,7 +1514,9 @@ async function runGenerationPipeline(
             });
 
         let textEmb =
-            textResult[textConditionerSession.outputNames[0]];
+            textResult[
+                textConditionerSession.outputNames[0]
+            ];
 
         if (textEmb.dims.length === 2) {
             textEmb = createTensor(
@@ -1353,7 +1556,9 @@ async function runGenerationPipeline(
         let chunkEnded = false;
 
         async function decodePending(last) {
-            if (!pending.length) return;
+            if (!pending.length || !isGenerating) {
+                return;
+            }
 
             const frameCount = pending.length;
 
@@ -1390,8 +1595,12 @@ async function runGenerationPipeline(
                 bundleMetadata.mimi_state_manifest
             );
 
+            if (!isGenerating) return;
+
             const audio = new Float32Array(
-                result[mimiDecoderSession.outputNames[0]].data
+                result[
+                    mimiDecoderSession.outputNames[0]
+                ].data
             );
 
             emit(
@@ -1438,9 +1647,11 @@ async function runGenerationPipeline(
             totalFlowTime += elapsed;
             chunkTime += elapsed;
 
-            const conditioning = arResult.conditioning;
+            const conditioning =
+                arResult.conditioning;
 
-            const eosLogit = arResult.eos_logit.data[0];
+            const eosLogit =
+                arResult.eos_logit.data[0];
 
             if (eosLogit > -4 && eosStep === null) {
                 eosStep = step;
@@ -1511,9 +1722,11 @@ async function runGenerationPipeline(
             );
 
             const finalFrame =
-                shouldStop || step === MAX_FRAMES - 1;
+                shouldStop ||
+                step === MAX_FRAMES - 1;
 
-            const threshold = firstAudio ? 3 : 12;
+            const threshold =
+                firstAudio ? 3 : 12;
 
             if (
                 finalFrame ||
@@ -1564,6 +1777,8 @@ async function runGenerationPipeline(
             );
         }
     }
+
+    if (!isGenerating) return;
 
     const totalTime =
         (performance.now() - generationStart) / 1000;
@@ -1618,7 +1833,7 @@ self.onmessage = async function (event) {
         }
 
         if (type === "set_language") {
-            if (isGenerating) {
+            if (generationActive) {
                 throw new Error(
                     "Stop generation before switching languages."
                 );
@@ -1630,11 +1845,13 @@ self.onmessage = async function (event) {
         }
 
         if (!isReady) {
-            throw new Error("Models are not loaded yet.");
+            throw new Error(
+                "Models are not loaded yet."
+            );
         }
 
         if (type === "encode_voice") {
-            if (isGenerating) {
+            if (generationActive) {
                 throw new Error(
                     "Stop generation before cloning a voice."
                 );
@@ -1659,7 +1876,7 @@ self.onmessage = async function (event) {
         }
 
         if (type === "set_voice") {
-            if (isGenerating) {
+            if (generationActive) {
                 throw new Error(
                     "Stop generation before switching voices."
                 );
@@ -1667,6 +1884,7 @@ self.onmessage = async function (event) {
 
             if (data.voiceName === "custom") {
                 await ensureCustomVoiceCached();
+
             } else {
                 await ensurePredefinedVoiceCached(
                     data.voiceName
@@ -1685,7 +1903,7 @@ self.onmessage = async function (event) {
         }
 
         if (type === "generate") {
-            if (isGenerating) return;
+            if (generationActive) return;
 
             await startGeneration(
                 data.text,
@@ -1705,11 +1923,18 @@ self.onmessage = async function (event) {
     }
 };
 
+/* SYSTEM BOOT */
+
 emit("status", {
     status: "Alfred inference engine started",
     state: "idle"
 });
 
 console.log(
-    "ALFRED // INFERENCE ENGINE BUILD 45"
+    `ALFRED // INFERENCE ENGINE BUILD ${BUILD}`
+);
+
+console.log(
+    "ALFRED // GATEWAY:",
+    HF_CDN_BASE
 );
