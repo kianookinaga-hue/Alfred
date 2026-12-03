@@ -14,7 +14,16 @@
   "ai": {
     "binding": "AI"
   },
+  "kv_namespaces": [
+    {
+      "binding": "MEMORY",
+      "id": "dea3c99094c94913ac6411700b8e9382"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "observability": {
-    "enabled": false
+    "enabled": true
   }
 }
