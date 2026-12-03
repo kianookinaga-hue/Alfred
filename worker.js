@@ -1,5 +1,5 @@
 import { cognitiveCycle } from "./cognitive-core.js";
-import { think } from "./brain.js";
+import { think, streamThink } from "./brain.js";
 
 export default {
   async fetch(request, env) {
@@ -41,7 +41,7 @@ export default {
 
         // CONVERSATIONAL INTELLIGENCE
 
-        if (url.pathname === "/api/chat") {
+        if (url.pathname === "/api/chat" || url.pathname === "/api/chat-stream") {
           const body = await request.json();
 
           if (
@@ -57,6 +57,7 @@ export default {
             });
           }
 
+          if(url.pathname === "/api/chat-stream") return new Response(await streamThink(body.message.trim(),env),{headers:{...headers,"Content-Type":"application/x-ndjson"}});
           const result = await think(
             body.message,
             env
