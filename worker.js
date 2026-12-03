@@ -46,7 +46,7 @@ export default {
           const endpoint = new URL("/speech",env.WAYNE_VOICE_URL || "https://vengeance2004-alfred-voice.hf.space");
           if(endpoint.protocol !== "https:") return Response.json({error:"HTTPS required"},{status:503,headers});
           const upstream = await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+env.WAYNE_VOICE_TOKEN},body:JSON.stringify({text:body.text}),redirect:"manual",signal:AbortSignal.timeout(120000)});
-          if(!upstream.ok || !upstream.headers.get("Content-Type")?.includes("audio/")) return Response.json({error:"Voice server unavailable"},{status:502,headers});
+          if(!upstream.ok || !upstream.headers.get("Content-Type")?.includes("audio/")) return Response.json({error:"Voice server unavailable (HTTP "+upstream.status+")"},{status:502,headers});
           return new Response(upstream.body,{headers:{...headers,"Content-Type":"audio/wav"}});
         }
 
