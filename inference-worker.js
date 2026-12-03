@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 49;
+const BUILD = 50;
 
 const ORT_VERSION = "1.18.0";
 
@@ -263,7 +263,7 @@ async function loadOrt() {
 
     if (lowMemoryMode()) {
         runtime.env.wasm.numThreads = 1;
-        runtime.env.wasm.simd = false;
+        runtime.env.wasm.simd = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
         runtime.env.wasm.proxy = false;
 
     } else {
@@ -946,7 +946,7 @@ async function loadModel(language, name, number) {
 
     try {
         return await runtime.InferenceSession.create(
-            url,
+            await (await fetchResource(url, name)).arrayBuffer(),
             getSessionOptions()
         );
 
@@ -974,7 +974,7 @@ async function ensureEncoderSessionLoaded() {
 
     mimiEncoderSession =
         await runtime.InferenceSession.create(
-            url,
+            await (await fetchResource(url, 'Voice encoder')).arrayBuffer(),
             getSessionOptions()
         );
 
@@ -1113,7 +1113,6 @@ async function loadBundle(
             1
         );
 
-        await delay(500);
 
         flowLmMainSession = await loadModel(
             language,
@@ -1121,7 +1120,6 @@ async function loadBundle(
             2
         );
 
-        await delay(500);
 
         flowLmFlowSession = await loadModel(
             language,
@@ -1129,7 +1127,6 @@ async function loadBundle(
             3
         );
 
-        await delay(500);
 
         mimiDecoderSession = await loadModel(
             language,
