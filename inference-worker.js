@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 51;
+const BUILD = 52;
 
 const ORT_VERSION = "1.18.0";
 
@@ -946,7 +946,7 @@ async function loadModel(language, name, number) {
 
     try {
         return await runtime.InferenceSession.create(
-            await (await fetchResource(url, name)).arrayBuffer(),
+            new Uint8Array(await (await fetchResource(url, name)).arrayBuffer()),
             getSessionOptions()
         );
 
@@ -974,7 +974,7 @@ async function ensureEncoderSessionLoaded() {
 
     mimiEncoderSession =
         await runtime.InferenceSession.create(
-            await (await fetchResource(url, 'Voice encoder')).arrayBuffer(),
+            new Uint8Array(await (await fetchResource(url, 'Voice encoder')).arrayBuffer()),
             getSessionOptions()
         );
 
