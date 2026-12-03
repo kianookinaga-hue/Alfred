@@ -499,9 +499,8 @@ const replica = {
         }
       );
 
-      const history = Array.isArray(body.history)
-        ? body.history.slice(-12)
-        : [];
+      const shared = await env.MEMORY.get("alfred-unified-history","json");
+      const history = Array.isArray(shared) ? shared.slice(-12) : [];
 
       const conversation = history
 
@@ -520,13 +519,15 @@ const replica = {
 
         }));
 
-      const savedFacts = Array.isArray(body.memory)
+      const incomingFacts = Array.isArray(body.memory)
         ? body.memory.slice(-20)
             .filter(fact => typeof fact?.content === "string")
             .map(fact => fact.content.trim().slice(0, 160))
             .filter(Boolean)
         : [];
 
+      const priorFacts = await env.MEMORY.get("alfred-unified-facts","json");
+      const savedFacts = [...new Set([...(Array.isArray(priorFacts)?priorFacts:[]),...incomingFacts])].slice(-20);
       const context = `
 
 CURRENT SYSTEM CONTEXT:
@@ -534,11 +535,11 @@ CURRENT SYSTEM CONTEXT:
 Location setting: Honolulu, Hawaii
 Date: ${date}
 Time: ${time} HST
-System: Standalone personal assistant
+System: Unified Alfred personal assistant
 Assistant: Alfred 2.0
 Intelligence: Cloudflare Workers AI
 
-This standalone app supports conversation and saved facts. Do not claim access to Batcomputer applications.
+Both interfaces share this intelligence. Only claim application actions when confirmed.
 `;
 
       const liveInfo = await livePublicInfo(message);
@@ -588,6 +589,8 @@ This standalone app supports conversation and saved facts. Do not claim access t
 
       }
 
+      await env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));
+      await env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts));
       return json({
 
         reply,
