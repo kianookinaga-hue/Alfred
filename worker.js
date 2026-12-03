@@ -39,22 +39,7 @@ export default {
 
       try {
 
-        if (url.pathname === "/api/voice") {
-          if (!env.ELEVENLABS_API_KEY) return Response.json({error:"ElevenLabs key missing"},{status:503,headers});
-          const body=await request.json();
-          if(typeof body.text!=="string"||!body.text.trim()||body.text.length>2000) return Response.json({error:"Invalid text"},{status:400,headers});
-          const auth={"xi-api-key":env.ELEVENLABS_API_KEY};
-          const voice=env.ELEVENLABS_VOICE_ID || "uGzSA2XukMgWDH5aedwx";
-          const upstream=await fetch("https://api.elevenlabs.io/v1/text-to-speech/"+encodeURIComponent(voice)+"?output_format=mp3_44100_128",{method:"POST",headers:{...auth,"Content-Type":"application/json","Accept":"audio/mpeg"},body:JSON.stringify({text:body.text,model_id:"eleven_flash_v2_5"}),redirect:"manual",signal:AbortSignal.timeout(60000)});
-          if(!upstream.ok||!upstream.headers.get("Content-Type")?.includes("audio/")){
-            const detail=await upstream.json().catch(()=>({}));
-            const d=detail.detail;
-            const code=typeof d?.status==="string"?d.status:"";
-            const msg=typeof d?.message==="string"?d.message:"";
-            return Response.json({error:"ElevenLabs speech HTTP "+upstream.status+(code?" ["+code+"]":"")+(msg?": "+msg.replace(/sk_[a-zA-Z0-9_-]+/g,"[redacted]").slice(0,350):"")},{status:502,headers});
-          }
-          return new Response(upstream.body,{headers:{...headers,"Content-Type":"audio/mpeg","Cache-Control":"no-store"}});
-        }
+        if (url.pathname === "/api/voice") return Response.json({error:"Speech runs locally on your device"},{status:410,headers});
 
         // CONVERSATIONAL INTELLIGENCE
 
