@@ -18,6 +18,7 @@ jobs:
           HF_TOKEN: ${{ secrets.ALFRED_DEPLOY }}
         run: |
           test -n "$HF_TOKEN" || { echo "Configure ALFRED_DEPLOY first"; exit 1; }
+          cp alfred-voice.mp3.mp3 voice-server/reference.mp3
           pip install huggingface_hub
           python - <<'PY'
           import os
@@ -25,5 +26,9 @@ jobs:
           from pathlib import Path
           p = Path("voice-server/README.md")
           p.write_text("---\ntitle: Alfred Voice\nsdk: docker\napp_port: 7860\n---\n" + p.read_text())
-          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(repo_id="Vengeance2004/Alfred-Voice", repo_type="space", folder_path="voice-server")
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          info = api.space_info("Vengeance2004/Alfred-Voice")
+          if not info.private:
+              raise RuntimeError("Voice reference requires a private Space")
+          api.upload_folder(repo_id="Vengeance2004/Alfred-Voice", repo_type="space", folder_path="voice-server")
           PY
