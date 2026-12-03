@@ -795,4 +795,13 @@ function firstInteraction(){unlockCloneAudio();if(!greetingStarted&&!busy&&!spea
 document.addEventListener('pointerdown',firstInteraction,{capture:true});
 document.addEventListener('keydown',firstInteraction,{once:true,capture:true});
 refreshStatus();
+async function checkInitiative(){
+ if(document.hidden||busy||speaking||!key()||!greetingStarted||recognition||localStorage.getItem('alfred-proactive')==='off')return;
+ try{const d=await api('initiative'),i=d.initiative;if(!i?.message||!i.timestamp||Date.now()-Date.parse(i.timestamp)>86400000||localStorage.getItem('alfred-last-initiative')===i.timestamp)return;
+ if(busy||speaking||recognition||document.hidden)return;
+ localStorage.setItem('alfred-last-initiative',i.timestamp);$('notice').textContent=i.message;await speak(i.message);
+ }catch(e){console.warn('Initiative check failed',e)}
+}
+setInterval(checkInitiative,60000);
+document.querySelector('[data-page="settings"]').addEventListener('click',()=>{const p=document.querySelector('#module .extra');if(!p)return;const b=document.createElement('button');const update=()=>b.textContent='Proactive conversation: '+(localStorage.getItem('alfred-proactive')==='off'?'OFF':'ON');update();b.onclick=()=>{localStorage.setItem('alfred-proactive',localStorage.getItem('alfred-proactive')==='off'?'on':'off');update()};p.append(b)});
 </script></body></html>
