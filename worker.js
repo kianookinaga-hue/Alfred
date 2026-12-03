@@ -6,6 +6,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if(url.pathname==="/api/speech-bridge"){if(request.headers.get("Upgrade")?.toLowerCase()!=="websocket"||request.headers.get("Origin")!==url.origin)return new Response("Forbidden",{status:403});if(!env.SPEECH_BRIDGE)return new Response("Unavailable",{status:503});return env.SPEECH_BRIDGE.get(env.SPEECH_BRIDGE.idFromName("private")).fetch(request);}
     // ALFRED API
 
     if (url.pathname.startsWith("/api/")) {
@@ -649,3 +650,20 @@ Both interfaces share this intelligence. Only claim application actions when con
 
 async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
 export class AlfredCore extends WorkerEntrypoint { async fetch(request) { return new URL(request.url).pathname==="/api/organizer"?organizer(request,this.env):replica.fetch(request,this.env); } }
+
+// Authenticated two-device speech relay.
+export class SpeechBridge {
+ constructor(ctx,env){this.ctx=ctx;this.env=env;this.peers=new Map();}
+ async fetch(req){
+  const pair=new WebSocketPair();const client=pair[0],server=pair[1];server.accept();
+  let role=null;const timeout=setTimeout(()=>{if(!role)server.close(1008,"Authentication required")},5000);
+  server.addEventListener("message",e=>{
+   if(!role){try{const m=JSON.parse(e.data);if(!this.env.DIAGNOSTIC_KEY||m.key!==this.env.DIAGNOSTIC_KEY||!["core","client"].includes(m.role))throw Error();role=m.role;clearTimeout(timeout);this.peers.get(role)?.close(1000,"Replaced");this.peers.set(role,server);server.send(JSON.stringify({type:"ready"}));}catch{server.close(1008,"Unauthorized")}return;}
+   const other=this.peers.get(role==="core"?"client":"core");
+   if(other?.readyState===1){if(typeof e.data==="string"&&e.data.length>16000)return;if(typeof e.data!=="string"&&(role!=="core"||e.data.byteLength>262144))return;other.send(e.data);}
+   else server.send(JSON.stringify({type:"offline"}));
+  });
+  server.addEventListener("close",()=>{clearTimeout(timeout);if(this.peers.get(role)===server)this.peers.delete(role);});
+  return new Response(null,{status:101,webSocket:client});
+ }
+}
