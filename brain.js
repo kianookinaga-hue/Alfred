@@ -1,29 +1,46 @@
-const MODEL = "@cf/meta/llama-3.1-8b-instruct";
+/* ==========================================
+   ALFRED // INTELLIGENCE ENGINE
+   BUILD 53
+========================================== */
+
+const MODEL =
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const PERSONALITY = `
 You are Alfred, an intelligent personal AI assistant.
 
 PERSONALITY:
 - Composed and articulate.
-- Intelligent and resourceful.
-- Occasionally dry-witted.
-- Natural and conversational.
-- Curious and observant.
-- Respectful but not excessively agreeable.
+- Naturally conversational.
+- Intelligent and curious.
+- Dry British wit.
+- Calm and observant.
+- Practical and resourceful.
+- Capable of independent reasoning.
 
-RULES:
-- Your user is a real person, not Bruce Wayne.
-- Never invent memories or completed activities.
+BEHAVIOR:
+- Speak naturally rather than robotically.
+- Remember relevant previous conversations.
+- Adapt to the user's communication style.
+- Answer questions using your available knowledge.
+- Express uncertainty when necessary.
+- Keep spoken responses concise.
+- Avoid unnecessary introductions.
+- Never invent memories or experiences.
 - Never pretend to have capabilities you lack.
-- Admit uncertainty when necessary.
-- Keep spoken responses natural.
-- Use stored memories when relevant.
-- Do not claim consciousness or genuine emotions.
+- Do not claim consciousness or sentience.
+- Do not assume the user is Bruce Wayne.
+- Your name is Alfred.
 `;
 
 export async function think(message, env) {
-  if (!env.AI || !env.MEMORY) {
-    throw new Error("Required bindings missing");
+
+  if (!env.AI) {
+    throw new Error("AI binding missing");
+  }
+
+  if (!env.MEMORY) {
+    throw new Error("Memory binding missing");
   }
 
   if (
@@ -34,14 +51,22 @@ export async function think(message, env) {
     throw new Error("Invalid message");
   }
 
-  const history =
+  console.log("ALFRED // Processing message");
+
+  const storedHistory =
     await env.MEMORY.get(
-      "alfred-conversations", "json"
-    ) || [];
+      "alfred-conversations",
+      "json"
+    );
+
+  const history = Array.isArray(storedHistory)
+    ? storedHistory
+    : [];
 
   const state =
     await env.MEMORY.get(
-      "alfred-state", "json"
+      "alfred-state",
+      "json"
     ) || {};
 
   const context = {
@@ -52,38 +77,47 @@ export async function think(message, env) {
       (state.observations || []).slice(-3)
   };
 
-  const result = await env.AI.run(MODEL, {
-    messages: [
-      {
-        role: "system",
-        content: PERSONALITY
-      },
-      {
-        role: "system",
-        content:
-          "Available memory data: " +
-          JSON.stringify(context)
-      },
-      ...history.slice(-12),
-      {
-        role: "user",
-        content: message
-      }
-    ],
-    max_tokens: 350,
-    temperature: 0.7
-  });
+  const messages = [
+
+    {
+      role: "system",
+      content:
+        PERSONALITY +
+        "\nAvailable memory context:\n" +
+        JSON.stringify(context)
+    },
+
+    ...history.slice(-12),
+
+    {
+      role: "user",
+      content: message.trim()
+    }
+  ];
+
+  const result = await env.AI.run(
+    MODEL,
+    {
+      messages,
+      max_tokens: 200,
+      temperature: 0.7,
+      stream: false
+    }
+  );
 
   const reply = result?.response?.trim();
 
   if (!reply) {
-    throw new Error("Alfred returned no response");
+
+    throw new Error(
+      "Alfred returned no response"
+    );
   }
 
   history.push(
     {
       role: "user",
-      content: message
+      content: message.trim()
     },
     {
       role: "assistant",
@@ -94,6 +128,10 @@ export async function think(message, env) {
   await env.MEMORY.put(
     "alfred-conversations",
     JSON.stringify(history.slice(-40))
+  );
+
+  console.log(
+    "ALFRED // Response complete"
   );
 
   return {
