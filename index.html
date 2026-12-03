@@ -1,4 +1,31 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#090b0e"><title>Alfred</title><style>html,body{margin:0;height:100%;background:#090b0e}body{box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}#app{height:100%;height:100dvh;max-height:100%}@media(max-width:500px){#app .alfred-sidebar{display:none}#app .alfred-message{margin-left:0}#app .alfred-header{letter-spacing:1px}}</style></head><body><main id="app"></main><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#090b0e"><title>Alfred</title><style>html,body{margin:0;height:100%;background:#090b0e}body{box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}#app{height:100%;height:100dvh;max-height:100%}@media(max-width:500px){#app .alfred-sidebar{display:none}#app .alfred-message{margin-left:0}#app .alfred-header{letter-spacing:1px}}</style></head><body><main id="app"></main><div id="voice-status" role="status" style="position:fixed;bottom:0;right:8px;font:10px Arial;color:#aab0b8;background:#111317">Voice ready to initialize</div><script src="main-thread-worker-shim.js?v=49"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;cloneContext ||= new A();cloneContext.resume().catch(()=>{});}catch{}}
+async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
+function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
+async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=52'):new Worker('./inference-worker.js?v=52');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
+
+let speechQueue=Promise.resolve(), generationQueue=Promise.resolve(), pendingSpeech=0;
+const voiceStatus=document.getElementById('voice-status');
+let cloneNodes=new Set(),cloneEpoch=0,liveEpoch=0,liveTimer;
+function cancelClone(){cloneEpoch++;for(const n of cloneNodes){try{n.stop()}catch{}}cloneNodes.clear();}
+function speak(t){
+ if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
+ const epoch=cloneEpoch;
+ const task=speechQueue.then(async()=>{
+ if(epoch!==cloneEpoch)return false;
+ try{unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
+ speaking=true;let next=cloneContext.currentTime+.18;let last=null;
+ await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.04);n.start(next);next+=b.duration;cloneNodes.add(n);last=new Promise(resolve=>{n.onended=()=>{cloneNodes.delete(n);resolve()}});voiceStatus.textContent='Speaking';});
+ if(last)await last;else if(epoch===cloneEpoch)throw Error('Voice engine returned no audio');return epoch===cloneEpoch;
+ }catch(e){voiceStatus.textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;if(voiceStatus.textContent==='Speaking')voiceStatus.textContent='Voice ready'}
+ });speechQueue=task.catch(()=>false);return task;
+}
+
+let greetingStarted=false, bootVoice=null, bootPromise=null;
+function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
+async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
+
+let speaking=false;function warmVoice(){unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>voiceStatus.textContent=e.message);}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;</script><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
 
 (() => {
 
@@ -972,6 +999,7 @@
 
       }
 
+      window.alfredWarmVoice();
       busy = true;
 
       sendButton.disabled = true;
@@ -999,6 +1027,7 @@
         }
 
         addMessage("assistant", reply);
+        if (!String(reply).includes("Diagnostic:")) await window.alfredSpeak(reply);
 
         if (
           String(reply).includes(
