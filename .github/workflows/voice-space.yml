@@ -15,9 +15,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Upload voice server
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_TOKEN: ${{ secrets.ALFRED_DEPLOY }}
         run: |
-          test -n "$HF_TOKEN" || { echo "Configure HF_TOKEN first"; exit 1; }
+          test -n "$HF_TOKEN" || { echo "Configure ALFRED_DEPLOY first"; exit 1; }
           pip install huggingface_hub
           python - <<'PY'
           import os
