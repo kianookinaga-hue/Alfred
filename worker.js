@@ -77,14 +77,21 @@ export default {
             intelligence: "online",
             memory: "online",
             cycles: state.cycles,
-            lastActive: state.lastActive,
-            reflection:
-              state.observations.at(-1)
+            lastActive: state.timestamp,
+            reflection: state.observation
           }, {
             headers
           });
         }
 
+        if (url.pathname === "/api/memory") {
+          const history = await env.MEMORY.get("alfred-conversations", "json");
+          return Response.json({history: Array.isArray(history) ? history : []}, {headers});
+        }
+        if (url.pathname === "/api/reflections") {
+          const state = await env.MEMORY.get("alfred-state", "json");
+          return Response.json({observations: state?.observations || []}, {headers});
+        }
         // SYSTEM STATUS
 
         if (url.pathname === "/api/status") {
@@ -98,7 +105,7 @@ export default {
             aiBinding: Boolean(env.AI),
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
-            lastActive: state?.lastActive || null
+            lastActive: state?.lastCycle || null
           }, {
             headers
           });
