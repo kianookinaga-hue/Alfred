@@ -1,117 +1,150 @@
-const IDENTITY = `
-You are Alfred, a personal AI assistant.
+/* ==========================================
+   ALFRED // COGNITIVE CORE
+   BUILD 53
+   SCHEDULED REFLECTION ENGINE
+========================================== */
 
-You serve a real person, not Bruce Wayne.
-Do not treat the user as a fictional character.
+const MODEL =
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
-Be intelligent, composed, curious, practical,
-and occasionally dry-witted.
+const STATE_KEY = "alfred-state";
 
-Develop useful interests and goals.
-Distinguish facts from assumptions.
-Never invent completed activities, memories,
-or experiences.
-Do not claim consciousness or genuine emotions.
-
-Choose constructive activities within your
-authorized capabilities.
-`;
+const DEFAULT_STATE = {
+  interests: [
+    "Science",
+    "Technology",
+    "Engineering"
+  ],
+  goals: [],
+  observations: [],
+  cycles: 0,
+  lastCycle: null
+};
 
 export async function cognitiveCycle(env) {
-  console.log("[ALFRED] Starting cognitive engine");
+
+  console.log(
+    "ALFRED // Cognitive cycle started"
+  );
+
+  if (!env.AI) {
+    throw new Error("AI binding missing");
+  }
+
+  if (!env.MEMORY) {
+    throw new Error("Memory binding missing");
+  }
 
   try {
-    if (!env.AI) {
-      throw new Error("AI binding missing");
-    }
 
-    if (!env.MEMORY) {
-      throw new Error("MEMORY binding missing");
-    }
+    const saved =
+      await env.MEMORY.get(
+        STATE_KEY,
+        "json"
+      );
 
-    console.log("[ALFRED] Bindings verified");
-
-    const state = await env.MEMORY.get(
-      "alfred-state",
-      "json"
-    ) || {
-      interests: [
-        "science",
-        "technology",
-        "engineering"
-      ],
-      goals: [],
-      observations: [],
-      cycles: 0
+    const state = {
+      ...DEFAULT_STATE,
+      ...(saved || {})
     };
 
-    console.log("[ALFRED] Memory loaded");
+    const context = {
+      time: new Date().toISOString(),
+      interests: state.interests,
+      goals: state.goals,
+      observations:
+        state.observations.slice(-3),
+      completedCycles: state.cycles
+    };
 
     const result = await env.AI.run(
-      "@cf/meta/llama-3.1-8b-instruct",
+      MODEL,
       {
         messages: [
+
           {
             role: "system",
-            content: IDENTITY
+            content: `
+You are Alfred's scheduled reflection system.
+
+Generate a brief, useful observation based on
+the available context.
+
+Explore constructive ideas, scientific concepts,
+technology, engineering and practical projects.
+
+Avoid repeating previous observations.
+
+Do not invent events, user information,
+external research or personal experiences.
+
+You are performing scheduled AI processing,
+not experiencing consciousness.
+
+Keep the observation concise.
+`
           },
+
           {
             role: "user",
-            content: JSON.stringify({
-              time: new Date().toISOString(),
-              state: {
-                interests: state.interests,
-                goals: state.goals,
-                cycles: state.cycles,
-                observations:
-                  state.observations.slice(-3)
-              },
-              instruction:
-                "Develop one useful idea or goal. " +
-                "Record your reasoning without " +
-                "inventing external activities."
-            })
+            content: JSON.stringify(context)
           }
         ],
-        max_tokens: 250
+
+        max_tokens: 150,
+        temperature: 0.7,
+        stream: false
       }
     );
 
-    console.log("[ALFRED] Inference returned");
+    const observation =
+      result?.response?.trim();
 
-    const reflection = result?.response;
+    if (!observation) {
 
-    if (
-      typeof reflection !== "string" ||
-      !reflection.trim()
-    ) {
-      throw new Error("Empty AI response");
+      throw new Error(
+        "Cognitive engine returned no output"
+      );
     }
 
-    state.cycles++;
-    state.lastActive = new Date().toISOString();
-
     state.observations.push({
-      timestamp: state.lastActive,
-      reflection
+      timestamp: new Date().toISOString(),
+      content: observation
     });
 
     state.observations =
       state.observations.slice(-50);
 
+    state.cycles += 1;
+
+    state.lastCycle =
+      new Date().toISOString();
+
     await env.MEMORY.put(
-      "alfred-state",
+      STATE_KEY,
       JSON.stringify(state)
     );
 
-    console.log("[ALFRED] Memory saved");
-    console.log("[ALFRED] Cycle:", state.cycles);
+    console.log(
+      "ALFRED // Cognitive cycle complete"
+    );
 
-    return state;
+    console.log(
+      "ALFRED // Total cycles:",
+      state.cycles
+    );
+
+    return {
+      success: true,
+      cycles: state.cycles,
+      observation,
+      timestamp: state.lastCycle
+    };
 
   } catch (error) {
+
     console.error(
-      "[ALFRED] ENGINE FAILURE:",
+      "ALFRED // Cognitive failure:",
       error.message
     );
 
