@@ -44,14 +44,7 @@ export default {
           const body=await request.json();
           if(typeof body.text!=="string"||!body.text.trim()||body.text.length>2000) return Response.json({error:"Invalid text"},{status:400,headers});
           const auth={"xi-api-key":env.ELEVENLABS_API_KEY};
-          let voice=env.ELEVENLABS_VOICE_ID;
-          if(!voice){
-            const list=await fetch("https://api.elevenlabs.io/v2/voices?search=Alfred&page_size=100",{headers:auth,redirect:"manual"});
-            if(!list.ok)return Response.json({error:"ElevenLabs voice lookup HTTP "+list.status},{status:502,headers});
-            const matches=((await list.json()).voices||[]).filter(v=>v.name.toLowerCase()==="alfred");
-            if(matches.length!==1)return Response.json({error:"Set ELEVENLABS_VOICE_ID to your Alfred voice ID"},{status:503,headers});
-            voice=matches[0].voice_id;
-          }
+          const voice=env.ELEVENLABS_VOICE_ID || "uGzSA2XukMgWDH5aedwx";
           const upstream=await fetch("https://api.elevenlabs.io/v1/text-to-speech/"+encodeURIComponent(voice)+"?output_format=mp3_44100_128",{method:"POST",headers:{...auth,"Content-Type":"application/json","Accept":"audio/mpeg"},body:JSON.stringify({text:body.text,model_id:"eleven_flash_v2_5"}),redirect:"manual",signal:AbortSignal.timeout(60000)});
           if(!upstream.ok||!upstream.headers.get("Content-Type")?.includes("audio/"))return Response.json({error:"ElevenLabs speech HTTP "+upstream.status},{status:502,headers});
           return new Response(upstream.body,{headers:{...headers,"Content-Type":"audio/mpeg","Cache-Control":"no-store"}});
