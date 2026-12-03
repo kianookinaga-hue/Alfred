@@ -280,7 +280,7 @@ export default {
 };
 
 const MODEL =
-  "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const PERSONALITY = `
 Your name is Alfred.
@@ -366,7 +366,7 @@ assistant rather than a computer terminal.
 
 Avoid unnecessary technical formatting.
 
-Use concise, natural sentences.
+Use concise, natural sentences. Answer the actual question first. For complex tasks, reason carefully before answering, check assumptions, distinguish facts from guesses, and give practical steps. For simple conversation, reply briefly. Do not read internal reasoning aloud. Never pretend to have searched the internet when only limited public feeds are available.
 
 Maintain your personality consistently.
 `;
@@ -389,7 +389,7 @@ async function livePublicInfo(message) {
   const q=message.toLowerCase();
   const weather=/weather|forecast|temperature|rain|humidity/.test(q);
   const news=/news|headlines|current events|what.s happening/.test(q);
-  const search=/search|look up|latest|recent|currently|today|right now/.test(q);
+  const search=/\b(?:search|look up|latest|recent|currently)\b/.test(q);
   if(!weather&&!news&&!search)return "";
   // Only fixed public feeds; no private conversation sent to external services.
   const tasks=[];
@@ -399,7 +399,7 @@ async function livePublicInfo(message) {
     if(!r.ok)throw Error("Weather unavailable");
     const j=await r.json();return JSON.stringify({source:"National Weather Service, Honolulu area",updated:j.properties.updateTime,forecast:j.properties.periods.slice(0,3).map(p=>({name:p.name,temperature:p.temperature,unit:p.temperatureUnit,forecast:p.detailedForecast}))});
   })());
-  if(news||search)tasks.push((async()=>{
+  if(news)tasks.push((async()=>{
     const r=await fetch("https://feeds.bbci.co.uk/news/world/rss.xml",{signal:AbortSignal.timeout(6000)});
     if(!r.ok)throw Error("News unavailable");
     const xml=await r.text();const items=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0,8).map(m=>({title:(m[1].match(/<title>([\s\S]*?)<\/title>/)||[])[1]?.replace(/<!\[CDATA\[|\]\]>/g,""),date:(m[1].match(/<pubDate>(.*?)<\/pubDate>/)||[])[1]}));
@@ -573,7 +573,7 @@ Both interfaces share this intelligence. Only claim application actions when con
                 : "")
             },
 
-            ...conversation.slice(-6),
+            ...conversation.slice(-10),
 
             {
               role: "user",
@@ -582,7 +582,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           ],
 
-          max_tokens: 350,
+          max_tokens: 600,
 
           temperature: 0.2
 
