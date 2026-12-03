@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { think, streamThink } from "./brain.js";
 
@@ -622,3 +623,5 @@ Both interfaces share this intelligence. Only claim application actions when con
   }
 
 };
+
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { return replica.fetch(request,this.env); } }
