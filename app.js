@@ -1,15 +1,18 @@
-
 /* ==========================================
    ALFRED // SPEECH CONTROLLER
-   BUILD 51
-   STABILIZED AUDIO GENERATION
+   BUILD 52
+   CONVERSATIONAL INTELLIGENCE
 ========================================== */
 
 import {
   PCMPlayerWorklet as PCMPlayer
 } from "./PCMPlayerWorklet.js?v=50";
 
-const BUILD = 51;
+import {
+  AlfredConversation
+} from "./conversation.js";
+
+const BUILD = 52;
 const SAMPLE_RATE = 24000;
 const DB_NAME = "pocket-voice-db";
 const DB_VERSION = 1;
@@ -17,52 +20,57 @@ const STORE_NAME = "voices";
 const MAX_VOICE_SECONDS = 10;
 
 const VOICE_PERSONAS = {
-  alba: { label: "Alba", desc: "Warm British narrator" },
-  charles: { label: "Charles", desc: "Deep and commanding" },
-  anna: { label: "Anna", desc: "Clear American voice" },
-  eve: { label: "Eve", desc: "Crisp and precise" },
-  liam: { label: "Liam", desc: "Measured storyteller" },
-  olivia: { label: "Olivia", desc: "Expressive performer" },
-  noah: { label: "Noah", desc: "Thoughtful and composed" },
-  maya: { label: "Maya", desc: "Bright and energetic" },
-  jean: { label: "Jean", desc: "Deep French baritone" },
-  sam: { label: "Sam", desc: "Relaxed and natural" }
+  alba: ["Alba", "Warm British narrator"],
+  charles: ["Charles", "Deep and commanding"],
+  anna: ["Anna", "Clear American voice"],
+  eve: ["Eve", "Crisp and precise"],
+  liam: ["Liam", "Measured storyteller"],
+  olivia: ["Olivia", "Expressive performer"],
+  noah: ["Noah", "Thoughtful and composed"],
+  maya: ["Maya", "Bright and energetic"],
+  jean: ["Jean", "Deep French baritone"],
+  sam: ["Sam", "Relaxed and natural"]
 };
 
 class PocketVoice {
 
   constructor() {
 
-    this.worker = null;
-    this.player = null;
-    this.audioContext = null;
+    Object.assign(this, {
+      worker: null,
+      player: null,
+      audioContext: null,
 
-    this.isWorkerReady = false;
-    this.isGenerating = false;
-    this.isPlaying = false;
-    this.isEncoding = false;
-    this.isSwitchingVoice = false;
-    this.isRecording = false;
-    this.isStopping = false;
+      conversation: new AlfredConversation(),
 
-    this.mediaRecorder = null;
-    this.recordedChunks = [];
-    this.recordingTimer = null;
-    this.recordingSeconds = 0;
+      isWorkerReady: false,
+      isThinking: false,
+      isGenerating: false,
+      isPlaying: false,
+      isEncoding: false,
+      isSwitchingVoice: false,
+      isRecording: false,
+      isStopping: false,
 
-    this.customVoiceLoaded = false;
-    this.lastClonedPCM = null;
-    this.isLoadingSavedVoice = false;
-    this.activeSavedVoiceId = null;
+      mediaRecorder: null,
+      recordedChunks: [],
+      recordingTimer: null,
+      recordingSeconds: 0,
 
-    this.generationStartTime = 0;
-    this.currentChunks = [];
-    this.lastAudioUrl = null;
-    this.deferStreamEnd = false;
+      customVoiceLoaded: false,
+      lastClonedPCM: null,
+      isLoadingSavedVoice: false,
+      activeSavedVoiceId: null,
+      activeVoice: null,
 
-    this.rtfMovingAvg = 0;
-    this.builtinVoices = [];
-    this.activeVoice = null;
+      currentChunks: [],
+      lastAudioUrl: null,
+      deferStreamEnd: false,
+      generationStartTime: 0,
+      rtfMovingAvg: 0,
+      builtinVoices: [],
+      turn: 0
+    });
 
     this.el = {};
 
@@ -99,18 +107,20 @@ class PocketVoice {
     }
 
     this.setupOnScreenConsole();
+    this.setupConversationInterface();
     this.bindEvents();
     this.setupWaveform();
     this.loadSavedVoices();
     this.init();
 
-    console.log("ALFRED // CONTROLLER BUILD " + BUILD);
+    console.log("ALFRED // BUILD " + BUILD);
   }
 
   /* SYSTEM STATE */
 
   get busy() {
     return (
+      this.isThinking ||
       this.isGenerating ||
       this.isPlaying ||
       this.isEncoding ||
@@ -118,6 +128,58 @@ class PocketVoice {
       this.isRecording ||
       this.isStopping
     );
+  }
+
+  /* CONVERSATION INTERFACE */
+
+  setupConversationInterface() {
+
+    const reply = document.createElement("div");
+
+    reply.style.cssText = `
+      white-space:pre-wrap;
+      padding:14px;
+      margin:10px 0;
+      border:1px solid #555;
+      border-radius:8px;
+      line-height:1.6;
+    `;
+
+    reply.hidden = true;
+
+    reply.setAttribute("aria-live", "polite");
+
+    this.el.textInput.insertAdjacentElement(
+      "afterend",
+      reply
+    );
+
+    this.reply = reply;
+
+    const mode = document.createElement("label");
+    const check = document.createElement("input");
+
+    check.type = "checkbox";
+    check.checked = true;
+
+    mode.append(
+      check,
+      " Conversation mode"
+    );
+
+    reply.insertAdjacentElement(
+      "afterend",
+      mode
+    );
+
+    this.chatMode = check;
+
+    this.el.textInput.placeholder =
+      "Speak to Alfred...";
+
+    this.chatMode.onchange = () => {
+      this.resetUI();
+    };
   }
 
   /* DEBUG CONSOLE */
@@ -143,83 +205,74 @@ class PocketVoice {
       font:11px monospace;
       padding:10px;
       z-index:99999;
-      border-top:1px solid #334155;
-      box-sizing:border-box;
     `;
 
-    const header = document.createElement("div");
-    header.textContent = "ALFRED // DEBUG CONSOLE";
-
     const clear = document.createElement("button");
-    clear.textContent = "Clear";
-    clear.style.cssText = "float:right;";
-
     const logs = document.createElement("div");
 
+    clear.textContent = "Clear";
+
     clear.onclick = () => {
-      logs.textContent = "";
+      logs.replaceChildren();
     };
 
-    header.appendChild(clear);
-    panel.append(header, logs);
-    document.body.appendChild(panel);
+    panel.append(
+      "ALFRED // DEBUG CONSOLE",
+      clear,
+      logs
+    );
 
-    const stringify = value => {
-
-      if (value instanceof Error) {
-        return value.message + "\n" + (value.stack || "");
-      }
-
-      if (typeof value === "object") {
-        try {
-          return JSON.stringify(value);
-        } catch {
-          return String(value);
-        }
-      }
-
-      return String(value);
-    };
-
-    const add = (type, args) => {
-
-      const line = document.createElement("div");
-
-      line.style.color =
-        type === "error" ? "#fb7185" :
-        type === "warn" ? "#fbbf24" :
-        "#7dd3fc";
-
-      line.textContent =
-        "[" + new Date().toLocaleTimeString() + "] " +
-        args.map(stringify).join(" ");
-
-      logs.appendChild(line);
-
-      while (logs.children.length > 200) {
-        logs.firstChild.remove();
-      }
-
-      panel.scrollTop = panel.scrollHeight;
-    };
+    document.body.append(panel);
 
     for (const type of ["log", "warn", "error"]) {
 
       const original = console[type].bind(console);
 
       console[type] = (...args) => {
+
         original(...args);
-        add(type, args);
+
+        const line = document.createElement("div");
+
+        line.textContent =
+          new Date().toLocaleTimeString() +
+          " " +
+          args.map(value => {
+
+            if (value instanceof Error) {
+              return value.message;
+            }
+
+            if (typeof value === "object") {
+              try {
+                return JSON.stringify(value);
+              } catch {
+                return String(value);
+              }
+            }
+
+            return String(value);
+
+          }).join(" ");
+
+        logs.append(line);
+
+        while (logs.children.length > 200) {
+          logs.firstChild.remove();
+        }
+
+        panel.scrollTop = panel.scrollHeight;
       };
     }
 
-    window.addEventListener("error", event => {
-      add("error", [event.message]);
-    });
+    window.addEventListener(
+      "error",
+      event => console.error(event.message)
+    );
 
     window.addEventListener(
       "unhandledrejection",
-      event => add("error", [event.reason])
+      event => console.error(event.reason)
     );
   }
 
@@ -227,92 +280,69 @@ class PocketVoice {
 
   bindEvents() {
 
-    this.el.fileUpload.removeAttribute("accept");
+    const e = this.el;
 
-    this.el.btnRecord.addEventListener(
-      "click",
-      () => this.toggleRecording()
-    );
+    e.fileUpload.removeAttribute("accept");
 
-    this.el.btnUpload.addEventListener(
-      "click",
-      () => {
-        if (!this.busy && this.isWorkerReady) {
-          this.el.fileUpload.click();
-        }
+    e.btnRecord.onclick =
+      () => this.toggleRecording();
+
+    e.btnUpload.onclick = () => {
+
+      if (!this.busy && this.isWorkerReady) {
+        e.fileUpload.click();
       }
-    );
+    };
 
-    this.el.fileUpload.addEventListener(
-      "change",
-      event => this.handleFileUpload(event)
-    );
+    e.fileUpload.onchange =
+      event => this.handleFileUpload(event);
 
-    this.el.textInput.addEventListener(
-      "input",
-      () => this.updateCharacterCount()
-    );
+    e.textInput.oninput =
+      () => this.updateCharacterCount();
 
     document.querySelectorAll(".sample-pill")
       .forEach(button => {
 
-        button.addEventListener("click", () => {
+        button.onclick = () => {
 
-          this.el.textInput.value =
+          e.textInput.value =
             button.dataset.text || "";
 
           this.updateCharacterCount();
-        });
+        };
       });
 
-    this.el.btnGenerate.addEventListener(
-      "click",
-      () => this.generate()
-    );
+    e.btnGenerate.onclick =
+      () => this.generate();
 
-    this.el.btnStop.addEventListener(
-      "click",
-      () => this.stop()
-    );
+    e.btnStop.onclick =
+      () => this.stop();
 
-    this.el.langSelect.addEventListener(
-      "change",
-      () => this.changeLanguage()
-    );
+    e.langSelect.onchange =
+      () => this.changeLanguage();
 
-    this.el.voiceSelect.addEventListener(
-      "change",
-      () => this.selectVoice(this.el.voiceSelect.value)
-    );
+    e.voiceSelect.onchange =
+      () => this.selectVoice(e.voiceSelect.value);
 
-    this.el.btnDownload.addEventListener(
-      "click",
-      () => this.downloadAudio()
-    );
+    e.btnDownload.onclick =
+      () => this.downloadAudio();
 
-    this.el.saveCancel.addEventListener(
-      "click",
-      () => this.closeSaveModal()
-    );
+    e.saveCancel.onclick =
+      () => this.closeSaveModal();
 
-    this.el.saveConfirm.addEventListener(
-      "click",
-      () => this.confirmSaveVoice()
-    );
+    e.saveConfirm.onclick =
+      () => this.confirmSaveVoice();
 
-    this.el.saveInput.addEventListener(
-      "keydown",
-      event => {
+    e.saveInput.onkeydown = event => {
 
-        if (event.key === "Enter") {
-          this.confirmSaveVoice();
-        }
-
-        if (event.key === "Escape") {
-          this.closeSaveModal();
-        }
+      if (event.key === "Enter") {
+        this.confirmSaveVoice();
       }
-    );
+
+      if (event.key === "Escape") {
+        this.closeSaveModal();
+      }
+    };
   }
 
   updateCharacterCount() {
@@ -327,8 +357,16 @@ class PocketVoice {
 
     this.isWorkerReady = false;
 
-    this.updateStatus("Initializing engine…", "loading");
-    this.setCloneStatus("Loading speech models…", "");
+    this.updateStatus(
+      "Initializing engine...",
+      "loading"
+    );
+
+    this.setCloneStatus(
+      "Loading speech models...",
+      ""
+    );
+
     this.resetUI();
 
     try {
@@ -344,10 +382,6 @@ class PocketVoice {
         isIOS &&
         typeof MainThreadWorkerShim !== "undefined"
       ) {
-
-        console.log(
-          "ALFRED // iOS inference mode"
-        );
 
         this.worker = new MainThreadWorkerShim(
           "./inference-worker.js?v=48"
@@ -369,13 +403,12 @@ class PocketVoice {
         this.isWorkerReady = false;
 
         this.handleError(
-          event.message || "Inference engine failed"
+          event.message ||
+          "Inference engine failed"
         );
       };
 
-      if (this.worker._flushPendingOutbound) {
-        this.worker._flushPendingOutbound();
-      }
+      this.worker._flushPendingOutbound?.();
 
       this.worker.postMessage({
         type: "load"
@@ -398,13 +431,13 @@ class PocketVoice {
         window.webkitAudioContext;
 
       if (!AudioContextClass) {
-        throw new Error("Web Audio is unavailable");
+        throw new Error("Web Audio unavailable");
       }
 
       if (navigator.audioSession) {
         try {
           navigator.audioSession.type = "playback";
-        } catch (_) {}
+        } catch {}
       }
 
       this.audioContext = new AudioContextClass({
@@ -436,7 +469,7 @@ class PocketVoice {
           this.isPlaying = true;
 
           this.updateStatus(
-            "Alfred speaking…",
+            "Alfred speaking...",
             "running"
           );
 
@@ -448,12 +481,13 @@ class PocketVoice {
         "buffering",
         () => {
 
-          if (!this.busy) return;
+          if (this.busy) {
 
-          this.updateStatus(
-            "Buffering audio…",
-            "loading"
-          );
+            this.updateStatus(
+              "Buffering audio...",
+              "loading"
+            );
+          }
         }
       );
 
@@ -462,7 +496,7 @@ class PocketVoice {
         () => {
 
           this.updateStatus(
-            "Alfred speaking…",
+            "Alfred speaking...",
             "running"
           );
         }
@@ -475,46 +509,38 @@ class PocketVoice {
           if (!this.deferStreamEnd) return;
 
           this.deferStreamEnd = false;
+
           this.finalizePlayback();
         }
       );
     }
 
     await this.player.initPromise;
-
-    console.log(
-      "ALFRED // Stable audio playback ready"
-    );
   }
 
   /* WORKER EVENTS */
 
   handleWorkerMessage(msg) {
 
-    if (!msg || !msg.type) return;
-
-    if (msg.type !== "audio_chunk") {
-      console.log("[Worker Event]", msg.type);
-    }
+    if (!msg?.type) return;
 
     switch (msg.type) {
 
       case "status":
 
         if (
-          this.isPlaying ||
-          this.deferStreamEnd ||
-          this.isStopping
-        ) break;
+          !this.isPlaying &&
+          !this.deferStreamEnd &&
+          !this.isStopping &&
+          !this.isThinking &&
+          !(this.isGenerating && msg.state === "idle")
+        ) {
 
-        if (this.isGenerating && msg.state === "idle") {
-          break;
+          this.updateStatus(
+            msg.status || "Processing...",
+            msg.state
+          );
         }
-
-        this.updateStatus(
-          msg.status || "Processing…",
-          msg.state
-        );
 
         break;
 
@@ -549,7 +575,9 @@ class PocketVoice {
         );
 
         if (!this.isLoadingSavedVoice) {
+
           this.activeSavedVoiceId = null;
+
           this.openSaveModal();
         }
 
@@ -559,6 +587,7 @@ class PocketVoice {
         this.updateSavedVoicesActive();
 
         this.updateStatus("Ready", "idle");
+
         this.resetUI();
 
         break;
@@ -579,6 +608,7 @@ class PocketVoice {
         this.updateSavedVoicesActive();
 
         this.updateStatus("Ready", "idle");
+
         this.resetUI();
 
         break;
@@ -621,7 +651,7 @@ class PocketVoice {
       case "error":
 
         this.handleError(
-          msg.error || "Unknown inference error"
+          msg.error || "Inference error"
         );
 
         break;
@@ -640,7 +670,7 @@ class PocketVoice {
     this.activeVoice = null;
 
     this.updateStatus(
-      "Loading language…",
+      "Loading language...",
       "loading"
     );
 
@@ -654,7 +684,7 @@ class PocketVoice {
     });
   }
 
-  /* SELECT VOICE */
+  /* VOICE SELECTION */
 
   selectVoice(voice) {
 
@@ -668,7 +698,7 @@ class PocketVoice {
     this.isSwitchingVoice = true;
 
     this.updateStatus(
-      "Preparing voice…",
+      "Preparing voice...",
       "loading"
     );
 
@@ -682,22 +712,25 @@ class PocketVoice {
     });
   }
 
-  /* MICROPHONE */
+  /* MICROPHONE RECORDING */
 
   async toggleRecording() {
 
     if (this.isRecording) {
+
       this.stopRecording();
+
       return;
     }
 
     if (!this.isWorkerReady || this.busy) return;
 
-    let stream = null;
+    let stream;
 
     try {
 
       this.isRecording = true;
+
       this.resetUI();
 
       stream = await navigator.mediaDevices
@@ -720,7 +753,8 @@ class PocketVoice {
 
       this.mediaRecorder.ondataavailable = event => {
 
-        if (event.data.size > 0) {
+        if (event.data.size) {
+
           this.recordedChunks.push(event.data);
         }
       };
@@ -734,7 +768,9 @@ class PocketVoice {
         clearInterval(this.recordingTimer);
 
         this.isRecording = false;
+
         this.el.recTimer.hidden = true;
+
         this.el.recordLabel.textContent = "Record";
 
         this.el.btnRecord.classList.remove(
@@ -754,6 +790,7 @@ class PocketVoice {
       this.mediaRecorder.start(100);
 
       this.el.recordLabel.textContent = "Stop";
+
       this.el.recTimer.textContent = "0:00";
       this.el.recTimer.hidden = false;
 
@@ -761,7 +798,7 @@ class PocketVoice {
         "is-recording"
       );
 
-      this.setCloneStatus("Recording…", "");
+      this.setCloneStatus("Recording...", "");
 
       this.recordingTimer = setInterval(() => {
 
@@ -773,9 +810,9 @@ class PocketVoice {
             .padStart(2, "0");
 
         if (
-          this.recordingSeconds >=
-          MAX_VOICE_SECONDS
+          this.recordingSeconds >= MAX_VOICE_SECONDS
         ) {
+
           this.stopRecording();
         }
 
@@ -783,11 +820,9 @@ class PocketVoice {
 
     } catch (error) {
 
-      if (stream) {
-        stream.getTracks().forEach(track => {
-          track.stop();
-        });
-      }
+      stream?.getTracks().forEach(track => {
+        track.stop();
+      });
 
       this.isRecording = false;
 
@@ -802,10 +837,8 @@ class PocketVoice {
 
   stopRecording() {
 
-    if (
-      this.mediaRecorder &&
-      this.mediaRecorder.state === "recording"
-    ) {
+    if (this.mediaRecorder?.state === "recording") {
+
       this.mediaRecorder.stop();
     }
   }
@@ -819,17 +852,9 @@ class PocketVoice {
       "audio/ogg;codecs=opus"
     ];
 
-    for (const format of formats) {
-
-      if (
-        MediaRecorder.isTypeSupported &&
-        MediaRecorder.isTypeSupported(format)
-      ) {
-        return format;
-      }
-    }
-
-    return "";
+    return formats.find(format =>
+      MediaRecorder.isTypeSupported?.(format)
+    ) || "";
   }
 
   /* AUDIO UPLOAD */
@@ -852,44 +877,30 @@ class PocketVoice {
       return;
     }
 
-    console.log(
-      "ALFRED // Audio selected:",
-      file.name,
-      file.size,
-      "bytes"
-    );
-
-    this.setCloneStatus(
-      "Reading " + file.name + "…",
-      ""
-    );
-
     await this.processVoiceClip(file);
   }
 
-  /* DECODE AND ENCODE VOICE */
+  /* VOICE ENCODING */
 
   async processVoiceClip(blob) {
 
     this.isEncoding = true;
     this.isLoadingSavedVoice = false;
+
     this.resetUI();
 
     try {
 
-      if (!blob.size) {
-        throw new Error("Audio file is empty");
-      }
+      if (
+        !blob.size ||
+        blob.size > 25 * 1024 * 1024
+      ) {
 
-      if (blob.size > 25 * 1024 * 1024) {
-
-        throw new Error(
-          "File too large. Use a short voice sample."
-        );
+        throw new Error("Invalid audio size");
       }
 
       this.setCloneStatus(
-        "Decoding audio…",
+        "Decoding audio...",
         ""
       );
 
@@ -898,7 +909,10 @@ class PocketVoice {
         window.webkitOfflineAudioContext;
 
       if (!OfflineContext) {
-        throw new Error("Audio decoding unavailable");
+
+        throw new Error(
+          "Audio decoding unavailable"
+        );
       }
 
       const decoder = new OfflineContext(
@@ -907,43 +921,38 @@ class PocketVoice {
         SAMPLE_RATE
       );
 
-      const bytes = await blob.arrayBuffer();
-
       const decoded =
-        await decoder.decodeAudioData(bytes);
+        await decoder.decodeAudioData(
+          await blob.arrayBuffer()
+        );
 
       if (decoded.duration < 0.5) {
 
         throw new Error(
-          "Voice sample is too short"
+          "Voice sample too short"
         );
       }
-
-      this.setCloneStatus(
-        "Preparing voice sample…",
-        ""
-      );
 
       const duration = Math.min(
         decoded.duration,
         MAX_VOICE_SECONDS
       );
 
-      const length = Math.max(
-        1,
-        Math.floor(duration * SAMPLE_RATE)
-      );
-
       const renderer = new OfflineContext(
         1,
-        length,
+        Math.max(
+          1,
+          Math.floor(duration * SAMPLE_RATE)
+        ),
         SAMPLE_RATE
       );
 
       const source = renderer.createBufferSource();
 
       source.buffer = decoded;
+
       source.connect(renderer.destination);
+
       source.start(0);
 
       const rendered =
@@ -957,19 +966,13 @@ class PocketVoice {
         new Float32Array(pcm);
 
       this.setCloneStatus(
-        "Encoding voice characteristics…",
+        "Encoding voice characteristics...",
         ""
       );
 
       this.updateStatus(
-        "Preparing voice encoder…",
+        "Preparing voice encoder...",
         "loading"
-      );
-
-      console.log(
-        "ALFRED // Voice sample:",
-        (pcm.length / SAMPLE_RATE).toFixed(2),
-        "seconds"
       );
 
       this.worker.postMessage(
@@ -991,12 +994,16 @@ class PocketVoice {
         "error"
       );
 
-      this.updateStatus("Audio upload failed", "error");
+      this.updateStatus(
+        "Audio upload failed",
+        "error"
+      );
+
       this.resetUI();
     }
   }
 
-  /* INDEXEDDB */
+  /* VOICE DATABASE */
 
   openDB() {
 
@@ -1023,19 +1030,15 @@ class PocketVoice {
         }
       };
 
-      request.onsuccess = () => {
-        resolve(request.result);
-      };
+      request.onsuccess =
+        () => resolve(request.result);
 
-      request.onerror = () => {
-        reject(request.error);
-      };
+      request.onerror =
+        () => reject(request.error);
     });
   }
 
-  async saveVoice(name) {
-
-    if (!this.lastClonedPCM) return;
+  async writeDB(action) {
 
     const db = await this.openDB();
 
@@ -1048,24 +1051,39 @@ class PocketVoice {
           "readwrite"
         );
 
-        tx.objectStore(STORE_NAME).add({
-          name,
-          pcm: this.lastClonedPCM,
-          duration: (
-            this.lastClonedPCM.length /
-            SAMPLE_RATE
-          ).toFixed(1),
-          date: new Date().toISOString()
-        });
+        action(tx.objectStore(STORE_NAME));
 
         tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
+
+        tx.onerror =
+          () => reject(tx.error);
+
+        tx.onabort =
+          () => reject(tx.error);
       });
 
     } finally {
+
       db.close();
     }
+  }
+
+  async saveVoice(name) {
+
+    if (!this.lastClonedPCM) return;
+
+    await this.writeDB(store => {
+
+      store.add({
+        name,
+        pcm: this.lastClonedPCM,
+        duration: (
+          this.lastClonedPCM.length /
+          SAMPLE_RATE
+        ).toFixed(1),
+        date: new Date().toISOString()
+      });
+    });
 
     await this.loadSavedVoices();
   }
@@ -1076,29 +1094,12 @@ class PocketVoice {
 
     try {
 
-      const db = await this.openDB();
-
-      try {
-
-        await new Promise((resolve, reject) => {
-
-          const tx = db.transaction(
-            STORE_NAME,
-            "readwrite"
-          );
-
-          tx.objectStore(STORE_NAME).delete(id);
-
-          tx.oncomplete = resolve;
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error);
-        });
-
-      } finally {
-        db.close();
-      }
+      await this.writeDB(store => {
+        store.delete(id);
+      });
 
       if (this.activeSavedVoiceId === id) {
+
         this.activeSavedVoiceId = null;
       }
 
@@ -1131,17 +1132,16 @@ class PocketVoice {
               .objectStore(STORE_NAME)
               .getAll();
 
-            request.onsuccess = () => {
-              resolve(request.result);
-            };
+            request.onsuccess =
+              () => resolve(request.result);
 
-            request.onerror = () => {
-              reject(request.error);
-            };
+            request.onerror =
+              () => reject(request.error);
           }
         );
 
       } finally {
+
         db.close();
       }
 
@@ -1150,78 +1150,105 @@ class PocketVoice {
     } catch (error) {
 
       console.warn(
-        "ALFRED // Voice storage unavailable",
+        "Voice storage unavailable",
         error.message
       );
     }
   }
 
+  node(tag, className, text) {
+
+    const element = document.createElement(tag);
+
+    element.className = className;
+
+    if (text !== undefined) {
+
+      element.textContent = text;
+    }
+
+    return element;
+  }
+
   renderSavedVoices(voices) {
 
-    this.el.savedVoicesList.innerHTML = "";
+    const root = this.el.savedVoicesList;
+
+    root.replaceChildren();
 
     if (!voices.length) {
 
       this.el.savedEmpty.style.display = "block";
 
-      this.el.savedVoicesList.appendChild(
-        this.el.savedEmpty
-      );
+      root.append(this.el.savedEmpty);
 
       return;
     }
 
-    const list = document.createElement("div");
-
-    list.className = "saved-list";
+    const list = this.node(
+      "div",
+      "saved-list"
+    );
 
     for (const voice of voices) {
 
-      const item = document.createElement("div");
+      const item = this.node(
+        "div",
+        "saved-item"
+      );
 
-      item.className = "saved-item";
       item.dataset.id = voice.id;
 
-      const dot = document.createElement("div");
-      dot.className = "saved-item__dot";
+      const info = this.node(
+        "div",
+        "saved-item__info"
+      );
 
-      const info = document.createElement("div");
-      info.className = "saved-item__info";
+      info.append(
 
-      const name = document.createElement("div");
-      name.className = "saved-item__name";
-      name.textContent = voice.name;
+        this.node(
+          "div",
+          "saved-item__name",
+          voice.name
+        ),
 
-      const meta = document.createElement("div");
-      meta.className = "saved-item__meta";
+        this.node(
+          "div",
+          "saved-item__meta",
+          voice.duration + "s · " +
+          new Date(voice.date).toLocaleDateString()
+        )
+      );
 
-      meta.textContent =
-        voice.duration + "s · " +
-        new Date(voice.date).toLocaleDateString();
+      const remove = this.node(
+        "button",
+        "saved-item__delete",
+        "×"
+      );
 
-      const remove = document.createElement("button");
-
-      remove.className = "saved-item__delete";
-      remove.textContent = "×";
       remove.title = "Delete voice";
 
-      remove.addEventListener("click", event => {
+      remove.onclick = event => {
 
         event.stopPropagation();
+
         this.deleteSavedVoice(voice.id);
-      });
+      };
 
-      info.append(name, meta);
-      item.append(dot, info, remove);
+      item.append(
+        this.node("div", "saved-item__dot"),
+        info,
+        remove
+      );
 
-      item.addEventListener("click", () => {
+      item.onclick = () => {
         this.loadSavedVoice(voice);
-      });
+      };
 
-      list.appendChild(item);
+      list.append(item);
     }
 
-    this.el.savedVoicesList.appendChild(list);
+    root.append(list);
 
     this.updateSavedVoicesActive();
   }
@@ -1235,12 +1262,12 @@ class PocketVoice {
     this.activeSavedVoiceId = voice.id;
 
     this.setCloneStatus(
-      'Loading "' + voice.name + '"…',
+      "Loading " + voice.name + "...",
       ""
     );
 
     this.updateStatus(
-      "Preparing saved voice…",
+      "Preparing saved voice...",
       "loading"
     );
 
@@ -1304,15 +1331,14 @@ class PocketVoice {
 
   async confirmSaveVoice() {
 
-    const name =
-      this.el.saveInput.value.trim() ||
-      "Alfred";
-
     this.el.saveConfirm.disabled = true;
 
     try {
 
-      await this.saveVoice(name);
+      await this.saveVoice(
+        this.el.saveInput.value.trim() ||
+        "Alfred"
+      );
 
       this.closeSaveModal();
 
@@ -1338,37 +1364,43 @@ class PocketVoice {
 
   buildGallery(voices) {
 
-    this.el.voiceGallery.innerHTML = "";
+    this.el.voiceGallery.replaceChildren();
 
     for (const voice of voices) {
 
-      const persona = VOICE_PERSONAS[voice];
+      const card = this.node(
+        "div",
+        "voice-card"
+      );
 
-      const card = document.createElement("div");
-
-      card.className = "voice-card";
       card.dataset.voice = voice;
 
-      const avatar = document.createElement("div");
-      avatar.className = "voice-card__avatar";
-      avatar.textContent =
-        voice.slice(0, 2).toUpperCase();
+      card.append(
 
-      const name = document.createElement("div");
-      name.className = "voice-card__name";
-      name.textContent = persona?.label || voice;
+        this.node(
+          "div",
+          "voice-card__avatar",
+          voice.slice(0, 2).toUpperCase()
+        ),
 
-      const desc = document.createElement("div");
-      desc.className = "voice-card__desc";
-      desc.textContent = persona?.desc || "";
+        this.node(
+          "div",
+          "voice-card__name",
+          VOICE_PERSONAS[voice]?.[0] || voice
+        ),
 
-      card.append(avatar, name, desc);
+        this.node(
+          "div",
+          "voice-card__desc",
+          VOICE_PERSONAS[voice]?.[1] || ""
+        )
+      );
 
-      card.addEventListener("click", () => {
+      card.onclick = () => {
         this.selectVoice(voice);
-      });
+      };
 
-      this.el.voiceGallery.appendChild(card);
+      this.el.voiceGallery.append(card);
     }
 
     this.updateGalleryActive();
@@ -1376,20 +1408,20 @@ class PocketVoice {
 
   populateVoices(voices, defaultVoice) {
 
-    this.el.voiceSelect.innerHTML = "";
+    this.el.voiceSelect.replaceChildren();
 
     for (const voice of voices) {
 
-      const option = document.createElement("option");
-
-      option.value = voice;
-      option.textContent =
-        VOICE_PERSONAS[voice]?.label || voice;
-
-      this.el.voiceSelect.appendChild(option);
+      this.el.voiceSelect.add(
+        new Option(
+          VOICE_PERSONAS[voice]?.[0] || voice,
+          voice
+        )
+      );
     }
 
     if (this.customVoiceLoaded) {
+
       this.addCustomToDropdown();
     }
 
@@ -1398,25 +1430,26 @@ class PocketVoice {
         ? "custom"
         : defaultVoice || voices[0] || "";
 
-    this.el.voiceSelect.value = this.activeVoice;
+    this.el.voiceSelect.value =
+      this.activeVoice;
 
     this.updateGalleryActive();
   }
 
   addCustomToDropdown() {
 
-    const exists = [
-      ...this.el.voiceSelect.options
-    ].some(option => option.value === "custom");
+    const exists = Array.from(
+      this.el.voiceSelect.options
+    ).some(option => option.value === "custom");
 
     if (exists) return;
 
-    const option = document.createElement("option");
-
-    option.value = "custom";
-    option.textContent = "★ Cloned Voice";
-
-    this.el.voiceSelect.prepend(option);
+    this.el.voiceSelect.prepend(
+      new Option(
+        "★ Cloned Voice",
+        "custom"
+      )
+    );
   }
 
   updateGalleryActive() {
@@ -1432,17 +1465,19 @@ class PocketVoice {
       });
   }
 
-  /* SPEECH GENERATION */
+  /* ==========================================
+     CONVERSATIONAL INTELLIGENCE
+  ========================================== */
 
   async generate() {
 
     if (!this.isWorkerReady || this.busy) return;
 
-    const text = this.el.textInput.value.trim();
+    const message = this.el.textInput.value.trim();
 
-    if (!text) return;
+    if (!message) return;
 
-    if (text.length > 1000) {
+    if (message.length > 1000) {
 
       this.updateStatus(
         "Use 1,000 characters or fewer",
@@ -1452,25 +1487,58 @@ class PocketVoice {
       return;
     }
 
-    this.isGenerating = true;
-    this.deferStreamEnd = false;
-    this.currentChunks = [];
-    this.rtfMovingAvg = 0;
+    const turn = ++this.turn;
+
+    this.isThinking = true;
 
     this.resetUI();
 
     try {
 
       this.updateStatus(
-        "Initializing audio…",
+        "Initializing audio...",
         "loading"
       );
 
       await this.ensureAudioContext();
 
-      if (!this.isGenerating) return;
+      if (turn !== this.turn) return;
+
+      let text = message;
+
+      if (this.chatMode.checked) {
+
+        this.updateStatus(
+          "Alfred is thinking...",
+          "loading"
+        );
+
+        text = await this.conversation.ask(message);
+
+        if (turn !== this.turn) return;
+
+        this.reply.textContent =
+          "Alfred: " + text;
+
+        this.reply.hidden = false;
+
+      } else {
+
+        this.reply.hidden = true;
+      }
+
+      if (turn !== this.turn) return;
 
       this.player.reset();
+
+      this.isThinking = false;
+      this.isGenerating = true;
+
+      this.deferStreamEnd = false;
+
+      this.currentChunks = [];
+
+      this.rtfMovingAvg = 0;
 
       this.generationStartTime =
         performance.now();
@@ -1480,18 +1548,21 @@ class PocketVoice {
         URL.revokeObjectURL(
           this.lastAudioUrl
         );
-
-        this.lastAudioUrl = null;
       }
 
+      this.lastAudioUrl = null;
+
       this.el.btnDownload.disabled = true;
+
       this.el.statTTFB.textContent = "—";
       this.el.statRTFx.textContent = "—";
 
       this.updateStatus(
-        "Generating speech…",
+        "Generating speech...",
         "running"
       );
+
+      this.resetUI();
 
       this.worker.postMessage({
         type: "generate",
@@ -1505,11 +1576,14 @@ class PocketVoice {
 
     } catch (error) {
 
-      this.handleError(error.message);
+      if (turn === this.turn) {
+
+        this.handleError(error.message);
+      }
     }
   }
 
-  /* RECEIVE GENERATED AUDIO */
+  /* AUDIO STREAM */
 
   handleAudioChunk(data, metrics) {
 
@@ -1524,22 +1598,15 @@ class PocketVoice {
     if (!pcm.length) return;
 
     const firstChunk =
-      this.currentChunks.length === 0;
+      !this.currentChunks.length;
 
     this.currentChunks.push(pcm);
 
-    let playbackPCM = pcm;
-
-    if (
-      this.audioContext.sampleRate !== SAMPLE_RATE
-    ) {
-
-      playbackPCM = this.resamplePCM(
-        pcm,
-        SAMPLE_RATE,
-        this.audioContext.sampleRate
-      );
-    }
+    const playbackPCM = this.resamplePCM(
+      pcm,
+      SAMPLE_RATE,
+      this.audioContext.sampleRate
+    );
 
     this.player.playAudio(playbackPCM);
 
@@ -1563,17 +1630,16 @@ class PocketVoice {
         metrics.genTimeSec;
 
       this.rtfMovingAvg =
-        this.rtfMovingAvg === 0
-          ? rtf
-          : this.rtfMovingAvg * 0.7 +
-            rtf * 0.3;
+        this.rtfMovingAvg
+          ? this.rtfMovingAvg * 0.7 + rtf * 0.3
+          : rtf;
 
       this.el.statRTFx.textContent =
         this.rtfMovingAvg.toFixed(2) + "x";
     }
 
     this.updateStatus(
-      "Generating and buffering…",
+      "Generating and buffering...",
       "running"
     );
   }
@@ -1586,14 +1652,14 @@ class PocketVoice {
 
     const ratio = fromRate / toRate;
 
-    const length = Math.max(
-      1,
-      Math.round(input.length / ratio)
+    const output = new Float32Array(
+      Math.max(
+        1,
+        Math.round(input.length / ratio)
+      )
     );
 
-    const output = new Float32Array(length);
-
-    for (let i = 0; i < length; i++) {
+    for (let i = 0; i < output.length; i++) {
 
       const position = i * ratio;
 
@@ -1617,7 +1683,7 @@ class PocketVoice {
     return output;
   }
 
-  /* GENERATION COMPLETE */
+  /* STREAM COMPLETE */
 
   handleStreamEnd() {
 
@@ -1628,7 +1694,11 @@ class PocketVoice {
       this.isPlaying = false;
       this.deferStreamEnd = false;
 
-      this.updateStatus("Stopped", "idle");
+      this.updateStatus(
+        "Stopped",
+        "idle"
+      );
+
       this.resetUI();
 
       return;
@@ -1646,6 +1716,7 @@ class PocketVoice {
       );
 
       this.resetUI();
+
       return;
     }
 
@@ -1653,17 +1724,13 @@ class PocketVoice {
     this.isPlaying = true;
 
     this.updateStatus(
-      "Audio ready. Starting playback…",
+      "Audio ready. Starting playback...",
       "running"
     );
 
     this.resetUI();
 
     this.player.notifyStreamEnded();
-
-    console.log(
-      "ALFRED // Complete response buffered"
-    );
   }
 
   /* PLAYBACK COMPLETE */
@@ -1700,7 +1767,14 @@ class PocketVoice {
 
   stop() {
 
-    const wasGenerating = this.isGenerating;
+    ++this.turn;
+
+    this.conversation.stop();
+
+    this.isThinking = false;
+
+    const wasGenerating =
+      this.isGenerating;
 
     this.deferStreamEnd = false;
     this.isGenerating = false;
@@ -1708,26 +1782,22 @@ class PocketVoice {
 
     this.currentChunks = [];
 
-    if (this.player) {
-      this.player.reset();
-    }
+    this.player?.reset();
+
+    this.isStopping = wasGenerating;
 
     if (wasGenerating) {
-
-      this.isStopping = true;
 
       this.worker.postMessage({
         type: "stop"
       });
 
       this.updateStatus(
-        "Stopping generation…",
+        "Stopping generation...",
         "loading"
       );
 
     } else {
-
-      this.isStopping = false;
 
       this.updateStatus(
         "Stopped",
@@ -1758,6 +1828,7 @@ class PocketVoice {
     for (const chunk of this.currentChunks) {
 
       merged.set(chunk, offset);
+
       offset += chunk.length;
     }
 
@@ -1792,10 +1863,13 @@ class PocketVoice {
     const link = document.createElement("a");
 
     link.href = this.lastAudioUrl;
+
     link.download = "alfred-speech.wav";
 
-    document.body.appendChild(link);
+    document.body.append(link);
+
     link.click();
+
     link.remove();
   }
 
@@ -1874,6 +1948,11 @@ class PocketVoice {
       "ALFRED // " + message
     );
 
+    ++this.turn;
+
+    this.conversation.stop();
+
+    this.isThinking = false;
     this.isGenerating = false;
     this.isPlaying = false;
     this.isEncoding = false;
@@ -1883,9 +1962,7 @@ class PocketVoice {
     this.deferStreamEnd = false;
     this.isLoadingSavedVoice = false;
 
-    if (this.player) {
-      this.player.reset();
-    }
+    this.player?.reset();
 
     this.updateStatus(
       "Error: " + message,
@@ -1904,13 +1981,16 @@ class PocketVoice {
 
   resetUI() {
 
+    const e = this.el;
+
     const disabled =
       !this.isWorkerReady || this.busy;
 
-    this.el.btnGenerate.disabled = disabled;
+    e.btnGenerate.disabled = disabled;
 
-    this.el.btnGenerate.classList.toggle(
+    e.btnGenerate.classList.toggle(
       "is-loading",
+      this.isThinking ||
       this.isGenerating ||
       this.isEncoding ||
       this.isSwitchingVoice ||
@@ -1918,36 +1998,50 @@ class PocketVoice {
       !this.isWorkerReady
     );
 
-    this.el.btnRecord.disabled =
+    e.btnRecord.disabled =
       this.isRecording ? false : disabled;
 
-    this.el.btnUpload.disabled = disabled;
-    this.el.voiceSelect.disabled = disabled;
-    this.el.langSelect.disabled = disabled;
+    e.btnUpload.disabled = disabled;
+    e.voiceSelect.disabled = disabled;
+    e.langSelect.disabled = disabled;
 
-    this.el.voiceGallery.classList.toggle(
+    this.chatMode.disabled = disabled;
+
+    e.voiceGallery.classList.toggle(
       "is-disabled",
       disabled
     );
 
-    this.el.btnStop.style.display =
-      this.isGenerating || this.isPlaying
+    e.btnStop.style.display =
+      this.isThinking ||
+      this.isGenerating ||
+      this.isPlaying
         ? "flex"
         : "none";
 
-    const label = this.el.btnGenerate
+    const label = e.btnGenerate
       .querySelector(".btn-text");
 
     if (label) {
 
       label.textContent =
-        this.isStopping ? "Stopping…" :
-        this.isGenerating ? "Generating…" :
-        this.isPlaying ? "Playing Audio…" :
-        this.isEncoding ? "Encoding Voice…" :
-        !this.isWorkerReady ? "Loading Engine…" :
-        this.isSwitchingVoice ? "Preparing Voice…" :
-        "Generate Audio";
+        this.isStopping
+          ? "Stopping..."
+        : this.isThinking
+          ? "Thinking..."
+        : this.isGenerating
+          ? "Generating..."
+        : this.isPlaying
+          ? "Playing Audio..."
+        : this.isEncoding
+          ? "Encoding Voice..."
+        : !this.isWorkerReady
+          ? "Loading Engine..."
+        : this.isSwitchingVoice
+          ? "Preparing Voice..."
+        : this.chatMode.checked
+          ? "Talk to Alfred"
+          : "Generate Audio";
     }
   }
 
@@ -1959,7 +2053,9 @@ class PocketVoice {
     );
 
     this.el.btnGenerate.disabled =
-      loading || this.busy || !this.isWorkerReady;
+      loading ||
+      this.busy ||
+      !this.isWorkerReady;
   }
 
   updateStatus(text, state) {
@@ -1969,25 +2065,17 @@ class PocketVoice {
     this.el.statusDot.className =
       "status-indicator__dot";
 
-    if (state === "idle") {
+    const classes = {
+      idle: "is-ready",
+      running: "is-running",
+      loading: "is-running",
+      error: "is-error"
+    };
+
+    if (classes[state]) {
 
       this.el.statusDot.classList.add(
-        "is-ready"
-      );
-
-    } else if (
-      state === "running" ||
-      state === "loading"
-    ) {
-
-      this.el.statusDot.classList.add(
-        "is-running"
-      );
-
-    } else if (state === "error") {
-
-      this.el.statusDot.classList.add(
-        "is-error"
+        classes[state]
       );
     }
   }
@@ -1999,16 +2087,13 @@ class PocketVoice {
     this.el.cloneStatus.className =
       "clone__status";
 
-    if (state === "ready") {
+    if (
+      state === "ready" ||
+      state === "error"
+    ) {
 
       this.el.cloneStatus.classList.add(
-        "is-ready"
-      );
-
-    } else if (state === "error") {
-
-      this.el.cloneStatus.classList.add(
-        "is-error"
+        "is-" + state
       );
     }
   }
@@ -2025,6 +2110,7 @@ class PocketVoice {
 
     let width = 0;
     let height = 0;
+    let previousFrame = 0;
 
     const resize = () => {
 
@@ -2039,8 +2125,11 @@ class PocketVoice {
       width = rect.width;
       height = rect.height;
 
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+      canvas.width =
+        Math.round(width * dpr);
+
+      canvas.height =
+        Math.round(height * dpr);
 
       ctx.setTransform(
         dpr, 0, 0, dpr, 0, 0
@@ -2054,62 +2143,65 @@ class PocketVoice {
       resize
     );
 
-    let previousFrame = 0;
-
     const draw = timestamp => {
 
       requestAnimationFrame(draw);
 
       if (document.hidden) return;
 
-      // Limit rendering to approximately 24 FPS.
       if (timestamp - previousFrame < 42) {
+
         return;
       }
 
       previousFrame = timestamp;
 
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(
+        0,
+        0,
+        width,
+        height
+      );
+
+      ctx.beginPath();
 
       if (!this.player || !this.isPlaying) {
 
         ctx.strokeStyle =
           "rgba(245,197,66,0.2)";
 
-        ctx.beginPath();
         ctx.moveTo(0, height / 2);
+
         ctx.lineTo(width, height / 2);
-        ctx.stroke();
 
-        return;
-      }
+      } else {
 
-      const data =
-        this.player.getTimeDomainData();
+        const data =
+          this.player.getTimeDomainData();
 
-      ctx.strokeStyle =
-        "rgba(245,197,66,0.8)";
+        ctx.strokeStyle =
+          "rgba(245,197,66,0.8)";
 
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
+        ctx.lineWidth = 1.5;
 
-      for (let i = 0; i < data.length; i++) {
+        for (let i = 0; i < data.length; i++) {
 
-        const x =
-          i / Math.max(1, data.length - 1) *
-          width;
+          const x =
+            i / Math.max(1, data.length - 1) *
+            width;
 
-        const y =
-          data[i] / 128 *
-          height / 2;
+          const y =
+            data[i] / 128 *
+            height / 2;
 
-        if (i === 0) {
+          if (i === 0) {
 
-          ctx.moveTo(x, y);
+            ctx.moveTo(x, y);
 
-        } else {
+          } else {
 
-          ctx.lineTo(x, y);
+            ctx.lineTo(x, y);
+          }
         }
       }
 
@@ -2121,7 +2213,7 @@ class PocketVoice {
 }
 
 /* ==========================================
-   SYSTEM BOOT
+   ALFRED // SYSTEM BOOT
 ========================================== */
 
 new PocketVoice();
