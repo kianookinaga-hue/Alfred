@@ -53,21 +53,14 @@ export async function think(message, env) {
 
   console.log("ALFRED // Processing message");
 
-  const storedHistory =
-    await env.MEMORY.get(
-      "alfred-conversations",
-      "json"
-    );
+  const [storedHistory, storedState] = await Promise.all([env.MEMORY.get("alfred-conversations", "json"), env.MEMORY.get("alfred-state", "json")]);
 
   const history = Array.isArray(storedHistory)
     ? storedHistory
     : [];
 
   const state =
-    await env.MEMORY.get(
-      "alfred-state",
-      "json"
-    ) || {};
+    storedState || {};
 
   const context = {
     time: new Date().toISOString(),
@@ -127,7 +120,7 @@ export async function think(message, env) {
 
   await env.MEMORY.put(
     "alfred-conversations",
-    JSON.stringify(history.slice(-40))
+    JSON.stringify(history.slice(-100))
   );
 
   console.log(
