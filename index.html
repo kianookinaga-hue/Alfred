@@ -14,9 +14,14 @@ function speak(t){
  const task=speechQueue.then(async()=>{
  if(epoch!==cloneEpoch)return false;
  try{unlockCloneAudio();bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
- speaking=true;let next=cloneContext.currentTime+.18;let last=null;
- await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.04);n.start(next);next+=b.duration;cloneNodes.add(n);last=new Promise(resolve=>{n.onended=()=>{cloneNodes.delete(n);resolve()}});voiceStatus.textContent='Speaking';});
- if(last)await last;else if(epoch===cloneEpoch)throw Error('Voice engine returned no audio');return epoch===cloneEpoch;
+ speaking=true;voiceStatus.textContent='Preparing speech';const chunks=[];
+ await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch===cloneEpoch)chunks.push(pcm.slice())});
+ if(epoch!==cloneEpoch)return false;
+ const length=chunks.reduce((n,c)=>n+c.length,0);if(!length)throw Error('Voice engine returned no audio');
+ const buffer=cloneContext.createBuffer(1,length,24000);const samples=buffer.getChannelData(0);let offset=0;for(const chunk of chunks){samples.set(chunk,offset);offset+=chunk.length}
+ await cloneContext.resume();const node=cloneContext.createBufferSource();node.buffer=buffer;node.connect(cloneContext.destination);cloneNodes.add(node);voiceStatus.textContent='Speaking';
+ await new Promise((resolve,reject)=>{node.onended=()=>{cloneNodes.delete(node);resolve()};try{node.start(cloneContext.currentTime+.05)}catch(e){cloneNodes.delete(node);reject(e)}});
+ return epoch===cloneEpoch;
  }catch(e){voiceStatus.textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;if(voiceStatus.textContent==='Speaking')voiceStatus.textContent='Voice ready'}
  });speechQueue=task.catch(()=>false);return task;
 }
