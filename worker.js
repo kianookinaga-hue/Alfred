@@ -513,7 +513,7 @@ const replica = {
         }
       );
 
-      const shared = await env.MEMORY.get("alfred-unified-history","json");
+      const [shared, priorFacts, liveInfo] = await Promise.all([env.MEMORY.get("alfred-unified-history","json"),env.MEMORY.get("alfred-unified-facts","json"),livePublicInfo(message)]);
       const history = Array.isArray(shared) ? shared.slice(-12) : [];
 
       const conversation = history
@@ -540,7 +540,7 @@ const replica = {
             .filter(Boolean)
         : [];
 
-      const priorFacts = await env.MEMORY.get("alfred-unified-facts","json");
+
       const savedFacts = [...new Set([...(Array.isArray(priorFacts)?priorFacts:[]),...incomingFacts])].slice(-20);
       const context = `
 
@@ -556,7 +556,7 @@ Intelligence: Cloudflare Workers AI
 Both interfaces share this intelligence. Only claim application actions when confirmed.
 `;
 
-      const liveInfo = await livePublicInfo(message);
+
       const result = await env.AI.run(
 
         MODEL,
@@ -582,7 +582,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           ],
 
-          max_tokens: 600,
+          max_tokens: /\b(?:explain|compare|analyze|analyse|code|plan|detail|design|why|how)\b/i.test(message) ? 600 : 180,
 
           temperature: 0.2
 
@@ -603,8 +603,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
       }
 
-      await env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));
-      await env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts));
+      await Promise.all([env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40))), ...(JSON.stringify(priorFacts||[])!==JSON.stringify(savedFacts)?[env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts))]:[])]);
       return json({
 
         reply,
