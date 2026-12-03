@@ -1,0 +1,728 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0">
+
+  <title>Pocket Voice — Voice Studio</title>
+
+  <meta name="description"
+    content="Record or upload audio and generate speech locally using ONNX Runtime.">
+
+  <meta name="theme-color" content="#050504">
+  <meta name="author" content="Hemanth HM">
+  <meta name="robots" content="noindex, nofollow">
+
+  <link rel="icon"
+    type="image/svg+xml"
+    href="./favicon.svg">
+
+  <link rel="apple-touch-icon"
+    href="./og-image.png">
+
+  <link rel="preconnect"
+    href="https://fonts.googleapis.com">
+
+  <link rel="preconnect"
+    href="https://fonts.gstatic.com"
+    crossorigin>
+
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Albert+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Alumni+Sans:wght@100;300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+
+  <link rel="stylesheet"
+    href="style.css?v=49">
+
+</head>
+
+<body>
+
+<div class="grain" aria-hidden="true"></div>
+
+<!-- HERO -->
+
+<section class="hero" id="hero">
+
+  <span class="hero__eyebrow">
+    ONNX Runtime · Local Speech Engine
+  </span>
+
+  <h1 class="hero__title">
+    Voice cloning.<br>
+    <em>In your browser.</em>
+  </h1>
+
+  <p class="hero__subtitle">
+    Record or upload an authorized voice sample,
+    enter text, and generate speech.
+    <br>
+    Speech inference runs locally using ONNX
+    and WebAssembly. No speech API key required.
+  </p>
+
+  <div class="hero__actions">
+
+    <a href="#app" class="btn-primary">
+      Open Voice Studio
+
+      <svg viewBox="0 0 16 8"
+        width="16"
+        height="8"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5">
+
+        <path d="M0 4h14M10 0l4 4-4 4"/>
+
+      </svg>
+    </a>
+
+  </div>
+
+  <div class="hero__features">
+
+    <div class="hero-feature">
+
+      <svg class="hero-feature__icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5">
+
+        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        <line x1="12" y1="19" x2="12" y2="23"/>
+
+      </svg>
+
+      <h2 class="hero-feature__title">
+        Voice Cloning
+      </h2>
+
+      <p class="hero-feature__desc">
+        Record from your microphone or upload
+        an existing audio recording.
+      </p>
+
+    </div>
+
+    <div class="hero-feature">
+
+      <svg class="hero-feature__icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5">
+
+        <rect x="2" y="3" width="20" height="14" rx="2"/>
+        <line x1="8" y1="21" x2="16" y2="21"/>
+        <line x1="12" y1="17" x2="12" y2="21"/>
+
+      </svg>
+
+      <h2 class="hero-feature__title">
+        Local Inference
+      </h2>
+
+      <p class="hero-feature__desc">
+        Models are downloaded through the model
+        gateway. Speech generation runs on your device.
+      </p>
+
+    </div>
+
+    <div class="hero-feature">
+
+      <svg class="hero-feature__icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5">
+
+        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+
+      </svg>
+
+      <h2 class="hero-feature__title">
+        Streaming Audio
+      </h2>
+
+      <p class="hero-feature__desc">
+        Generate speech, save voice profiles,
+        and download generated recordings.
+      </p>
+
+    </div>
+
+  </div>
+
+</section>
+
+<!-- APPLICATION -->
+
+<main>
+
+<section class="app-section" id="app">
+
+  <div class="container">
+
+    <header class="app-section__header">
+
+      <h2 class="app-section__title">
+        Voice Studio
+      </h2>
+
+      <p class="app-section__sub">
+        Clone a voice, select a preset,
+        enter text, and generate speech.
+      </p>
+
+    </header>
+
+    <div class="app-grid">
+
+      <!-- LEFT COLUMN -->
+
+      <div>
+
+        <!-- VOICE CLONE -->
+
+        <div class="panel clone-panel">
+
+          <div class="clone__heading">
+
+            <svg viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round">
+
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+
+            </svg>
+
+            Voice Clone
+
+          </div>
+
+          <p class="clone__sub">
+            Record or upload a clear voice sample.
+            A 5–10 second recording is recommended.
+          </p>
+
+          <div class="clone__actions">
+
+            <button
+              type="button"
+              class="clone-btn"
+              id="btn-record">
+
+              <svg viewBox="0 0 24 24"
+                fill="currentColor">
+
+                <circle cx="12" cy="12" r="6"/>
+
+              </svg>
+
+              <span id="record-label">
+                Record
+              </span>
+
+              <span class="rec-timer"
+                id="rec-timer"
+                hidden>
+                0:00
+              </span>
+
+            </button>
+
+            <button
+              type="button"
+              class="clone-btn"
+              id="btn-upload">
+
+              <svg viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2">
+
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+
+              </svg>
+
+              Upload
+
+            </button>
+
+            <!-- BUILD 49: UNRESTRICTED FILE PICKER -->
+
+            <input
+              type="file"
+              id="file-upload"
+              aria-label="Select an audio recording"
+              hidden
+            >
+
+          </div>
+
+          <p class="clone__sub"
+            style="margin-top:10px;">
+
+            Select an MP3, WAV, M4A, AAC,
+            or another browser-supported audio file.
+
+          </p>
+
+          <p class="clone__status"
+            id="clone-status"
+            aria-live="polite">
+          </p>
+
+          <!-- SAVED VOICES -->
+
+          <div class="saved-voices"
+            id="saved-voices-section">
+
+            <div class="panel__label">
+              My Voices
+            </div>
+
+            <div id="saved-voices-list">
+
+              <p class="saved-empty"
+                id="saved-empty">
+
+                No saved voices yet.
+                Clone a voice to save it.
+
+              </p>
+
+            </div>
+
+          </div>
+
+          <!-- VOICE GALLERY -->
+
+          <div class="gallery">
+
+            <div class="panel__label">
+              Built-in Voices
+            </div>
+
+            <div class="gallery__grid"
+              id="voice-gallery">
+            </div>
+
+          </div>
+
+        </div>
+
+        <!-- LANGUAGE AND VOICE -->
+
+        <div class="panel">
+
+          <div class="selectors-row">
+
+            <div>
+
+              <label class="field__label"
+                for="language-select">
+
+                Language
+
+              </label>
+
+              <select class="field__select"
+                id="language-select">
+
+                <option value="english_2026-04">
+                  English (2026)
+                </option>
+
+                <option value="german">
+                  German
+                </option>
+
+                <option value="italian">
+                  Italian
+                </option>
+
+                <option value="portuguese">
+                  Portuguese
+                </option>
+
+                <option value="spanish">
+                  Spanish
+                </option>
+
+              </select>
+
+            </div>
+
+            <div>
+
+              <label class="field__label"
+                for="voice-select">
+
+                Active Voice
+
+              </label>
+
+              <select class="field__select"
+                id="voice-select">
+
+                <option value="">
+                  Loading…
+                </option>
+
+              </select>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- RIGHT COLUMN -->
+
+      <div>
+
+        <!-- TEXT INPUT -->
+
+        <div class="panel">
+
+          <label class="panel__label"
+            for="text-input">
+
+            Text to Speak
+
+          </label>
+
+          <textarea
+            class="text-area"
+            id="text-input"
+            placeholder="Type or paste text to synthesize…"
+          ></textarea>
+
+          <div class="text-meta">
+
+            <span>
+              <span id="char-count">0</span>
+              chars
+            </span>
+
+          </div>
+
+          <div class="samples">
+
+            <button
+              type="button"
+              class="sample-pill"
+              data-text="Good evening, sir. All systems are operational.">
+
+              Greeting
+
+            </button>
+
+            <button
+              type="button"
+              class="sample-pill"
+              data-text="The system diagnostics have been completed. Everything appears to be functioning normally.">
+
+              Diagnostics
+
+            </button>
+
+            <button
+              type="button"
+              class="sample-pill"
+              data-text="I would advise getting some rest, sir. Even the most capable individuals require time to recover.">
+
+              Reminder
+
+            </button>
+
+            <button
+              type="button"
+              class="sample-pill"
+              data-text="Very good, sir. I shall be ready whenever you require my assistance.">
+
+              Standby
+
+            </button>
+
+          </div>
+
+        </div>
+
+        <!-- GENERATE AUDIO -->
+
+        <div class="panel"
+          style="border:none;background:none;padding:0;">
+
+          <button
+            type="button"
+            class="btn-generate"
+            id="btn-generate"
+            disabled
+            aria-label="Generate audio">
+
+            <svg viewBox="0 0 24 24"
+              fill="currentColor">
+
+              <polygon points="5,3 19,12 5,21"/>
+
+            </svg>
+
+            <span class="btn-text">
+              Generate Audio
+            </span>
+
+            <div class="spinner"></div>
+
+          </button>
+
+          <button
+            type="button"
+            class="btn-stop"
+            id="btn-stop">
+
+            <svg viewBox="0 0 24 24"
+              fill="currentColor">
+
+              <rect x="6"
+                y="6"
+                width="12"
+                height="12"
+                rx="1"/>
+
+            </svg>
+
+            Stop
+
+          </button>
+
+        </div>
+
+        <!-- AUDIO OUTPUT -->
+
+        <div class="panel">
+
+          <div class="output__header">
+
+            <span class="panel__label"
+              style="margin-bottom:0">
+
+              Audio Output
+
+            </span>
+
+            <div class="status-indicator">
+
+              <span class="status-indicator__dot"
+                id="status-dot">
+              </span>
+
+              <span id="status-text"
+                aria-live="polite">
+
+                Initializing…
+
+              </span>
+
+            </div>
+
+          </div>
+
+          <canvas class="waveform"
+            id="waveform">
+          </canvas>
+
+          <div class="metrics">
+
+            <div class="metric">
+
+              <div class="metric__val"
+                id="stat-ttfb">
+
+                —
+
+              </div>
+
+              <div class="metric__key">
+                TTFB (ms)
+              </div>
+
+            </div>
+
+            <div class="metric">
+
+              <div class="metric__val metric__val--accent"
+                id="stat-rtfx">
+
+                —
+
+              </div>
+
+              <div class="metric__key">
+                RTFx
+              </div>
+
+            </div>
+
+            <div class="metric">
+
+              <button
+                type="button"
+                class="btn-download"
+                id="btn-download"
+                disabled>
+
+                <svg viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2">
+
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+
+                </svg>
+
+                Download
+
+              </button>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </div>
+
+    </div>
+
+  </div>
+
+</section>
+
+</main>
+
+<!-- SAVE VOICE MODAL -->
+
+<div class="save-modal"
+  id="save-modal">
+
+  <div class="save-modal__card">
+
+    <h3 class="save-modal__title">
+      Save cloned voice
+    </h3>
+
+    <input
+      class="save-modal__input"
+      id="save-voice-name"
+      type="text"
+      placeholder="Voice name"
+      maxlength="80"
+      autocomplete="off"
+    >
+
+    <div class="save-modal__actions">
+
+      <button
+        type="button"
+        class="btn-ghost"
+        id="save-cancel"
+        style="padding:0.5rem 1rem;font-size:0.78rem;">
+
+        Cancel
+
+      </button>
+
+      <button
+        type="button"
+        class="btn-primary"
+        id="save-confirm"
+        style="padding:0.5rem 1rem;font-size:0.78rem;">
+
+        Save
+
+      </button>
+
+    </div>
+
+  </div>
+
+</div>
+
+<!-- FOOTER -->
+
+<footer class="footer">
+
+  <div class="container">
+
+    <p>
+
+      Built by
+
+      <a href="https://h3manth.com"
+        target="_blank"
+        rel="noopener">
+
+        Hemanth HM
+
+      </a>
+
+      · Powered by
+
+      <a href="https://github.com/kyutai-labs/pocket-tts"
+        target="_blank"
+        rel="noopener">
+
+        Pocket TTS
+
+      </a>
+
+    </p>
+
+    <p class="footer__warn">
+
+      Only clone voices you have permission to use.
+      Do not use generated speech for fraud,
+      impersonation, or harmful purposes.
+
+    </p>
+
+    <p style="opacity:0.5;font-size:10px;">
+
+      BUILD 49 // AUDIO FILE COMPATIBILITY
+
+    </p>
+
+  </div>
+
+</footer>
+
+<!-- APPLICATION SCRIPTS -->
+
+<script src="main-thread-worker-shim.js?v=49"></script>
+
+<script type="module"
+  src="app.js?v=49">
+</script>
+
+</body>
+</html>
