@@ -565,6 +565,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
       const simple=/^(?:hello|hi|hey|good morning|good evening|how are you|thank you|thanks|good night)[.!? ]*$/i.test(message.trim());
       const selectedModel=simple?"@cf/meta/llama-3.1-8b-instruct-fp8-fast":MODEL;
+      const streaming=body.stream===true;
       const result = await env.AI.run(
 
         selectedModel,
@@ -592,12 +593,14 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           max_tokens: simple?60:/\b(?:explain|compare|analyze|analyse|code|plan|detail|design|why|how)\b/i.test(message) ? 600 : 180,
 
-          temperature: 0.2
+          temperature: 0.2,
+          stream: streaming
 
         }
 
       );
 
+      if(streaming){const decoder=new TextDecoder();let pending="",reply="";const transform=new TransformStream({transform(chunk,controller){controller.enqueue(chunk);pending+=decoder.decode(chunk,{stream:true});let i;while((i=pending.indexOf("\n"))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(line.startsWith("data:"))try{reply+=JSON.parse(line.slice(5)).response||""}catch{}}},async flush(){if(reply.trim())await env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));}});return new Response(result.pipeThrough(transform),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});}
       const reply =
         typeof result.response === "string"
           ? result.response.trim()
