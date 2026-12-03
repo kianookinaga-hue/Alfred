@@ -1,0 +1,29 @@
+name: Deploy Alfred Voice
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'voice-server/**'
+      - '.github/workflows/voice-space.yml'
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload voice server
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          test -n "$HF_TOKEN" || { echo "Configure HF_TOKEN first"; exit 1; }
+          pip install huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          from pathlib import Path
+          p = Path("voice-server/README.md")
+          p.write_text("---\ntitle: Alfred Voice\nsdk: docker\napp_port: 7860\n---\n" + p.read_text())
+          HfApi(token=os.environ["HF_TOKEN"]).upload_folder(repo_id="Vengeance2004/Alfred-Voice", repo_type="space", folder_path="voice-server")
+          PY
