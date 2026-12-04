@@ -655,7 +655,7 @@ if(remoteSocket?.readyState!==1){voiceStatus.textContent='Speech Core offline';r
 let next=0,last=null,finished=false,parts=[],length=0;const id=crypto.randomUUID();speaking=true;
 const flush=()=>{if(!length||epoch!==cloneEpoch)return;const b=cloneContext.createBuffer(1,length,24000);let offset=0;for(const p of parts){b.copyToChannel(p,0,offset);offset+=p.length}parts=[];length=0;const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.10);n.start(next);next+=b.duration;cloneNodes.add(n);last=new Promise(r=>{n.onended=()=>{cloneNodes.delete(n);r()}})};
 const timer=setTimeout(()=>remoteJob?.id===id&&remoteJob.finish(false),90000);
-remoteJob={id,chunk(pcm){if(finished||epoch!==cloneEpoch)return;parts.push(pcm);length+=pcm.length;if(length>=(next?36000:18000))flush()},async finish(ok){if(finished)return;finished=true;clearTimeout(timer);if(remoteJob?.id===id)remoteJob=null;try{if(ok)flush();if(last)await last;ok=ok&&!!last&&epoch===cloneEpoch}catch{ok=false}finally{speaking=false;voiceStatus.textContent=ok?'Speech Core ready':'Speech Core unavailable';resolve(ok)}}};
+remoteJob={id,chunk(pcm){if(finished||epoch!==cloneEpoch)return;parts.push(pcm);length+=pcm.length;voiceStatus.textContent='Receiving speech…'},async finish(ok){if(finished)return;finished=true;clearTimeout(timer);if(remoteJob?.id===id)remoteJob=null;try{if(ok){await cloneContext.resume();flush();voiceStatus.textContent='Speaking'}if(last)await last;ok=ok&&!!last&&epoch===cloneEpoch}catch{ok=false}finally{speaking=false;voiceStatus.textContent=ok?'Speech Core ready':'Speech Core unavailable';resolve(ok)}}};
 try{remoteSocket.send(JSON.stringify({type:'speak',id,text:t}))}catch{remoteJob.finish(false)}
 });}
 function speak(t){
@@ -666,10 +666,10 @@ function speak(t){
  try{unlockCloneAudio();if(remoteMode()&&remoteRole!=='core'){await cloneContext.resume();return await remoteSpeak(t,epoch)}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
  speaking=true;voiceStatus.textContent='Preparing speech';let chunks=[],length=0,next=0,last=null;
  const flush=()=>{if(!length||epoch!==cloneEpoch)return;const buffer=cloneContext.createBuffer(1,length,24000);const samples=buffer.getChannelData(0);let offset=0;for(const chunk of chunks){samples.set(chunk,offset);offset+=chunk.length}chunks=[];length=0;const node=cloneContext.createBufferSource();node.buffer=buffer;node.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.06);node.start(next);next+=buffer.duration;cloneNodes.add(node);voiceStatus.textContent='Speaking';last=new Promise(resolve=>{node.onended=()=>{cloneNodes.delete(node);resolve()}})};
- await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;chunks.push(pcm.slice());length+=pcm.length;if(length>=(next===0?18000:36000))flush()});
- if(epoch!==cloneEpoch)return false;flush();if(last)await last;else throw Error('Voice engine returned no audio');
+ await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;chunks.push(pcm.slice());length+=pcm.length;voiceStatus.textContent='Generating speech…'});
+ if(epoch!==cloneEpoch)return false;await cloneContext.resume();flush();if(last)await last;else throw Error('Voice engine returned no audio');
  return epoch===cloneEpoch;
- }catch(e){voiceStatus.textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;if(['Speaking','Preparing speech'].includes(voiceStatus.textContent))voiceStatus.textContent='Voice ready'}
+ }catch(e){voiceStatus.textContent='Alfred voice clone: '+e.message;return false}finally{speaking=false;if(['Speaking','Preparing speech','Generating speech…'].includes(voiceStatus.textContent))voiceStatus.textContent='Voice ready'}
  });speechQueue=task.catch(()=>false);return task;
 }
 
