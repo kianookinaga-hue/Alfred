@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { conversationModel, runConversation } from "./conversation-model.js";
+import { runConversation } from "./conversation-model.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
@@ -223,7 +223,7 @@ export default {
             assistant: "Alfred",
             server: "online",
             aiBinding: Boolean(env.AI),
-            conversationProvider: env.OPENAI_API_KEY ? "OpenAI" : "Cloudflare Workers AI",
+            conversationProvider: env.OPENAI_API_KEY ? "OpenAI preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
             lastActive: state?.lastCycle || null
@@ -640,7 +640,6 @@ Date: ${date}
 Time: ${time} HST
 System: Unified Alfred personal assistant
 Assistant: Alfred 2.0
-Intelligence: ${env.OPENAI_API_KEY ? "OpenAI" : "Cloudflare Workers AI"}
 
 Both interfaces share this intelligence. Only claim application actions when confirmed.
 `;
@@ -705,7 +704,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
         engine: "ALFRED 2.0",
 
-        model: conversationModel(env, selectedModel),
+        model: result.model ?? selectedModel,
 
         timestamp: now.toISOString()
 

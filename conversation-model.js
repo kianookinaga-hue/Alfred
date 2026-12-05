@@ -1,19 +1,29 @@
 const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_MODEL = "gpt-4.1-mini";
 
-export function conversationModel(env, workersModel) {
-  return env.OPENAI_API_KEY ? OPENAI_MODEL : workersModel;
-}
-
 export async function runConversation(env, workersModel, options) {
-  if (!env.OPENAI_API_KEY) {
-    return env.AI.run(workersModel, options);
+  const key = env.OPENAI_API_KEY?.trim();
+  if (key?.startsWith("sk-")) {
+    try {
+      return await openAIConversation(key, options);
+    } catch (error) {
+      console.warn(`Alfred OpenAI fallback: ${Number.isInteger(error.cause) ? "http_" + error.cause : "request_failed"}`);
+      if (!env.AI) throw error;
+    }
+  } else if (key) {
+    console.warn("Alfred OpenAI fallback: invalid_key_format");
+    if (!env.AI) throw new Error("Invalid OpenAI key format.");
   }
 
+  const result = await env.AI.run(workersModel, options);
+  return options.stream ? result : { ...result, model: workersModel };
+}
+
+async function openAIConversation(key, options) {
   const response = await fetch(OPENAI_CHAT_URL, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -29,14 +39,15 @@ export async function runConversation(env, workersModel, options) {
   });
 
   if (!response.ok) {
-    console.warn("Alfred OpenAI request failed", response.status);
     await response.body?.cancel();
-    throw new Error("OpenAI is unavailable.");
+    throw new Error("OpenAI is unavailable.", { cause: response.status });
   }
 
   if (!options.stream) {
     const completion = await response.json();
-    return { response: completion.choices?.[0]?.message?.content };
+    const reply = completion.choices?.[0]?.message?.content;
+    if (typeof reply !== "string" || !reply.trim()) throw new Error("OpenAI returned no reply.");
+    return { response: reply, model: OPENAI_MODEL };
   }
 
   if (!response.body) throw new Error("OpenAI returned no stream.");
