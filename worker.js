@@ -10,8 +10,12 @@ const MAX_SPEECH_BODY = 25000;
 
 async function synthesizeVoice(request, env) {
   const voiceId = env.ELEVENLABS_VOICE_ID?.trim() || ELEVENLABS_DEFAULT_VOICE;
-  if (!env.ELEVENLABS_API_KEY || !/^[A-Za-z0-9_-]{1,80}$/.test(voiceId)) {
-    return json({ error: "ElevenLabs is not configured." }, 503);
+  const apiKey = env.ELEVENLABS_API_KEY?.trim();
+  if (!apiKey || apiKey.startsWith("key_")) {
+    return json({ error: "ElevenLabs needs the API secret beginning with sk_.", code: "elevenlabs_key_unavailable" }, 503);
+  }
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(voiceId)) {
+    return json({ error: "The ElevenLabs voice ID is invalid.", code: "elevenlabs_voice_unavailable" }, 503);
   }
   if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
     return json({ error: "Expected JSON." }, 415);
@@ -49,21 +53,24 @@ async function synthesizeVoice(request, env) {
 
   const streaming = new URL(request.url).searchParams.get("stream") === "1";
   const variant = streaming ? "/stream?output_format=pcm_24000" : "?output_format=mp3_44100_64";
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 3000);
   try {
     const audio = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}${variant}`,
       {
         method: "POST",
         headers: {
-          "xi-api-key": env.ELEVENLABS_API_KEY,
+          "xi-api-key": apiKey,
           "Content-Type": "application/json",
           Accept: streaming ? "audio/pcm" : "audio/mpeg",
         },
         body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
         redirect: "manual",
-        signal: AbortSignal.timeout(12000),
+        signal: controller.signal,
       }
     );
+    clearTimeout(deadline);
     const contentType = audio.headers.get("Content-Type")?.split(";")[0].toLowerCase();
     const playable = streaming
       ? ["audio/pcm", "audio/l16", "application/octet-stream"].includes(contentType)
@@ -71,13 +78,18 @@ async function synthesizeVoice(request, env) {
     if (!audio.ok || !audio.body || !playable) {
       console.warn("ElevenLabs speech request failed", audio.status);
       await audio.body?.cancel();
-      return json({ error: "ElevenLabs speech is unavailable." }, 502);
+      if (audio.status === 401 || audio.status === 403) {
+        return json({ error: "ElevenLabs rejected the API secret or voice access.", code: "elevenlabs_key_unavailable" }, 502);
+      }
+      return json({ error: "ElevenLabs speech is unavailable.", code: "elevenlabs_unavailable" }, 502);
     }
     return new Response(audio.body, {
       headers: { "Content-Type": streaming ? "audio/pcm" : "audio/mpeg", "Cache-Control": "no-store" },
     });
   } catch {
-    return json({ error: "ElevenLabs speech is unavailable." }, 502);
+    return json({ error: "ElevenLabs speech is unavailable.", code: "elevenlabs_unavailable" }, 502);
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
