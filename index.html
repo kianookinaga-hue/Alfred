@@ -674,13 +674,7 @@ function cancelClone() {
 let remoteSocket,remoteJob=null,remoteRole=null,remoteRetry=null;
 const voiceParams = new URLSearchParams(location.search);
 const speechCoreMode = voiceParams.get("speechcore") === "1";
-function currentVoiceProvider() {
-  if (speechCoreMode) return "local";
-  if (voiceParams.get("remote") === "1") return "remote";
-  const stored = localStorage.getItem("alfred-voice-provider");
-  if (["elevenlabs", "local", "remote"].includes(stored)) return stored;
-  return localStorage.getItem("alfred-remote") === "1" ? "remote" : "elevenlabs";
-}
+function currentVoiceProvider() { return speechCoreMode ? "local" : "elevenlabs"; }
 const remoteMode = () => currentVoiceProvider() === "remote";
 const useElevenLabs = () => currentVoiceProvider() === "elevenlabs";
 const voiceNames = { elevenlabs: "ElevenLabs", local: "Original voice", remote: "Speech Core" };
@@ -874,18 +868,7 @@ function speak(t){
    return await remoteSpeak(t,epoch);
  }
  if (useElevenLabs()) {
-   if (Date.now() >= elevenRetryAt) {
-     try {
-       return await speakWithElevenLabs(t, epoch);
-     } catch (error) {
-       if (epoch !== cloneEpoch) return false;
-       const configurationIssue = error.code === "elevenlabs_key_unavailable" || error.code === "elevenlabs_voice_unavailable";
-       elevenRetryAt = configurationIssue ? Infinity : Date.now() + 30000;
-       elevenFallbackReason = configurationIssue ? error.message : "ElevenLabs unavailable.";
-     }
-   }
-   if (await speakWithDeviceVoice(t, epoch)) return true;
-   if (epoch !== cloneEpoch) return false;
+   try { return await speakWithElevenLabs(t, epoch); } catch (error) { if (epoch === cloneEpoch) voiceStatus.textContent = "ElevenLabs: " + error.message; return false; }
  }
  bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});
  await bootPromise;
@@ -1737,7 +1720,7 @@ document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelec
 
 const voiceProvider = el("voice-provider");
 voiceProvider.value = currentVoiceProvider();
-voiceProvider.disabled = speechCoreMode || voiceParams.get("remote") === "1";
+voiceProvider.disabled = true;
 voiceProvider.onchange = () => {
   localStorage.setItem("alfred-voice-provider", voiceProvider.value);
   if (rows[2]) rows[2].textContent = voiceNames[currentVoiceProvider()].toUpperCase();
