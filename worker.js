@@ -150,6 +150,7 @@ export default {
           return Response.json({text:transcript},{headers});
         }
         if(url.pathname === "/api/organizer") return organizer(request,env);
+        if(url.pathname === "/api/duties") return json(await reviewDuties(env));
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
@@ -210,6 +211,7 @@ export default {
         // MANUAL COGNITIVE DIAGNOSTIC
 
         if (url.pathname === "/api/diagnostic") {
+          await reviewDuties(env);
           const state = await cognitiveCycle(env);
 
           return Response.json({
@@ -836,4 +838,18 @@ export class SpeechBridge {
   server.addEventListener("close",()=>{clearTimeout(timeout);if(this.peers.get(role)===server)this.peers.delete(role);});
   return new Response(null,{status:101,webSocket:client});
  }
+}
+
+async function reviewDuties(env) {
+ const now=Date.now();
+ const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));
+ const [entries,desktop,previous]=await Promise.all([env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get(BAT_KEYS.status,"json"),env.MEMORY.get("alfred-duty-report-v1","json")]);
+ const pending=(Array.isArray(entries)?entries:[]).filter(x=>!x.done);
+ const due=pending.filter(x=>x.date&&x.date<=today);
+ const slots=new Map();
+ for(const x of pending.filter(x=>x.kind!=="task"&&x.date>=today&&x.time)){const k=x.date+" "+x.time;slots.set(k,[...(slots.get(k)||[]),x.title]);}
+ const conflicts=[...slots].filter(([,v])=>v.length>1).map(([slot,titles])=>({slot,titles}));
+ const report={reviewedAt:now,objectives:["Review organizer","Identify overlapping appointments","Check desktop heartbeat"],pendingCount:pending.length,due:due.slice(0,30),conflicts:conflicts.slice(0,30),desktopLastSync:desktop?.updated||null,desktopOnline:!!desktop&&now-desktop.updated<45000,activity:[{at:now,action:"Reviewed organizer and desktop heartbeat"},...(previous?.activity||[])].slice(0,50)};
+ await env.MEMORY.put("alfred-duty-report-v1",JSON.stringify(report));
+ return report;
 }
