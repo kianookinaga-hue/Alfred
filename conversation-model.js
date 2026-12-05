@@ -2,7 +2,13 @@ const ENDPOINT="https://generativelanguage.googleapis.com/ws/google.ai.generativ
 export async function runConversation(env,workersModel,options){
  const key=env.GEMINI_API_KEY?.trim();
  if(!key)throw Error("Gemini API key missing");
- const model=env.GEMINI_LIVE_MODEL||"gemini-2.5-flash-native-audio-preview-12-2025";
+ const catalog=await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",{headers:{"x-goog-api-key":key}});
+ if(!catalog.ok)throw Error("Gemini model discovery HTTP "+catalog.status);
+ const models=(await catalog.json()).models||[];
+ const available=models.filter(m=>m.supportedGenerationMethods?.some(x=>x.toLowerCase()==="bidigeneratecontent")&&!/transcrib|tts/i.test(m.name));
+ const selected=available.find(m=>m.name==="models/"+env.GEMINI_LIVE_MODEL)||available.sort((a,b)=>Number(/gemini-4/.test(b.name))-Number(/gemini-4/.test(a.name))||Number(/native-audio/.test(b.name))-Number(/native-audio/.test(a.name)))[0];
+ if(!selected)throw Error("No Gemini Live conversation model available for this API key");
+ const model=selected.name.replace(/^models\//,"");
  const response=await fetch(ENDPOINT,{headers:{Upgrade:"websocket","x-goog-api-key":key}});
  const ws=response.webSocket;
  if(!ws)throw Error("Gemini Live connection HTTP "+response.status);
