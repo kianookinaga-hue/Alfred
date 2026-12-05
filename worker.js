@@ -601,6 +601,12 @@ const replica = {
 
       }
 
+      const toolResult=await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      if(toolResult?.handled){
+        const reply=toolResult.reply;
+        if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
+        return json({reply,engine:"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
+      }
       const now = new Date();
 
       const time = now.toLocaleTimeString(
