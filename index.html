@@ -1504,7 +1504,7 @@ function openLiveTranscription(id, onReady, onDisconnect) {
       if (!processing) notice("Listening live…");
       return;
     }
-    if (performance.now() < captureAfter && !speaking) return;
+    // Keep final transcripts even immediately after playback.
 
     const text = typeof result.text === "string" ? result.text.trim() : "";
     if (result.event === "EndOfTurn" && text) {
@@ -1577,8 +1577,9 @@ async function startBarge() {
     function capture(frame) {
       if (!active || id !== session) return;
       const blocked = false;
-      if (liveReady && !detector.speaking) {
-        encode(blocked ? null : frame, frame.length);
+      if (liveReady) {
+        detector.reset();
+        encode(frame, frame.length);
         return;
       }
       if (blocked) {
@@ -1607,6 +1608,7 @@ async function startBarge() {
         node.port.onmessageerror = () => notice("Microphone audio interrupted. Restart the voice session.");
       } catch (error) {
         if (!active || id !== session) return;
+        node=null;
       }
     }
     if (!node) {
@@ -1676,10 +1678,10 @@ let lastTranscript = "", lastTranscriptAt = 0;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
  const q=text.toLowerCase().replace(/[^a-z ]/g,"").trim();
- if(!q)return;
+ if(!q && !text.trim())return;
  if(q===lastTranscript && performance.now()-lastTranscriptAt<1200)return;
  lastTranscript=q;lastTranscriptAt=performance.now();
- if(speaking && q.length>12 && latestSpeech.toLowerCase().replace(/[^a-z ]/g,"").includes(q))return;
+ if(speaking && q.length>24 && q===latestSpeech.toLowerCase().replace(/[^a-z ]/g,"").trim())return;
  if(/^(hold on|wait|stop)( alfred)?$/.test(q)){
  heldSpeech=(speaking||processing)?latestSpeech:"";holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;notice("Waiting for you…");return;
  }
