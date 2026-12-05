@@ -1526,11 +1526,11 @@ async function startBarge() {
   const id = session;
   try {
     const Audio = window.AudioContext || window.webkitAudioContext;
-    const context = cloneContext ||= new Audio();
+    const context = new Audio({sampleRate:16000});
     const resumed = context.resume();
     resumed.catch(() => {});
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
     if (!active || id !== session) {
       stream.getTracks().forEach(track => track.stop());
@@ -1548,6 +1548,7 @@ async function startBarge() {
     }));
 
     let liveReady = false;
+    const preReady=[];
     const detector = createUtteranceDetector(context.sampleRate);
     let reconnects = 0;
     let socket;
@@ -1556,6 +1557,7 @@ async function startBarge() {
       socket = transcriptionSocket = openLiveTranscription(id, ready => {
         liveReady = ready;
         reconnects = 0;
+        for(const frame of preReady.splice(0))encode(frame,frame.length);
       }, code => {
         liveReady = false;
         if (!processing) notice("Reconnecting live transcription…");
@@ -1564,7 +1566,6 @@ async function startBarge() {
         }
       });
     }
-    connect();
     const encode = createMicEncoder(context.sampleRate, bytes => {
       if (socket?.readyState !== WebSocket.OPEN) return;
       if (socket.bufferedAmount > 128000) {
@@ -1574,6 +1575,7 @@ async function startBarge() {
       socket.send(bytes);
     });
 
+    connect();
     let batchPending=false;
     function capture(frame) {
       if (!active || id !== session) return;
@@ -1588,6 +1590,8 @@ async function startBarge() {
         detector.reset();
         return;
       }
+      preReady.push(frame.slice());
+      while(preReady.length>Math.ceil(context.sampleRate*0.5/CAPTURE_FRAME_SIZE))preReady.shift();
       const utterance = null; // Keep Scribe as the sole transcription provider.
       if (utterance) {
         const audio = wav(utterance, context.sampleRate);
