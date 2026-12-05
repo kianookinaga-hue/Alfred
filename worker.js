@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { conversationModel, runConversation } from "./conversation-model.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
@@ -222,6 +223,7 @@ export default {
             assistant: "Alfred",
             server: "online",
             aiBinding: Boolean(env.AI),
+            conversationProvider: env.OPENAI_API_KEY ? "OpenAI" : "Cloudflare Workers AI",
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
             lastActive: state?.lastCycle || null
@@ -527,7 +529,7 @@ const replica = {
 
     }
 
-    if (!env.AI) {
+    if (!env.AI && !env.OPENAI_API_KEY) {
 
       return json({
 
@@ -638,7 +640,7 @@ Date: ${date}
 Time: ${time} HST
 System: Unified Alfred personal assistant
 Assistant: Alfred 2.0
-Intelligence: Cloudflare Workers AI
+Intelligence: ${env.OPENAI_API_KEY ? "OpenAI" : "Cloudflare Workers AI"}
 
 Both interfaces share this intelligence. Only claim application actions when confirmed.
 `;
@@ -647,8 +649,9 @@ Both interfaces share this intelligence. Only claim application actions when con
       const simple=/^(?:hello|hi|hey|good morning|good evening|how are you|thank you|thanks|good night)[.!? ]*$/i.test(message.trim());
       const selectedModel=simple?"@cf/meta/llama-3.1-8b-instruct-fp8-fast":MODEL;
       const streaming=body.stream===true;
-      const result = await env.AI.run(
+      const result = await runConversation(
 
+        env,
         selectedModel,
 
         {
@@ -702,7 +705,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
         engine: "ALFRED 2.0",
 
-        model: selectedModel,
+        model: conversationModel(env, selectedModel),
 
         timestamp: now.toISOString()
 
