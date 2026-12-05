@@ -4,12 +4,12 @@ import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
-const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
+const ELEVENLABS_DEFAULT_VOICE = "uGzSA2XukMgWDH5aedwx";
 const MAX_SPEECH_TEXT = 4000;
 const MAX_SPEECH_BODY = 25000;
 
 async function synthesizeVoice(request, env) {
-  const voiceId = env.ELEVENLABS_VOICE_ID?.trim() || ELEVENLABS_DEFAULT_VOICE;
+  const voiceId = ELEVENLABS_DEFAULT_VOICE;
   const apiKey = env.ELEVENLABS_API_KEY?.trim();
   if (!apiKey || apiKey.startsWith("key_")) {
     return json({ error: "ElevenLabs needs the API secret beginning with sk_.", code: "elevenlabs_key_unavailable" }, 503);
@@ -54,7 +54,7 @@ async function synthesizeVoice(request, env) {
   const streaming = new URL(request.url).searchParams.get("stream") === "1";
   const variant = streaming ? "/stream?output_format=pcm_24000" : "?output_format=mp3_44100_64";
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 3000);
+  const deadline = setTimeout(() => controller.abort(), 15000);
   try {
     const audio = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}${variant}`,
