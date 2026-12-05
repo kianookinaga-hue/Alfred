@@ -647,13 +647,14 @@ style="display:none">
 
 </main>
 
-<script src="main-thread-worker-shim.js?v=49"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="main-thread-worker-shim.js?v=49"></script>
+<script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;cloneContext ||= new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
 function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;bootPromise=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
 async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=52'):new Worker('./inference-worker.js?v=52');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
 
-let speechQueue=Promise.resolve(), generationQueue=Promise.resolve(), pendingSpeech=0;
+let speechQueue = Promise.resolve();
 const voiceStatus=document.getElementById('voice-status');
 let cloneNodes=new Set(),cloneEpoch=0,liveEpoch=0,liveTimer;
 let elevenRequest;
@@ -672,13 +673,84 @@ const remoteMode = () => currentVoiceProvider() === "remote";
 const useElevenLabs = () => currentVoiceProvider() === "elevenlabs";
 const voiceNames = { elevenlabs: "ElevenLabs", local: "Original voice", remote: "Speech Core" };
 
+function scheduleSpeech(buffer, startTime) {
+  const node = cloneContext.createBufferSource();
+  node.buffer = buffer;
+  node.connect(cloneContext.destination);
+  const ended = new Promise(resolve => {
+    node.onended = () => {
+      cloneNodes.delete(node);
+      node.disconnect();
+      resolve();
+    };
+  });
+  cloneNodes.add(node);
+  node.start(startTime);
+  return ended;
+}
+
+async function playStreamingSpeech(response, epoch, started) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing audio stream");
+  const rate = 24000;
+  let last = null;
+  let nextStart = 0;
+  let leftover = -1;
+  const samples = [];
+
+  function playSamples() {
+    if (epoch !== cloneEpoch || !samples.length) return;
+    const buffer = cloneContext.createBuffer(1, samples.length, rate);
+    buffer.getChannelData(0).set(samples);
+    samples.length = 0;
+    nextStart = Math.max(nextStart, cloneContext.currentTime + (last ? 0.025 : 0.09));
+    last = scheduleSpeech(buffer, nextStart);
+    nextStart += buffer.duration;
+    started();
+  }
+
+  function decodeSample(low, high) {
+    const signed = (high << 8) | low;
+    return (signed > 32767 ? signed - 65536 : signed) / 32768;
+  }
+
+  try {
+    await cloneContext.resume();
+    while (epoch === cloneEpoch) {
+      const { value, done } = await reader.read();
+      if (done || epoch !== cloneEpoch) break;
+      let index = 0;
+      if (leftover >= 0 && value.length) {
+        samples.push(decodeSample(leftover, value[index++]));
+        leftover = -1;
+      }
+      for (; index + 1 < value.length; index += 2) {
+        samples.push(decodeSample(value[index], value[index + 1]));
+      }
+      if (index < value.length) leftover = value[index];
+      if (samples.length >= 1200) playSamples();
+    }
+    playSamples();
+    if (epoch === cloneEpoch && !last) throw new Error("Empty audio stream");
+    if (last) await last;
+    return epoch === cloneEpoch;
+  } catch (error) {
+    if (!last) throw error;
+    await last;
+    return false;
+  } finally {
+    reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function speakWithElevenLabs(text, epoch) {
   const controller = new AbortController();
   elevenRequest = controller;
   speaking = true;
   voiceStatus.textContent = "Generating ElevenLabs speech…";
-  try {
-    const response = await fetch("/api/voice", {
+  const request = async streaming => {
+    const response = await fetch(streaming ? "/api/voice?stream=1" : "/api/voice", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -688,27 +760,32 @@ async function speakWithElevenLabs(text, epoch) {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error("ElevenLabs unavailable");
-    const buffer = await cloneContext.decodeAudioData(await response.arrayBuffer());
-    if (epoch !== cloneEpoch) return false;
+    return response;
+  };
+  const startSpeaking = () => { voiceStatus.textContent = "Speaking with ElevenLabs"; };
 
-    await cloneContext.resume();
-    if (epoch !== cloneEpoch) return false;
-    const node = cloneContext.createBufferSource();
-    node.buffer = buffer;
-    node.connect(cloneContext.destination);
-    const ended = new Promise(resolve => { node.onended = resolve; });
-    cloneNodes.add(node);
+  try {
+    let played;
     try {
-      voiceStatus.textContent = "Speaking with ElevenLabs";
-      node.start();
-      await ended;
-    } finally {
-      cloneNodes.delete(node);
-      node.disconnect();
+      const response = await request(true);
+      if (epoch !== cloneEpoch) return false;
+      if (response.headers.get("Content-Type") !== "audio/pcm") {
+        await response.body?.cancel();
+        throw new Error("PCM stream unavailable");
+      }
+      played = await playStreamingSpeech(response, epoch, startSpeaking);
+    } catch (error) {
+      if (epoch !== cloneEpoch) return false;
+      const response = await request(false);
+      const buffer = await cloneContext.decodeAudioData(await response.arrayBuffer());
+      await cloneContext.resume();
+      if (epoch !== cloneEpoch) return false;
+      startSpeaking();
+      await scheduleSpeech(buffer, cloneContext.currentTime);
+      played = epoch === cloneEpoch;
     }
-    if (epoch !== cloneEpoch) return false;
-    voiceStatus.textContent = "ElevenLabs voice ready";
-    return true;
+    if (played) voiceStatus.textContent = "ElevenLabs voice ready";
+    return played;
   } finally {
     if (elevenRequest === controller) elevenRequest = null;
   }
@@ -1135,7 +1212,56 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
       }
 
-      if(onPhrase&&response.headers.get('Content-Type')?.includes('text/event-stream')){const reader=response.body.getReader(),decoder=new TextDecoder();let pending='',full='',phrase='';try{while(true){const {value,done}=await reader.read();if(done)break;pending+=decoder.decode(value,{stream:true});let i;while((i=pending.indexOf('\n'))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(!line.startsWith('data:'))continue;let token='';try{token=JSON.parse(line.slice(5)).response||''}catch{}full+=token;phrase+=token;if(/[.!?](?:\s|$)/.test(phrase)&&phrase.trim().length>=12){onPhrase(phrase.trim());phrase='';}}}if(phrase.trim())onPhrase(phrase.trim());if(!full.trim())throw Error('Empty streamed response');return full.trim()}finally{reader.releaseLock()}}
+      if (onPhrase && response.headers.get("Content-Type")?.includes("text/event-stream")) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = "";
+        let full = "";
+        let phrase = "";
+        let started = false;
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            pending += decoder.decode(value, { stream: true });
+            const lines = pending.split("\n");
+            pending = lines.pop();
+            for (const raw of lines) {
+              const line = raw.trim();
+              if (!line.startsWith("data:")) continue;
+              const data = line.slice(5).trim();
+              if (!data || data === "[DONE]") continue;
+              let text;
+              try {
+                text = JSON.parse(data).response;
+              } catch {
+                continue;
+              }
+              if (typeof text !== "string") continue;
+              full += text;
+              phrase += text;
+
+              while (phrase) {
+                const sentence = phrase.match(/^.{7,}?[.!?](?=\s|$)/s);
+                const clause = !started && phrase.match(/^.{31,}?[,;:](?=\s|$)/s);
+                const boundary = clause && (!sentence || clause[0].length < sentence[0].length)
+                  ? clause : sentence;
+                if (!boundary) break;
+                onPhrase(boundary[0].trim());
+                phrase = phrase.slice(boundary[0].length).trimStart();
+                started = true;
+              }
+            }
+          }
+
+          if (phrase.trim()) onPhrase(phrase.trim());
+          if (!full.trim()) throw new Error("Empty streamed response");
+          return full.trim();
+        } finally {
+          reader.releaseLock();
+        }
+      }
       const data = await response.json();
 
       if (
@@ -1281,16 +1407,248 @@ const el=id=>document.getElementById(id), brain=window.WayneBrain;
 const batOrigin="https://batcomputer-os.kianookinaga.workers.dev";
 function normalizeSchedule(q){const m=q.match(/^(.*\b(?:on|for)\s+)(today|tomorrow)(?:\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?$/i)||q.match(/^(.*?)(?:\s+)(today|tomorrow)(?:\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?))?$/i);if(!m||! /^(?:alfred[, ]+)?(?:schedule|add event) /i.test(q))return q;const date=new Date(Date.now()+(m[2].toLowerCase()==="tomorrow"?86400000:0));const parts=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);const get=k=>parts.find(x=>x.type===k).value;let t="";if(m[3]){const h=Number(m[3]),min=Number(m[4]||0);if(h<1||h>12||min>59)return q;t=" at "+String(h%12+(m[5].toLowerCase().startsWith("p")?12:0)).padStart(2,"0")+":"+String(min).padStart(2,"0")}return m[1].trim().replace(/\s+(?:on|for)$/i,"")+" on "+get("year")+"-"+get("month")+"-"+get("day")+t}
 function batCommand(text){const q=normalizeSchedule(text.trim().replace(/[.!?]$/,''));let action,arg;const names={"file explorer":"files","files":"files","browser":"browser","notepad":"notes","notes":"notes","media player":"media","system monitor":"monitor","settings":"settings","wayne search":"wayne","alfred":"alfred"};const open=q.match(/^(?:alfred[, ]+)?(?:please )?(?:open|launch) (?:the )?(?:batcomputer )?(.+?)[.!]?$/i);const note=q.match(/^(?:alfred[, ]+)?(?:please )?(?:create a note|save a note|write a note|take a note)[: ,]+(.+)$/i);if(open&&names[open[1].toLowerCase()]){action="open";arg=names[open[1].toLowerCase()]}else if(note){action="note";arg=note[1].slice(0,1000)}else if(/^(?:alfred[, ]+)?(?:check |what is the )?batcomputer status[?.!]?$/i.test(q)){action="status"}else {const t=q.replace(/^alfred[, ]+/i,"").replace(/[?.!]$/,"");const task=t.match(/^(?:add (?:a )?(?:task|to-do)|remind me to)[: ,]+(.+)$/i);const event=t.match(/^(?:schedule|add event) (.+?) on (\d{4}-\d{2}-\d{2})(?: at (\d{2}:\d{2}))?$/i);if(task){action="organizer-add";arg={kind:"task",title:task[1].slice(0,200),date:"",time:""}}else if(event){action="organizer-add";arg={kind:"schedule",title:event[1].slice(0,200),date:event[2],time:event[3]||""}}else if(/^(?:what.s on my schedule today|what do i have today|today.s schedule|show today.s schedule)$/i.test(t)){action="organizer-list";arg="today"}else if(/^(?:read|show|list|what are) (?:my )?(?:tasks|to-do list|todo list)$/i.test(t)){action="organizer-list";arg="tasks"}else if(/^(?:read|show|list) (?:my )?(?:calendar|schedule)$/i.test(t)){action="organizer-list";arg="all"}else return null;}if(action==="organizer-add"||action==="organizer-list")return (async()=>{try{const res=await fetch("/api/organizer",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+getAccessKey()},body:JSON.stringify(action==="organizer-add"?{action:"add",entry:arg}:{action:"list"})});const d=await res.json();if(!res.ok)throw Error(d.error);if(d.entry)return "Saved "+d.entry.title+", sir.";const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());return d.entries.filter(x=>!x.done&&(arg==="today"?x.date===today:arg==="tasks"?x.kind==="task":true)).slice(0,20).map(x=>x.title+(x.date?" on "+x.date:"")+(x.time?" at "+x.time+" HST":"")).join("; ")||"No matching pending entries, sir."}catch{return "The shared organizer is unavailable, sir."}})();if(!window.opener||window.opener.closed)return Promise.resolve("Open me using Link Alfred Voice in the Batcomputer first, sir.");return new Promise(resolve=>{const id=crypto.randomUUID();const finish=reply=>{clearTimeout(timer);window.removeEventListener("message",receive);resolve(reply)};const receive=e=>{if(e.origin===batOrigin&&e.source===window.opener&&e.data?.type==="alfred-result"&&e.data.id===id)finish(String(e.data.reply))};const timer=setTimeout(()=>finish("The Batcomputer did not confirm the command, sir."),6000);window.addEventListener("message",receive);window.opener.postMessage({type:"alfred-command",id,action,arg},batOrigin)})}
-let active=false,recognizer=null,processing=false,session=0,retry=null,bargeStream=null,bargeContext=null,bargeFrame=0,turn=0;
-let captureAfter=0, transcriptionAbort=null;let captureNode=null,captureSource=null,captureMute=null;
+let active = false;
+let processing = false;
+let session = 0;
+let turn = 0;
+let captureAfter = 0;
+let transcriptionAbort = null;
+let bargeStream = null;
+let bargeContext = null;
+let captureNode = null;
+let captureSource = null;
+let captureMute = null;
+let transcriptionSocket = null;
+
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
-async function startBarge(){const id=session;try{bargeContext=new (window.AudioContext||window.webkitAudioContext)();const ctx=bargeContext;const resume=ctx.resume();resume.catch(()=>{});const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});if(!active||id!==session){stream.getTracks().forEach(t=>t.stop());return}bargeStream=stream;await resume;if(!active||id!==session)return;stream.getAudioTracks().forEach(t=>t.addEventListener('ended',()=>{if(active&&id===session){stop();notice('Microphone disconnected. Start voice conversation to reconnect.')}}));captureSource=ctx.createMediaStreamSource(stream);captureNode=ctx.createScriptProcessor(2048,1,1);captureMute=ctx.createGain();captureMute.gain.value=0;captureSource.connect(captureNode);captureNode.connect(captureMute);captureMute.connect(ctx.destination);let parts=[],pre=[],speech=0,silence=0,total=0,noise=.006,interrupt=0;const dt=2048/ctx.sampleRate;captureNode.onaudioprocess=e=>{if(!active||id!==session||speaking||processing||performance.now()<captureAfter){parts=[];pre=[];speech=silence=total=0;return}const p=new Float32Array(e.inputBuffer.getChannelData(0));let sum=0;for(const x of p)sum+=x*x;const rms=Math.sqrt(sum/p.length);interrupt=0;if(!parts.length&&rms<Math.max(.012,noise*2.5))noise=.97*noise+.03*rms;const loud=rms>Math.max(.018,Math.min(.045,noise*3));if(!parts.length){pre.push(p);if(pre.length>Math.ceil(.3/dt))pre.shift();if(!loud)return;parts=pre.slice();pre=[];speech=dt;total=parts.length*dt;return}parts.push(p);total+=dt;if(loud){speech+=dt;silence=0}else silence+=dt;if(silence>=(speech>2?.45:.6)||total>=20){const data=parts;const valid=speech>=.35;parts=[];pre=[];speech=silence=total=0;if(valid)submitAudio(wav(data,ctx.sampleRate),id)}};notice('Microphone ready')}catch(e){if(active&&id===session){stop();notice('Microphone unavailable: '+e.message)}}}
-function stopBarge(){if(captureNode){captureNode.onaudioprocess=null;captureNode.disconnect()}captureSource?.disconnect();captureMute?.disconnect();captureNode=captureSource=captureMute=null;bargeStream?.getTracks().forEach(t=>t.stop());bargeStream=null;if(bargeContext&&bargeContext.state!=='closed')bargeContext.close().catch(()=>{});bargeContext=null;}
-async function submitAudio(audio,id){if(!active||processing||id!==session)return;processing=true;const currentTurn=++turn;const controller=new AbortController();transcriptionAbort=controller;const timeout=setTimeout(()=>controller.abort(),45000);const started=performance.now();try{const res=await fetch('/api/transcribe',{method:'POST',headers:{'Content-Type':'audio/wav','Authorization':'Bearer '+getAccessKey()},body:audio,signal:controller.signal});const d=await res.json();if(!res.ok)throw Error(d.error||'Transcription failed');const heard=String(d.text||'').trim();if(!active||id!==session)return;if(!heard){notice('No clear speech detected. Listening again.');return;}notice("Heard: "+heard+" | "+Math.round(performance.now()-started)+" ms");const understood=performance.now();let streamed=false,lastSpeech=null;const reply=await (batCommand(heard)||brain.respond(heard,phrase=>{if(!active||id!==session||currentTurn!==turn)return;streamed=true;el('waveform').classList.add('speaking');lastSpeech=speak(phrase)},controller.signal));if(!active||id!==session||currentTurn!==turn)return;notice("Heard: "+heard+" | STT "+Math.round(understood-started)+" ms | AI "+Math.round(performance.now()-understood)+" ms");if(active&&id===session&&currentTurn===turn){if(reply.includes('Diagnostic:'))notice(reply);else{el('waveform').classList.add('speaking');const played=await (streamed?lastSpeech:speak(reply));if(!played&&active&&id===session&&currentTurn===turn)notice('Voice playback failed. Try again.')}}}catch(e){if(active&&id===session&&currentTurn===turn)notice(e.message)}finally{clearTimeout(timeout);if(transcriptionAbort===controller)transcriptionAbort=null;if(currentTurn===turn){captureAfter=performance.now()+650;processing=false;el('waveform').classList.remove('speaking')}}}
+
+function openLiveTranscription(id, onReady) {
+  const url = new URL("/api/live-transcribe", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  let socket;
+  try {
+    socket = new WebSocket(url);
+  } catch {
+    return null;
+  }
+
+  const readyTimer = setTimeout(() => {
+    if (socket.readyState < WebSocket.CLOSING) socket.close();
+  }, 4000);
+  const accessKey = getAccessKey();
+  socket.onopen = () => socket.send(accessKey);
+  socket.onmessage = ({ data }) => {
+    if (!active || id !== session) return;
+    let result;
+    try {
+      result = JSON.parse(data);
+    } catch {
+      return;
+    }
+
+    if (result.event === "Ready") {
+      clearTimeout(readyTimer);
+      onReady(true);
+      if (!processing) notice("Listening live…");
+      return;
+    }
+    if (processing || speaking || performance.now() < captureAfter) return;
+
+    const text = typeof result.text === "string" ? result.text.trim() : "";
+    if (result.event === "EndOfTurn" && text) {
+      submitVoiceTurn(id, async () => text);
+    } else if (text && result.event === "Update") {
+      notice("Hearing: " + text.slice(-240));
+    }
+  };
+  socket.onclose = () => {
+    clearTimeout(readyTimer);
+    if (!active || id !== session) return;
+    onReady(false);
+    if (!processing) notice("Listening with backup transcription…");
+  };
+  return socket;
+}
+
+async function startBarge() {
+  const id = session;
+  try {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    const context = bargeContext = new Audio();
+    const resumed = context.resume();
+    resumed.catch(() => {});
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    if (!active || id !== session) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    bargeStream = stream;
+    await resumed;
+    if (!active || id !== session) return;
+
+    stream.getAudioTracks().forEach(track => track.addEventListener("ended", () => {
+      if (active && id === session) {
+        stop();
+        notice("Microphone disconnected. Start voice conversation to reconnect.");
+      }
+    }));
+
+    let liveReady = false;
+    const detector = createUtteranceDetector(context.sampleRate);
+    const socket = transcriptionSocket = openLiveTranscription(id, ready => { liveReady = ready; });
+    const encode = createMicEncoder(context.sampleRate, bytes => {
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      if (socket.bufferedAmount > 16000) {
+        socket.close();
+        return;
+      }
+      socket.send(bytes);
+    });
+
+    function capture(frame) {
+      if (!active || id !== session) return;
+      const blocked = speaking || processing || performance.now() < captureAfter;
+      if (liveReady && !detector.speaking) {
+        encode(blocked ? null : frame, frame.length);
+        return;
+      }
+      if (blocked) {
+        detector.reset();
+        return;
+      }
+      const utterance = detector.push(frame);
+      if (utterance) {
+        const audio = wav(utterance, context.sampleRate);
+        submitVoiceTurn(id, signal => transcribeBatch(audio, signal));
+      }
+    }
+
+    let node;
+    if (context.audioWorklet) {
+      try {
+        await context.audioWorklet.addModule("./AlfredMicWorklet.js");
+        if (!active || id !== session) return;
+        node = new AudioWorkletNode(context, "alfred-mic", {
+          channelCount: 1,
+          processorOptions: { frameSize: CAPTURE_FRAME_SIZE },
+        });
+        node.port.onmessage = event => capture(event.data);
+        node.port.onmessageerror = () => notice("Microphone audio interrupted. Restart the voice session.");
+      } catch (error) {
+        if (!active || id !== session) return;
+      }
+    }
+    if (!node) {
+      node = context.createScriptProcessor(CAPTURE_FRAME_SIZE, 1, 1);
+      node.onaudioprocess = event => capture(event.inputBuffer.getChannelData(0).slice());
+    }
+
+    captureNode = node;
+    captureSource = context.createMediaStreamSource(stream);
+    captureMute = context.createGain();
+    captureMute.gain.value = 0;
+    captureSource.connect(captureNode);
+    captureNode.connect(captureMute);
+    captureMute.connect(context.destination);
+    notice(liveReady ? "Listening live…" : "Microphone ready. Listening…");
+  } catch (error) {
+    if (active && id === session) {
+      stop();
+      notice("Microphone unavailable: " + error.message);
+    }
+  }
+}
+
+function stopBarge() {
+  if (transcriptionSocket?.readyState < WebSocket.CLOSING) transcriptionSocket.close();
+  transcriptionSocket = null;
+
+  if (captureNode) {
+    if (captureNode.port) {
+      captureNode.port.onmessage = null;
+      captureNode.port.onmessageerror = null;
+      captureNode.port.close();
+    } else {
+      captureNode.onaudioprocess = null;
+    }
+    captureNode.disconnect();
+  }
+  captureSource?.disconnect();
+  captureMute?.disconnect();
+  captureNode = captureSource = captureMute = null;
+  bargeStream?.getTracks().forEach(track => track.stop());
+  bargeStream = null;
+  if (bargeContext && bargeContext.state !== "closed") bargeContext.close().catch(() => {});
+  bargeContext = null;
+}
+
+async function transcribeBatch(audio, signal) {
+  notice("Transcribing…");
+  const response = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: {
+      "Content-Type": "audio/wav",
+      Authorization: "Bearer " + getAccessKey(),
+    },
+    body: audio,
+    signal,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Transcription failed");
+  return String(result.text || "");
+}
+
+async function submitVoiceTurn(id, readTranscript) {
+  if (!active || processing || id !== session) return;
+  processing = true;
+  const currentTurn = ++turn;
+  const controller = new AbortController();
+  transcriptionAbort = controller;
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  const isCurrent = () => active && id === session && currentTurn === turn;
+
+  try {
+    const heard = (await readTranscript(controller.signal)).trim();
+    if (!isCurrent()) return;
+    if (!heard) {
+      notice("No clear speech detected. Listening again.");
+      return;
+    }
+    notice("Heard: " + heard);
+
+    let lastSpeech;
+    const reply = await (batCommand(heard) || brain.respond(heard, phrase => {
+      if (!isCurrent()) return;
+      el("waveform").classList.add("speaking");
+      lastSpeech = speak(phrase);
+    }, controller.signal));
+    if (!isCurrent()) return;
+    if (reply.includes("Diagnostic:")) {
+      notice(reply);
+      return;
+    }
+
+    el("waveform").classList.add("speaking");
+    const played = await (lastSpeech || speak(reply));
+    if (!played && isCurrent()) notice("Voice playback failed. Try again.");
+  } catch (error) {
+    if (isCurrent()) notice(error.message);
+  } finally {
+    clearTimeout(timeout);
+    if (transcriptionAbort === controller) transcriptionAbort = null;
+    if (isCurrent()) {
+      captureAfter = performance.now() + 120;
+      processing = false;
+      el("waveform").classList.remove("speaking");
+    }
+  }
+}
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
-function stop(){transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");clearTimeout(retry);if(recognizer){try{recognizer.abort()}catch{}recognizer=null}cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
+function stop(){transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
 el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);

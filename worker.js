@@ -1,5 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation } from "./conversation-model.js";
+import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
@@ -46,28 +47,34 @@ async function synthesizeVoice(request, env) {
     return json({ error: "Speech text must be 1 to 4000 characters." }, 400);
   }
 
+  const streaming = new URL(request.url).searchParams.get("stream") === "1";
+  const variant = streaming ? "/stream?output_format=pcm_24000" : "?output_format=mp3_44100_64";
   try {
     const audio = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_64`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}${variant}`,
       {
         method: "POST",
         headers: {
           "xi-api-key": env.ELEVENLABS_API_KEY,
           "Content-Type": "application/json",
-          Accept: "audio/mpeg",
+          Accept: streaming ? "audio/pcm" : "audio/mpeg",
         },
         body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
         redirect: "manual",
         signal: AbortSignal.timeout(12000),
       }
     );
-    if (!audio.ok || !audio.body || !audio.headers.get("Content-Type")?.startsWith("audio/")) {
+    const contentType = audio.headers.get("Content-Type")?.split(";")[0].toLowerCase();
+    const playable = streaming
+      ? ["audio/pcm", "audio/l16", "application/octet-stream"].includes(contentType)
+      : contentType?.startsWith("audio/");
+    if (!audio.ok || !audio.body || !playable) {
       console.warn("ElevenLabs speech request failed", audio.status);
       await audio.body?.cancel();
       return json({ error: "ElevenLabs speech is unavailable." }, 502);
     }
     return new Response(audio.body, {
-      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
+      headers: { "Content-Type": streaming ? "audio/pcm" : "audio/mpeg", "Cache-Control": "no-store" },
     });
   } catch {
     return json({ error: "ElevenLabs speech is unavailable." }, 502);
@@ -77,6 +84,10 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/live-transcribe") {
+      return realtimeTranscription(request, env, url);
+    }
 
     if(url.pathname==="/api/speech-bridge"){if(request.headers.get("Upgrade")?.toLowerCase()!=="websocket"||request.headers.get("Origin")!==url.origin)return new Response("Forbidden",{status:403});if(!env.SPEECH_BRIDGE)return new Response("Unavailable",{status:503});return env.SPEECH_BRIDGE.get(env.SPEECH_BRIDGE.idFromName("private")).fetch(request);}
     // ALFRED API
