@@ -25,7 +25,7 @@ export async function runConversation(env,workersModel,options){
  if(event.setupComplete){ws.send(JSON.stringify({clientContent:{turns:conversation,turnComplete:true}}));return;}
  if(event.error){finish(Error("Gemini Live request failed"));return;}
  const c=event.serverContent;
- const delta=c?.outputTranscription?.text||"";
+ const delta=c?.outputTranscription?.text||c?.modelTurn?.parts?.filter(p=>!p.thought&&typeof p.text==="string").map(p=>p.text).join("")||"";
  if(delta){hasText=true;controller.enqueue(encoder.encode("data: "+JSON.stringify({response:delta})+"\n\n"));}
  if(c?.turnComplete)finish(hasText?null:Error("Gemini Live returned no transcript"));
  }catch(e){finish(e)}});
