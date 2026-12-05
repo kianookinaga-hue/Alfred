@@ -1,38 +1,51 @@
-const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions";
-const OPENAI_MODEL = "gpt-4.1-mini";
+const GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export async function runConversation(env, workersModel, options) {
-  const key = env.OPENAI_API_KEY?.trim();
-  if (key?.startsWith("sk-")) {
+  const key = env.GEMINI_API_KEY?.trim();
+  if (key) {
     try {
-      return await openAIConversation(key, options);
+      return await geminiConversation(key, options);
     } catch (error) {
-      console.warn(`Alfred OpenAI fallback: ${Number.isInteger(error.cause) ? "http_" + error.cause : "request_failed"}`);
+      console.warn(`Alfred Gemini fallback: ${Number.isInteger(error.cause) ? "http_" + error.cause : "request_failed"}`);
       if (!env.AI) throw error;
     }
-  } else if (key) {
-    console.warn("Alfred OpenAI fallback: invalid_key_format");
-    if (!env.AI) throw new Error("Invalid OpenAI key format.");
   }
 
   const result = await env.AI.run(workersModel, options);
   return options.stream ? result : { ...result, model: workersModel };
 }
 
-async function openAIConversation(key, options) {
-  const response = await fetch(OPENAI_CHAT_URL, {
+function replyText(candidate) {
+  return (candidate?.content?.parts ?? [])
+    .filter(part => !part.thought && typeof part.text === "string")
+    .map(part => part.text)
+    .join("");
+}
+
+async function geminiConversation(key, { messages, max_tokens, temperature, stream }) {
+  const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+  const system = messages.filter(message => message.role === "system");
+  const conversation = messages.filter(message => ["user", "assistant"].includes(message.role));
+  const response = await fetch(`${GEMINI_MODELS_URL}/${GEMINI_MODEL}:${method}`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${key}`,
+      "x-goog-api-key": key,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: OPENAI_MODEL,
-      messages: options.messages,
-      max_completion_tokens: options.max_tokens,
-      temperature: options.temperature,
-      stream: options.stream,
-      store: false,
+      systemInstruction: {
+        parts: system.map(message => ({ text: message.content })),
+      },
+      contents: conversation.map(message => ({
+        role: message.role === "assistant" ? "model" : "user",
+        parts: [{ text: message.content }],
+      })),
+      generationConfig: {
+        maxOutputTokens: max_tokens,
+        temperature,
+        thinkingConfig: { thinkingLevel: "minimal" },
+      },
     }),
     redirect: "manual",
     signal: AbortSignal.timeout(35000),
@@ -40,21 +53,22 @@ async function openAIConversation(key, options) {
 
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error("OpenAI is unavailable.", { cause: response.status });
+    throw new Error("Gemini is unavailable.", { cause: response.status });
   }
 
-  if (!options.stream) {
+  if (!stream) {
     const completion = await response.json();
-    const reply = completion.choices?.[0]?.message?.content;
-    if (typeof reply !== "string" || !reply.trim()) throw new Error("OpenAI returned no reply.");
-    return { response: reply, model: OPENAI_MODEL };
+    const reply = replyText(completion.candidates?.[0]);
+    if (!reply.trim()) throw new Error("Gemini returned no reply.");
+    return { response: reply, model: GEMINI_MODEL };
   }
 
-  if (!response.body) throw new Error("OpenAI returned no stream.");
+  if (!response.body) throw new Error("Gemini returned no stream.");
 
-  // Keep the existing event format so Batcomputer and Alfred can stream the same replies.
+  // Convert Gemini events to the format already consumed by Alfred and Batcomputer.
   let pending = "";
-  let completed = false;
+  let finishReason;
+  let hasReply = false;
   return response.body
     .pipeThrough(new TextDecoderStream())
     .pipeThrough(new TransformStream({
@@ -65,19 +79,22 @@ async function openAIConversation(key, options) {
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (data === "[DONE]") {
-            completed = true;
-            controller.enqueue("data: [DONE]\n\n");
-            continue;
-          }
-          const delta = JSON.parse(data).choices?.[0]?.delta?.content;
-          if (typeof delta === "string" && delta) {
+          if (!data || data === "[DONE]") continue;
+
+          const candidate = JSON.parse(data).candidates?.[0];
+          if (candidate?.finishReason) finishReason = candidate.finishReason;
+          const delta = replyText(candidate);
+          if (delta) {
+            hasReply = true;
             controller.enqueue(`data: ${JSON.stringify({ response: delta })}\n\n`);
           }
         }
       },
-      flush() {
-        if (!completed) throw new Error("OpenAI ended the reply early.");
+      flush(controller) {
+        if (!hasReply || !["STOP", "MAX_TOKENS"].includes(finishReason)) {
+          throw new Error("Gemini ended the reply early.");
+        }
+        controller.enqueue("data: [DONE]\n\n");
       },
     }))
     .pipeThrough(new TextEncoderStream());

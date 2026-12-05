@@ -223,7 +223,7 @@ export default {
             assistant: "Alfred",
             server: "online",
             aiBinding: Boolean(env.AI),
-            conversationProvider: env.OPENAI_API_KEY ? "OpenAI preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
+            conversationProvider: env.GEMINI_API_KEY ? "Gemini preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
             lastActive: state?.lastCycle || null
@@ -529,7 +529,7 @@ const replica = {
 
     }
 
-    if (!env.AI && !env.OPENAI_API_KEY) {
+    if (!env.AI && !env.GEMINI_API_KEY) {
 
       return json({
 
