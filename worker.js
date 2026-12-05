@@ -150,6 +150,7 @@ export default {
           return Response.json({text:transcript},{headers});
         }
         if(url.pathname === "/api/organizer") return organizer(request,env);
+        if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
         if (url.pathname === "/api/voice") {
@@ -753,8 +754,72 @@ Both interfaces share this intelligence. Only claim application actions when con
 
 };
 
+
+const BAT_APPS = new Set(["files","browser","terminal","notes","media","monitor","settings","wayne","alfred"]);
+const BAT_KEYS = {status:"batcomputer-bridge-status-v1",notes:"batcomputer-bridge-notes-v1",files:"batcomputer-bridge-files-v1",queue:"batcomputer-bridge-commands-v1"};
+
+async function batcomputerBridge(request, env, trustedDesktop=false) {
+  if (!env.MEMORY) return json({error:"Shared storage is unavailable."},503);
+  if (request.method !== "POST") return json({error:"Method not allowed."},405);
+  const raw = await request.text();
+  if (raw.length > 190000) return json({error:"Bridge request too large."},413);
+  let body; try { body=JSON.parse(raw); } catch { return json({error:"Invalid JSON."},400); }
+  const action = body?.action;
+  const now=Date.now();
+  const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if(action==="status") {
+    const state=await status();
+    return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null});
+  }
+  if(action==="notes") {
+    const rows=await env.MEMORY.get(BAT_KEYS.notes,"json");
+    return json({notes:Array.isArray(rows)?rows:[]});
+  }
+  if(action==="files") {
+    const rows=await env.MEMORY.get(BAT_KEYS.files,"json");
+    return json({files:Array.isArray(rows)?rows:[]});
+  }
+  if(action==="open") {
+    if(typeof body.app!=="string"||!BAT_APPS.has(body.app))return json({error:"Unsupported application."},400);
+    const state=await status();
+    const online=Boolean(state&&now-state.updated<45000);
+    if(!online)return json({queued:false,online:false,error:"Batcomputer must be open to launch applications."},409);
+    const rows=await env.MEMORY.get(BAT_KEYS.queue,"json");
+    const pending=(Array.isArray(rows)?rows:[]).filter(x=>now-x.created<120000).slice(-12);
+    const command={id:crypto.randomUUID(),app:body.app,created:now};
+    pending.push(command);
+    await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending));
+    return json({queued:true,online:true,commandId:command.id});
+  }
+  if(action==="sync"&&trustedDesktop) {
+    const notes=body.notes;
+    const files=body.files;
+    const apps=body.openApps;
+    if(!Array.isArray(notes)||notes.length>100||!Array.isArray(files)||files.length>250||!Array.isArray(apps)||apps.length>20)return json({error:"Invalid desktop snapshot."},400);
+    const cleanNotes=notes.filter(x=>x&&typeof x.id==="string"&&x.id.length<=100&&typeof x.title==="string"&&typeof x.content==="string").map(x=>({id:x.id,title:x.title.slice(0,200),content:x.content.slice(0,15000),modified:Number(x.modified)||0}));
+    if(JSON.stringify(cleanNotes).length>160000)return json({error:"Too many notes to sync."},413);
+    const cleanFiles=files.filter(x=>x&&typeof x.name==="string").map(x=>({name:x.name.slice(0,200),type:String(x.type||"file").slice(0,30),parent:x.parent==null?null:String(x.parent).slice(0,100)}));
+    const cleanApps=apps.filter(x=>BAT_APPS.has(x));
+    await Promise.all([
+      env.MEMORY.put(BAT_KEYS.notes,JSON.stringify(cleanNotes)),
+      env.MEMORY.put(BAT_KEYS.files,JSON.stringify(cleanFiles)),
+      env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS"}))
+    ]);
+    const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
+    return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&BAT_APPS.has(x.app)).slice(0,12)});
+  }
+  if(action==="ack"&&trustedDesktop) {
+    if(!Array.isArray(body.ids)||body.ids.length>20)return json({error:"Invalid acknowledgement."},400);
+    const ids=new Set(body.ids.filter(x=>typeof x==="string"&&x.length<100));
+    const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
+    await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify((Array.isArray(commands)?commands:[]).filter(x=>!ids.has(x.id)&&now-x.created<120000)));
+    return json({ok:true});
+  }
+  return json({error:"Unsupported bridge operation."},400);
+}
+
 async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { return new URL(request.url).pathname==="/api/organizer"?organizer(request,this.env):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname;return path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
