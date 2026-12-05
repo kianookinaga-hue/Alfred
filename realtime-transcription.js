@@ -1,4 +1,4 @@
-const FLUX_MODEL = "@cf/deepgram/flux";
+const MODEL = "gemini-3.5-transcribe-live";
 
 export function realtimeTranscription(request, env, url) {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -7,7 +7,7 @@ export function realtimeTranscription(request, env, url) {
   if (request.headers.get("Origin") !== url.origin) {
     return new Response("Forbidden", { status: 403 });
   }
-  if (!env.AI || !env.DIAGNOSTIC_KEY) {
+  if (!env.GEMINI_API_KEY || !env.DIAGNOSTIC_KEY) {
     return new Response("Live transcription is unavailable", { status: 503 });
   }
 
@@ -39,7 +39,7 @@ export function realtimeTranscription(request, env, url) {
       }
       if (upstream?.readyState === WebSocket.OPEN) {
         try {
-          upstream.send(data);
+          upstream.send(JSON.stringify({realtimeInput:{audio:{mimeType:"audio/pcm;rate=16000",data:btoa(String.fromCharCode(...new Uint8Array(data)))}}}));
         } catch {
           close(1011, "Live transcription disconnected");
         }
@@ -55,16 +55,11 @@ export function realtimeTranscription(request, env, url) {
     clearTimeout(authTimer);
 
     try {
-      const response = await env.AI.run(FLUX_MODEL, {
-        encoding: "linear16",
-        sample_rate: "16000",
-        eot_threshold: "0.7",
-        eot_timeout_ms: "900",
-        keyterm: "Alfred",
-      }, { websocket: true });
+      const endpoint="https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+      const response=await fetch(endpoint,{headers:{Upgrade:"websocket","x-goog-api-key":env.GEMINI_API_KEY}});
       upstream = response.webSocket;
       if (!upstream) {
-        console.warn("Alfred Flux could not open a transcription socket");
+        console.warn("Alfred Gemini could not open a transcription socket");
         close(1011, "Live transcription is unavailable");
         return;
       }
@@ -75,26 +70,22 @@ export function realtimeTranscription(request, env, url) {
       }
 
       upstream.addEventListener("message", ({ data: message }) => {
-        if (closed || typeof message !== "string") return;
-        let event;
-        try {
-          event = JSON.parse(message);
-        } catch {
-          return;
-        }
-        if (event?.type === "Error") {
-          close(1011, "Live transcription failed");
-          return;
-        }
-        if (!["StartOfTurn", "Update", "EndOfTurn"].includes(event?.event)) return;
-        const text = typeof event.transcript === "string" ? event.transcript.slice(0, 4000) : "";
-        browser.send(JSON.stringify({ event: event.event, text }));
+        if(closed)return;
+        try{
+          const raw=typeof message==="string"?message:new TextDecoder().decode(message);
+          const event=JSON.parse(raw);
+          if(event.setupComplete){browser.send(JSON.stringify({event:"Ready"}));return;}
+          if(event.error){close(1011,"Gemini transcription failed");return;}
+          const c=event.serverContent;
+          if(c?.interimInputTranscription?.text)browser.send(JSON.stringify({event:"Update",text:c.interimInputTranscription.text.slice(0,4000)}));
+          if(c?.inputTranscription?.text)browser.send(JSON.stringify({event:"EndOfTurn",text:c.inputTranscription.text.slice(0,4000)}));
+        }catch{}
       });
       upstream.addEventListener("close", () => close(1011, "Live transcription disconnected"));
       upstream.addEventListener("error", () => close(1011, "Live transcription disconnected"));
-      browser.send(JSON.stringify({ event: "Ready" }));
+      upstream.send(JSON.stringify({setup:{model:"models/"+MODEL,generationConfig:{responseModalities:["TEXT"]},inputAudioTranscription:{mode:"verbatim"}}}));
     } catch {
-      console.warn("Alfred Flux handshake failed");
+      console.warn("Alfred Gemini handshake failed");
       close(1011, "Live transcription is unavailable");
     }
   });
