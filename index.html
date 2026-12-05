@@ -887,7 +887,7 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textContent='ElevenLabs selected';return}if(remoteMode()&&!speechCoreMode){connectSpeech('client');return}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>voiceStatus.textContent=e.message);}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;window.addEventListener('load',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
+let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textContent='ElevenLabs selected';return}if(remoteMode()&&!speechCoreMode){connectSpeech('client');return}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>voiceStatus.textContent=e.message);}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;window.addEventListener('load',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
 
 (() => {
 
@@ -1650,7 +1650,7 @@ function stopBarge() {
 
 async function transcribeBatch(audio, signal) {
   notice("Transcribing…");
-  const response = await fetch("/api/transcribe", {
+  const send = () => fetch("/api/transcribe", {
     method: "POST",
     headers: {
       "Content-Type": "audio/wav",
@@ -1659,6 +1659,9 @@ async function transcribeBatch(audio, signal) {
     body: audio,
     signal,
   });
+  let response = await send();
+  if (response.status === 401) { resetAlfredAccess(); response = await send(); }
+  if (response.status === 401) localStorage.removeItem("alfred-key");
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Transcription failed");
   return String(result.text || "");
