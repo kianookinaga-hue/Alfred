@@ -98,7 +98,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/live-transcribe") {
-      return new Response("Use Gemini batch transcription",{status:410});
+      return realtimeTranscription(request, env, url);
     }
 
     if(url.pathname==="/api/speech-bridge"){if(request.headers.get("Upgrade")?.toLowerCase()!=="websocket"||request.headers.get("Origin")!==url.origin)return new Response("Forbidden",{status:403});if(!env.SPEECH_BRIDGE)return new Response("Unavailable",{status:503});return env.SPEECH_BRIDGE.get(env.SPEECH_BRIDGE.idFromName("private")).fetch(request);}
