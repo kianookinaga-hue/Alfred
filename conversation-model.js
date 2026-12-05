@@ -34,7 +34,7 @@ async function openAIConversation(key, options) {
       stream: options.stream,
       store: false,
     }),
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(35000),
   });
 

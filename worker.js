@@ -57,7 +57,7 @@ async function synthesizeVoice(request, env) {
           Accept: "audio/mpeg",
         },
         body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(12000),
       }
     );
