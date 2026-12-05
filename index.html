@@ -402,7 +402,7 @@ svg {
 }
 
  
-.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
+.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view select{background:#11171c;color:inherit;border:1px solid #343d44;padding:9px;margin:0 4px}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
 #notice{white-space:pre-wrap;font-size:14px;line-height:1.6;text-align:left}.extra button{margin:4px}.extra a{color:#dce0e4}.extra pre{max-height:45vh;overflow:auto}.extra label{display:block;margin:10px 0}.extra select{background:#10161a;color:#dce0e4;padding:8px}</style>
 </head>
 
@@ -569,6 +569,16 @@ style="display:none">
 <section class="panel module-view" id="module">
   <h2 id="module-title"></h2>
   <p id="module-description"></p>
+  <div id="voice-settings" hidden>
+    <label for="voice-provider">Spoken replies</label>
+    <select id="voice-provider">
+      <option value="elevenlabs">ElevenLabs</option>
+      <option value="local">Original cloned voice</option>
+      <option value="remote">Speech Core relay</option>
+    </select>
+    <button type="button" id="test-voice">Test voice</button>
+    <p id="voice-test-status" role="status"></p>
+  </div>
 </section>
 
 <section class="dashboard" id="dashboard">
@@ -646,9 +656,64 @@ async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWor
 let speechQueue=Promise.resolve(), generationQueue=Promise.resolve(), pendingSpeech=0;
 const voiceStatus=document.getElementById('voice-status');
 let cloneNodes=new Set(),cloneEpoch=0,liveEpoch=0,liveTimer;
-function cancelClone(){cloneEpoch++;for(const n of cloneNodes){try{n.stop()}catch{}}cloneNodes.clear();}
+let elevenRequest;
+function cancelClone(){cloneEpoch++;elevenRequest?.abort();for(const n of cloneNodes){try{n.stop()}catch{}}cloneNodes.clear();}
 let remoteSocket,remoteJob=null,remoteRole=null,remoteRetry=null;
-const remoteMode=()=>new URLSearchParams(location.search).get('remote')==='1'||localStorage.getItem('alfred-remote')==='1';
+const voiceParams = new URLSearchParams(location.search);
+const speechCoreMode = voiceParams.get("speechcore") === "1";
+function currentVoiceProvider() {
+  if (speechCoreMode) return "local";
+  if (voiceParams.get("remote") === "1") return "remote";
+  const stored = localStorage.getItem("alfred-voice-provider");
+  if (["elevenlabs", "local", "remote"].includes(stored)) return stored;
+  return localStorage.getItem("alfred-remote") === "1" ? "remote" : "elevenlabs";
+}
+const remoteMode = () => currentVoiceProvider() === "remote";
+const useElevenLabs = () => currentVoiceProvider() === "elevenlabs";
+const voiceNames = { elevenlabs: "ElevenLabs", local: "Original voice", remote: "Speech Core" };
+
+async function speakWithElevenLabs(text, epoch) {
+  const controller = new AbortController();
+  elevenRequest = controller;
+  speaking = true;
+  voiceStatus.textContent = "Generating ElevenLabs speech…";
+  try {
+    const response = await fetch("/api/voice", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + getAccessKey(),
+      },
+      body: JSON.stringify({ text: text.slice(0, 4000) }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error("ElevenLabs unavailable");
+    const buffer = await cloneContext.decodeAudioData(await response.arrayBuffer());
+    if (epoch !== cloneEpoch) return false;
+
+    await cloneContext.resume();
+    if (epoch !== cloneEpoch) return false;
+    const node = cloneContext.createBufferSource();
+    node.buffer = buffer;
+    node.connect(cloneContext.destination);
+    const ended = new Promise(resolve => { node.onended = resolve; });
+    cloneNodes.add(node);
+    try {
+      voiceStatus.textContent = "Speaking with ElevenLabs";
+      node.start();
+      await ended;
+    } finally {
+      cloneNodes.delete(node);
+      node.disconnect();
+    }
+    if (epoch !== cloneEpoch) return false;
+    voiceStatus.textContent = "ElevenLabs voice ready";
+    return true;
+  } finally {
+    if (elevenRequest === controller) elevenRequest = null;
+  }
+}
+
 function connectSpeech(role){remoteRole=role;clearTimeout(remoteRetry);if(remoteSocket&&remoteSocket.readyState<2)return;const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/speech-bridge');remoteSocket=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{try{ws.send(JSON.stringify({key:getAccessKey(),role}))}catch(e){ws.close(1000);const st=document.getElementById('sc-status');if(st)st.textContent=e.message;clearTimeout(remoteRetry)}};ws.onclose=e=>{if(remoteSocket!==ws)return;remoteJob?.finish(false);const st=document.getElementById('sc-status');if(st)st.textContent=e.code===1008?'AUTHENTICATION FAILED // reload and verify access key':'DISCONNECTED // reconnecting';voiceStatus.textContent='Speech bridge disconnected';if(e.code!==1008)remoteRetry=setTimeout(()=>connectSpeech(role),2500);else{localStorage.removeItem('alfred-key');const b=document.getElementById('sc-start');if(b)b.disabled=false}};ws.onmessage=async e=>{if(typeof e.data!=='string'){remoteJob?.chunk(new Float32Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch{return}if(m.type==='ready'){voiceStatus.textContent='Speech bridge connected';const st=document.getElementById('sc-status');if(st)st.textContent='ONLINE // awaiting requests';return}if(role==='core'&&m.type==='speak'){if(window.coreBusy||window.coreTesting){ws.send(JSON.stringify({type:'failed',id:m.id}));return}window.coreBusy=true;let monitorNext=0;try{await bootPromise;await exchange('generate',{text:String(m.text).slice(0,4000),voice:'custom'},'stream_ended',[],pcm=>{if(ws.readyState===1)for(let i=0;i<pcm.length;i+=32768)ws.send(pcm.slice(i,i+32768).buffer);if(document.getElementById('sc-monitor')?.checked&&cloneContext?.state==='running'){const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);monitorNext=Math.max(monitorNext,cloneContext.currentTime+.12);n.start(monitorNext);monitorNext+=b.duration;}});ws.send(JSON.stringify({type:'done',id:m.id}));}catch{if(ws.readyState===1)ws.send(JSON.stringify({type:'failed',id:m.id}))}finally{window.coreBusy=false}return}if(m.type==='offline'||m.id===remoteJob?.id){if(m.type==='done')remoteJob?.finish(true);else if(m.type==='offline'||m.type==='failed')remoteJob?.finish(false)}};}
 function remoteSpeak(t,epoch){return new Promise(resolve=>{
 if(remoteSocket?.readyState!==1){voiceStatus.textContent='Speech Core offline';resolve(false);return}
@@ -663,7 +728,24 @@ function speak(t){
  const epoch=cloneEpoch;
  const task=speechQueue.then(async()=>{
  if(epoch!==cloneEpoch)return false;
- try{unlockCloneAudio();if(remoteMode()&&remoteRole!=='core'){await cloneContext.resume();return await remoteSpeak(t,epoch)}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});await bootPromise;if(epoch!==cloneEpoch)return false;await cloneContext.resume();
+ try {
+ unlockCloneAudio();
+ if (!speechCoreMode && remoteMode() && remoteRole !== 'core') {
+   await cloneContext.resume();
+   return await remoteSpeak(t,epoch);
+ }
+ if (useElevenLabs()) {
+   try {
+     return await speakWithElevenLabs(t, epoch);
+   } catch {
+     if (epoch !== cloneEpoch) return false;
+     voiceStatus.textContent = "ElevenLabs unavailable. Using original voice.";
+   }
+ }
+ bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});
+ await bootPromise;
+ if(epoch!==cloneEpoch)return false;
+ await cloneContext.resume();
  speaking=true;voiceStatus.textContent='Preparing speech';let chunks=[],length=0,next=0,last=null;
  const flush=()=>{if(!length||epoch!==cloneEpoch)return;const buffer=cloneContext.createBuffer(1,length,24000);const samples=buffer.getChannelData(0);let offset=0;for(const chunk of chunks){samples.set(chunk,offset);offset+=chunk.length}chunks=[];length=0;const node=cloneContext.createBufferSource();node.buffer=buffer;node.connect(cloneContext.destination);next=Math.max(next,cloneContext.currentTime+.06);node.start(next);next+=buffer.duration;cloneNodes.add(node);voiceStatus.textContent='Speaking';last=new Promise(resolve=>{node.onended=()=>{cloneNodes.delete(node);resolve()}})};
  await exchange('generate',{text:t,voice:'custom'},'stream_ended',[],pcm=>{if(epoch!==cloneEpoch)return;chunks.push(pcm.slice());length+=pcm.length;voiceStatus.textContent='Generating speech…'});
@@ -677,7 +759,7 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){if(remoteMode()&&new URLSearchParams(location.search).get('speechcore')!=='1'){connectSpeech('client');return}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>voiceStatus.textContent=e.message);}function warmVoice(){unlockCloneAudio();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;window.addEventListener('load',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
+let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textContent='ElevenLabs selected';return}if(remoteMode()&&!speechCoreMode){connectSpeech('client');return}bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});bootPromise.catch(e=>voiceStatus.textContent=e.message);}function warmVoice(){unlockCloneAudio();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;window.addEventListener('load',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=localStorage.getItem('alfred-key');if(!k){k=prompt('Enter your Alfred access key');if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;}</script><script>"use strict";
 
 (() => {
 
@@ -1211,8 +1293,38 @@ for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
 function stop(){transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");clearTimeout(retry);if(recognizer){try{recognizer.abort()}catch{}recognizer=null}cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
 el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
-const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL','CLONED','READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
-document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Original cloned voice. Tap Alfred to begin a voice session.':'This module is not connected to the replicated intelligence engine.'});
+const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
+document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Choose how Alfred speaks. ElevenLabs receives the text of spoken replies.':'This module is not connected to the replicated intelligence engine.'});
+
+const voiceProvider = el("voice-provider");
+voiceProvider.value = currentVoiceProvider();
+voiceProvider.disabled = speechCoreMode || voiceParams.get("remote") === "1";
+voiceProvider.onchange = () => {
+  localStorage.setItem("alfred-voice-provider", voiceProvider.value);
+  if (rows[2]) rows[2].textContent = voiceNames[currentVoiceProvider()].toUpperCase();
+  el("voice-test-status").textContent = "";
+  prewarmVoice();
+};
+
+el("test-voice").onclick = async () => {
+  const button = el("test-voice");
+  const status = el("voice-test-status");
+  const provider = currentVoiceProvider();
+  button.disabled = true;
+  status.textContent = "Preparing voice…";
+  unlockCloneAudio();
+  try {
+    const played = await speak("Alfred here. Ready when you are, Kiano.");
+    if (!played) status.textContent = "Voice playback failed.";
+    else if (provider === "elevenlabs" && voiceStatus.textContent !== "ElevenLabs voice ready") {
+      status.textContent = "ElevenLabs unavailable. Played the original voice.";
+    } else {
+      status.textContent = voiceNames[provider] + " ready.";
+    }
+  } finally {
+    button.disabled = false;
+  }
+};
 </script><script>
 if(new URLSearchParams(location.search).get('speechcore')==='1'){
  const panel=document.createElement('section');panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#000;color:#ddd;padding:24px;font:16px monospace;overflow:auto';

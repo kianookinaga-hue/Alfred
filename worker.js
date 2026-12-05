@@ -2,6 +2,77 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
+const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
+const MAX_SPEECH_TEXT = 4000;
+const MAX_SPEECH_BODY = 25000;
+
+async function synthesizeVoice(request, env) {
+  const voiceId = env.ELEVENLABS_VOICE_ID?.trim() || ELEVENLABS_DEFAULT_VOICE;
+  if (!env.ELEVENLABS_API_KEY || !/^[A-Za-z0-9_-]{1,80}$/.test(voiceId)) {
+    return json({ error: "ElevenLabs is not configured." }, 503);
+  }
+  if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+    return json({ error: "Expected JSON." }, 415);
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return json({ error: "Speech text is required." }, 400);
+  const buffer = new Uint8Array(MAX_SPEECH_BODY);
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.length > buffer.length) {
+        await reader.cancel();
+        return json({ error: "Speech request is too large." }, 413);
+      }
+      buffer.set(value, length);
+      length += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(buffer.subarray(0, length)));
+  } catch {
+    return json({ error: "Invalid JSON." }, 400);
+  }
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > MAX_SPEECH_TEXT) {
+    return json({ error: "Speech text must be 1 to 4000 characters." }, 400);
+  }
+
+  try {
+    const audio = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_64`,
+      {
+        method: "POST",
+        headers: {
+          "xi-api-key": env.ELEVENLABS_API_KEY,
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg",
+        },
+        body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
+        redirect: "error",
+        signal: AbortSignal.timeout(12000),
+      }
+    );
+    if (!audio.ok || !audio.body || !audio.headers.get("Content-Type")?.startsWith("audio/")) {
+      console.warn("ElevenLabs speech request failed", audio.status);
+      await audio.body?.cancel();
+      return json({ error: "ElevenLabs speech is unavailable." }, 502);
+    }
+    return new Response(audio.body, {
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return json({ error: "ElevenLabs speech is unavailable." }, 502);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -57,7 +128,12 @@ export default {
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
-        if (url.pathname === "/api/voice") return Response.json({error:"Speech runs locally on your device"},{status:410,headers});
+        if (url.pathname === "/api/voice") {
+          if (request.headers.get("Origin") !== url.origin) {
+            return json({ error: "Origin rejected." }, 403);
+          }
+          return await synthesizeVoice(request, env);
+        }
 
         if (url.pathname === "/api/live-token") {
           if (!env.GEMINI_API_KEY) return Response.json({error:"Gemini secret missing"},{status:503,headers});
