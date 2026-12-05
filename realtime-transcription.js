@@ -7,7 +7,7 @@ export function realtimeTranscription(request, env, url) {
   if (request.headers.get("Origin") !== url.origin) {
     return new Response("Forbidden", { status: 403 });
   }
-  if (!env.GEMINI_API_KEY || !env.DIAGNOSTIC_KEY) {
+  if (!env.ELEVENLABS_API_KEY || !env.DIAGNOSTIC_KEY) {
     return new Response("Live transcription is unavailable", { status: 503 });
   }
 
@@ -39,7 +39,7 @@ export function realtimeTranscription(request, env, url) {
       }
       if (upstream?.readyState === WebSocket.OPEN) {
         try {
-          upstream.send(JSON.stringify({realtimeInput:{audio:{mimeType:"audio/pcm;rate=16000",data:btoa(String.fromCharCode(...new Uint8Array(data)))}}}));
+          upstream.send(JSON.stringify({message_type:"input_audio_chunk",audio_base_64:btoa(String.fromCharCode(...new Uint8Array(data))),sample_rate:16000,commit:false}));
         } catch {
           close(1011, "Live transcription disconnected");
         }
@@ -55,11 +55,11 @@ export function realtimeTranscription(request, env, url) {
     clearTimeout(authTimer);
 
     try {
-      const endpoint="https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-      const response=await fetch(endpoint,{headers:{Upgrade:"websocket","x-goog-api-key":env.GEMINI_API_KEY}});
+      const endpoint="https://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&commit_strategy=vad";
+      const response=await fetch(endpoint,{headers:{Upgrade:"websocket","xi-api-key":env.ELEVENLABS_API_KEY}});
       upstream = response.webSocket;
       if (!upstream) {
-        console.warn("Alfred Gemini could not open a transcription socket");
+        console.warn("Alfred Scribe could not open a transcription socket");
         close(1011, "Live transcription is unavailable");
         return;
       }
@@ -74,18 +74,16 @@ export function realtimeTranscription(request, env, url) {
         try{
           const raw=typeof message==="string"?message:new TextDecoder().decode(message);
           const event=JSON.parse(raw);
-          if(event.setupComplete){browser.send(JSON.stringify({event:"Ready"}));return;}
-          if(event.error){close(1011,"Gemini transcription failed");return;}
-          const c=event.serverContent;
-          if(c?.interimInputTranscription?.text)browser.send(JSON.stringify({event:"Update",text:c.interimInputTranscription.text.slice(0,4000)}));
-          if(c?.inputTranscription?.text)browser.send(JSON.stringify({event:"EndOfTurn",text:c.inputTranscription.text.slice(0,4000)}));
+          if(event.message_type==="session_started")browser.send(JSON.stringify({event:"Ready"}));
+          if(event.message_type==="partial_transcript")browser.send(JSON.stringify({event:"Update",text:event.text||""}));
+          if(event.message_type==="committed_transcript")browser.send(JSON.stringify({event:"EndOfTurn",text:event.text||""}));
+          if(/error|quota_exceeded|auth_error/.test(event.message_type||""))close(1011,"Scribe transcription failed");
         }catch{}
       });
       upstream.addEventListener("close", () => close(1011, "Live transcription disconnected"));
       upstream.addEventListener("error", () => close(1011, "Live transcription disconnected"));
-      upstream.send(JSON.stringify({setup:{model:"models/"+MODEL,generationConfig:{responseModalities:["TEXT"]},inputAudioTranscription:{mode:"verbatim"}}}));
     } catch {
-      console.warn("Alfred Gemini handshake failed");
+      console.warn("Alfred Scribe handshake failed");
       close(1011, "Live transcription is unavailable");
     }
   });
