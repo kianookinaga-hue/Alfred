@@ -857,6 +857,7 @@ remoteJob={id,chunk(pcm){if(finished||epoch!==cloneEpoch)return;parts.push(pcm);
 try{remoteSocket.send(JSON.stringify({type:'speak',id,text:t}))}catch{remoteJob.finish(false)}
 });}
 function speak(t){
+ latestSpeech=t; if(holding)return Promise.resolve(false);
  if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
  const epoch=cloneEpoch;
  const task=speechQueue.then(async()=>{
@@ -1503,11 +1504,11 @@ function openLiveTranscription(id, onReady, onDisconnect) {
       if (!processing) notice("Listening live…");
       return;
     }
-    if (processing || speaking || performance.now() < captureAfter) return;
+    if (performance.now() < captureAfter && !speaking) return;
 
     const text = typeof result.text === "string" ? result.text.trim() : "";
     if (result.event === "EndOfTurn" && text) {
-      submitVoiceTurn(id, async () => text);
+      handleAlfredTranscript(id, text);
     } else if (text && result.event === "Update") {
       notice("Hearing: " + text.slice(-240));
     }
@@ -1574,7 +1575,7 @@ async function startBarge() {
 
     function capture(frame) {
       if (!active || id !== session) return;
-      const blocked = speaking || processing || performance.now() < captureAfter;
+      const blocked = false;
       if (liveReady && !detector.speaking) {
         encode(blocked ? null : frame, frame.length);
         return;
@@ -1586,7 +1587,7 @@ async function startBarge() {
       const utterance = detector.push(frame);
       if (utterance) {
         const audio = wav(utterance, context.sampleRate);
-        submitVoiceTurn(id, signal => transcribeBatch(audio, signal));
+        transcribeBatch(audio).then(text => handleAlfredTranscript(id,text)).catch(()=>{});
       }
     }
 
@@ -1667,6 +1668,20 @@ async function transcribeBatch(audio, signal) {
   return String(result.text || "");
 }
 
+let heldSpeech = "", latestSpeech = "", holding = false;
+function handleAlfredTranscript(id,text) {
+ if(!active || id!==session || !text.trim())return;
+ const q=text.toLowerCase().replace(/[^a-z ]/g,"").trim();
+ if(/^(hold on|wait|stop)( alfred)?$/.test(q)){
+ heldSpeech=latestSpeech;holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;notice("Waiting for you…");return;
+ }
+ if(holding){
+ if(/^(okay|ok|please)?\s*continue( alfred)?$/.test(q)){holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");}
+ return;
+ }
+ if(processing||speaking){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
+ submitVoiceTurn(id,async()=>text);
+}
 async function submitVoiceTurn(id, readTranscript) {
   if (!active || processing || id !== session) return;
   processing = true;
@@ -1715,7 +1730,7 @@ async function submitVoiceTurn(id, readTranscript) {
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
-function stop(){transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
+function stop(){holding=false;heldSpeech="";transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
 el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
