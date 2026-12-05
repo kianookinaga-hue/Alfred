@@ -1487,7 +1487,7 @@ function openLiveTranscription(id, onReady, onDisconnect) {
 
   const readyTimer = setTimeout(() => {
     if (socket.readyState < WebSocket.CLOSING) socket.close();
-  }, 4000);
+  }, 12000);
   const accessKey = getAccessKey();
   socket.onopen = () => socket.send(accessKey);
   socket.onmessage = ({ data }) => {
@@ -1558,7 +1558,7 @@ async function startBarge() {
         reconnects = 0;
       }, code => {
         liveReady = false;
-        if (!processing) notice("Listening with backup transcription…");
+        if (!processing) notice("Reconnecting live transcription…");
         if (code !== 1008 && reconnects < 2) {
           transcriptionReconnect = setTimeout(connect, 250 * ++reconnects);
         }
@@ -1567,7 +1567,7 @@ async function startBarge() {
     connect();
     const encode = createMicEncoder(context.sampleRate, bytes => {
       if (socket?.readyState !== WebSocket.OPEN) return;
-      if (socket.bufferedAmount > 16000) {
+      if (socket.bufferedAmount > 128000) {
         socket.close();
         return;
       }
@@ -1587,7 +1587,7 @@ async function startBarge() {
         detector.reset();
         return;
       }
-      const utterance = detector.push(frame);
+      const utterance = null; // Keep Scribe as the sole transcription provider.
       if (utterance) {
         const audio = wav(utterance, context.sampleRate);
         if(batchPending)return;
