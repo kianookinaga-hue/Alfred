@@ -673,8 +673,8 @@ function cancelClone() {
 }
 let remoteSocket,remoteJob=null,remoteRole=null,remoteRetry=null;
 const voiceParams = new URLSearchParams(location.search);
-const speechCoreMode = voiceParams.get("speechcore") === "1";
-function currentVoiceProvider() { return speechCoreMode ? "local" : "elevenlabs"; }
+const speechCoreMode = false;
+function currentVoiceProvider() { return "elevenlabs"; }
 const remoteMode = () => currentVoiceProvider() === "remote";
 const useElevenLabs = () => currentVoiceProvider() === "elevenlabs";
 const voiceNames = { elevenlabs: "ElevenLabs", local: "Original voice", remote: "Speech Core" };
@@ -1750,7 +1750,7 @@ el("test-voice").onclick = async () => {
   }
 };
 </script><script>
-if(new URLSearchParams(location.search).get('speechcore')==='1'){
+if(speechCoreMode){
  const panel=document.createElement('section');panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#000;color:#ddd;padding:24px;font:16px monospace;overflow:auto';
  panel.innerHTML='<h2>OKINAGA-YEE // SPEECH CORE</h2><p id="sc-status">STANDBY</p><button id="sc-start">INITIALIZE VOICE MODEL</button> <button id="sc-test" disabled>TEST VOICE</button><p><label><input type="checkbox" id="sc-monitor"> Play audio on this phone</label></p><p>Keep this page active on the iPhone 17 Pro.</p><p>Secure speech relay.</p>';
  document.body.append(panel);const progress=document.createElement('p');progress.style.cssText='color:#9ca9b5;font-size:13px';panel.append(progress);new MutationObserver(()=>{progress.textContent=voiceStatus.textContent}).observe(voiceStatus,{childList:true,subtree:true,characterData:true});panel.querySelectorAll('button').forEach(b=>{b.style.cssText='background:#151a20;color:#eee;border:1px solid #65717c;border-radius:6px;padding:14px;margin:6px 0;display:block;width:100%;font:inherit';});const status=panel.querySelector('#sc-status'),start=panel.querySelector('#sc-start'),test=panel.querySelector('#sc-test');
