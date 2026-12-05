@@ -1530,7 +1530,7 @@ async function startBarge() {
     const resumed = context.resume();
     resumed.catch(() => {});
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 },
     });
     if (!active || id !== session) {
       stream.getTracks().forEach(track => track.stop());
@@ -1578,6 +1578,7 @@ async function startBarge() {
     function capture(frame) {
       if (!active || id !== session) return;
       const blocked = false;
+      if(speaking)lastPlaybackFrame=performance.now();
       if (liveReady) {
         detector.reset();
         encode(frame, frame.length);
@@ -1676,13 +1677,16 @@ async function transcribeBatch(audio, signal) {
 
 let heldSpeech = "", latestSpeech = "", holding = false;
 let lastTranscript = "", lastTranscriptAt = 0;
+let lastPlaybackFrame=-Infinity;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
  const q=text.toLowerCase().replace(/[^a-z ]/g,"").trim();
  if(!q && !text.trim())return;
  if(q===lastTranscript && performance.now()-lastTranscriptAt<1200)return;
  lastTranscript=q;lastTranscriptAt=performance.now();
- if(speaking && q.length>24 && q===latestSpeech.toLowerCase().replace(/[^a-z ]/g,"").trim())return;
+ if(!q)return;
+ if(speaking && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
+ if(performance.now()-lastPlaybackFrame<350 && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
  if(/^(hold on|wait|stop)( alfred)?$/.test(q)){
  heldSpeech=(speaking||processing)?latestSpeech:"";holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;notice("Waiting for you…");return;
  }
