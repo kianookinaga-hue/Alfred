@@ -3,17 +3,8 @@ const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export async function runConversation(env, workersModel, options) {
   const key = env.GEMINI_API_KEY?.trim();
-  if (key) {
-    try {
-      return await geminiConversation(key, options);
-    } catch (error) {
-      console.warn(`Alfred Gemini fallback: ${Number.isInteger(error.cause) ? "http_" + error.cause : "request_failed"}`);
-      if (!env.AI) throw error;
-    }
-  }
-
-  const result = await env.AI.run(workersModel, options);
-  return options.stream ? result : { ...result, model: workersModel };
+  if (!key) throw new Error("Gemini API key missing");
+  return geminiConversation(key, options);
 }
 
 function replyText(candidate) {
