@@ -779,9 +779,17 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const state=await status();
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null});
   }
+  if(action==="note-create") {
+    if(typeof body.content!=="string"||!body.content.trim()||body.content.length>10000)return json({error:"Invalid note"},400);
+    const key="alfred-cloud-notes-v1";const rows=await env.MEMORY.get(key,"json")||[];
+    if(rows.length>=100)return json({error:"Cloud notes full"},409);
+    const note={id:crypto.randomUUID(),title:body.content.trim().slice(0,80),content:body.content.trim(),modified:now};
+    await env.MEMORY.put(key,JSON.stringify([...rows,note]));return json({note});
+  }
   if(action==="notes") {
     const rows=await env.MEMORY.get(BAT_KEYS.notes,"json");
-    return json({notes:Array.isArray(rows)?rows:[]});
+    const cloud=await env.MEMORY.get("alfred-cloud-notes-v1","json")||[];
+    return json({notes:[...cloud,...(Array.isArray(rows)?rows:[])],source:"persistent storage"});
   }
   if(action==="files") {
     const rows=await env.MEMORY.get(BAT_KEYS.files,"json");
@@ -791,7 +799,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     if(typeof body.app!=="string"||!BAT_APPS.has(body.app))return json({error:"Unsupported application."},400);
     const state=await status();
     const online=Boolean(state&&now-state.updated<45000);
-    if(!online)return json({queued:false,online:false,error:"Batcomputer must be open to launch applications."},409);
+    if(!online)return json({queued:false,online:false,error:"The desktop display is offline. Shared organizer and saved notes remain available."},409);
     const rows=await env.MEMORY.get(BAT_KEYS.queue,"json");
     const pending=(Array.isArray(rows)?rows:[]).filter(x=>now-x.created<120000).slice(-12);
     const command={id:crypto.randomUUID(),app:body.app,created:now};
