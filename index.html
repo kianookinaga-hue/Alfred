@@ -1712,7 +1712,7 @@ async function submitVoiceTurn(id, readTranscript) {
     notice("Heard: " + heard);
 
     let lastSpeech;
-    const reply = await (batCommand(heard) || brain.respond(heard, phrase => {
+    const direct=batCommand(heard); let intent=null; if(!direct){try{const r=await fetch("/api/intent",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+getAccessKey()},body:JSON.stringify({text:heard}),signal:controller.signal});if(r.ok)intent=await r.json()}catch{}} if(!isCurrent())return; const reply = await (direct || (intent?.handled?Promise.resolve(intent.reply):null) || brain.respond(heard, phrase => {
       if (!isCurrent()) return;
       el("waveform").classList.add("speaking");
       lastSpeech = speak(phrase);
