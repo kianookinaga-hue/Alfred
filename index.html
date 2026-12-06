@@ -1561,9 +1561,9 @@ async function startBarge() {
       }, code => {
         liveReady = false;
         if (!processing) notice("Reconnecting live transcription…");
-        if (code !== 1008 && reconnects < 2) {
-          transcriptionReconnect = setTimeout(connect, 250 * ++reconnects);
-        }
+        if (code !== 1008 && active && id === session) {
+          transcriptionReconnect = setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(reconnects++, 4)));
+        } else if(code === 1008) { notice("Microphone authentication failed. Restart the voice session."); }
       });
     }
     const encode = createMicEncoder(context.sampleRate, bytes => {
@@ -1591,7 +1591,7 @@ async function startBarge() {
         return;
       }
       preReady.push(frame.slice());
-      while(preReady.length>Math.ceil(context.sampleRate*0.5/CAPTURE_FRAME_SIZE))preReady.shift();
+      while(preReady.length>Math.ceil(context.sampleRate*2/CAPTURE_FRAME_SIZE))preReady.shift();
       const utterance = null; // Keep Scribe as the sole transcription provider.
       if (utterance) {
         const audio = wav(utterance, context.sampleRate);
