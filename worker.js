@@ -789,11 +789,11 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   if(action==="notes") {
     const rows=await env.MEMORY.get(BAT_KEYS.notes,"json");
     const cloud=await env.MEMORY.get("alfred-cloud-notes-v1","json")||[];
-    return json({notes:[...cloud,...(Array.isArray(rows)?rows:[])],source:"persistent storage"});
+    const state=await status();return json({notes:[...cloud,...(Array.isArray(rows)?rows:[])],source:"persistent storage",lastSync:state?.updated||null,synced:Array.isArray(rows)});
   }
   if(action==="files") {
     const rows=await env.MEMORY.get(BAT_KEYS.files,"json");
-    return json({files:Array.isArray(rows)?rows:[]});
+    const state=await status();return json({files:Array.isArray(rows)?rows:[],lastSync:state?.updated||null,synced:Array.isArray(rows)});
   }
   if(action==="open") {
     if(typeof body.app!=="string"||!BAT_APPS.has(body.app))return json({error:"Unsupported application."},400);
@@ -912,7 +912,7 @@ async function resolveIntent(request,env){
  if(name==="review_duties"){const d=await reviewDuties(env);out={reviewed:true,pending:d.pendingCount,due:d.due.length,conflicts:d.conflicts.length,desktopOnline:d.desktopOnline};}
  else if(name==="list_organizer"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];out={entries:rows.filter(x=>!x.done).slice(0,20)};}
  else if(name==="add_entry"){const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"add",entry:args})}),env);out=await res.json();}
- else if(["desktop_status","list_notes","list_files","open_app"].includes(name)){const action={desktop_status:"status",list_notes:"notes",list_files:"files",open_app:"open"}[name];if(action==="open"&&!["files","browser","notes","media","monitor","settings","wayne","alfred"].includes(args.app))throw Error("Unsupported app");const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action,app:args.app})}),env);out=await res.json();if(action==="notes")out={notes:(out.notes||[]).slice(0,20).map(x=>({title:x.title}))};if(action==="files")out={files:(out.files||[]).slice(0,20).map(x=>({name:x.name}))};}
+ else if(["desktop_status","list_notes","list_files","open_app"].includes(name)){const action={desktop_status:"status",list_notes:"notes",list_files:"files",open_app:"open"}[name];if(action==="open"&&!["files","browser","notes","media","monitor","settings","wayne","alfred"].includes(args.app))throw Error("Unsupported app");const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action,app:args.app})}),env);out=await res.json();if(action==="notes")out={...out,notes:(out.notes||[]).slice(0,20).map(x=>({title:x.title})),...(!out.synced&&!out.notes?.length?{error:"No desktop note snapshot has been received yet."}:{})};if(action==="files")out={...out,files:(out.files||[]).slice(0,20).map(x=>({name:x.name})),...(!out.synced?{error:"No desktop file snapshot has been received yet."}:{})};}
  }catch{out={error:"Tool execution failed"};}}
  const spokenTime=t=>{if(!t)return "";const m=/^(\d{2}):(\d{2})$/.exec(t);if(!m)return "";const h=Number(m[1]);return (h%12||12)+":"+m[2]+" "+(h<12?"AM":"PM");};
  let spoken;
