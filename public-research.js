@@ -1,6 +1,7 @@
 // Bounded public research. No arbitrary URL fetching or access to personal memory.
 const MODEL="@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 const TTL=600;
+let tavilyCooldownUntil=0;
 const clean=(value,max=500)=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,max):"";
 const unsafe=/\b(?:doxx?|stalk|track (?:someone|a person)|home address|private address|phone number of|password|api key|access token|bypass (?:security|alarm|login)|evade detection|how to steal|how to kill|build (?:a )?(?:weapon|bomb)|attack plan)\b/i;
 export function safeSource(row){
@@ -26,15 +27,19 @@ export async function screenPublicQuery(env,raw){
   }catch{return null;}
 }
 async function getJSON(url,init={},fetcher=fetch){
-  const r=await fetcher(url,{...init,redirect:"error",signal:AbortSignal.timeout(6500)});
-  if(!r.ok)throw Error("Public source HTTP "+r.status);
+  const r=await fetcher(url,{...init,redirect:"manual",signal:AbortSignal.timeout(6500)});
+  if(!r.ok){const e=Error("Public source HTTP "+r.status);e.status=r.status;e.retryAfter=r.headers?.get?.("Retry-After");throw e;}
   return r.json();
 }
 export async function fetchPublicSources(env,topic,fetcher=fetch){
   const {kind,query}=topic;
   if(kind==="weather"){
-    const d=await getJSON("https://api.weather.gov/gridpoints/HFO/154,145/forecast",{headers:{"User-Agent":"Alfred personal research assistant","Accept":"application/geo+json"}},fetcher);
-    return {provider:"National Weather Service",sources:(d.properties?.periods||[]).slice(0,4).map(p=>({title:"NWS Honolulu forecast: "+p.name,url:"https://api.weather.gov/gridpoints/HFO/154,145/forecast",content:[p.startTime,p.temperature+" "+p.temperatureUnit,p.shortForecast,p.detailedForecast].join(" | ")}))};
+    const headers={"User-Agent":"Alfred personal research assistant","Accept":"application/geo+json"};
+    const p=await getJSON("https://api.weather.gov/points/21.3069,-157.8583",{headers},fetcher);
+    const url=new URL(p.properties?.forecast);
+    if(url.origin!=="https://api.weather.gov"||!/^\/gridpoints\/HFO\/\d+,\d+\/forecast$/.test(url.pathname)||url.search||url.hash)throw Error("Unexpected forecast endpoint");
+    const d=await getJSON(url.href,{headers},fetcher);
+    return {provider:"National Weather Service",sources:(d.properties?.periods||[]).slice(0,4).map(p=>({title:"NWS Honolulu forecast: "+p.name,url:url.href,content:[p.startTime,p.temperature+" "+p.temperatureUnit,p.shortForecast,p.detailedForecast].join(" | ")}))};
   }
   if(kind==="nasa"){
     const d=await getJSON("https://images-api.nasa.gov/search?media_type=image&q="+encodeURIComponent(query),{},fetcher);
@@ -44,9 +49,17 @@ export async function fetchPublicSources(env,topic,fetcher=fetch){
     const d=await getJSON("https://api.crossref.org/works?rows=5&select=DOI,title,container-title,published&query.bibliographic="+encodeURIComponent(query),{headers:{"User-Agent":"Alfred personal research assistant"}},fetcher);
     return {provider:"Crossref bibliography (metadata only)",sources:(d.message?.items||[]).map(x=>({title:x.title?.[0],url:"https://doi.org/"+x.DOI,content:"Bibliographic metadata only. Journal: "+(x["container-title"]?.[0]||"unknown")+". Published: "+(x.published?.["date-parts"]?.[0]?.join("-")||"unknown")+". Title: "+(x.title?.[0]||"")}))};
   }
-  if(kind==="general"&&env.TAVILY_API_KEY){
-    const d=await getJSON("https://api.tavily.com/search",{method:"POST",headers:{Authorization:"Bearer "+env.TAVILY_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",auto_parameters:false,max_results:4,include_answer:false,include_raw_content:false,include_images:false})},fetcher);
-    return {provider:"Tavily",sources:(d.results||[]).map(x=>({title:x.title,url:x.url,content:x.content}))};
+  if(kind==="general"&&env.TAVILY_API_KEY&&Date.now()>=tavilyCooldownUntil){
+    try{
+      const d=await getJSON("https://api.tavily.com/search",{method:"POST",headers:{Authorization:"Bearer "+env.TAVILY_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",auto_parameters:false,max_results:4,include_answer:false,include_raw_content:false,include_images:false})},fetcher);
+      return {provider:"Tavily",sources:(d.results||[]).map(x=>({title:x.title,url:x.url,content:x.content}))};
+    }catch(e){
+      if(e.status===429||e.status===432||e.status===433){
+        const seconds=Number(e.retryAfter);
+        tavilyCooldownUntil=Date.now()+(Number.isFinite(seconds)&&seconds>0?Math.min(86400000,Math.max(60000,seconds*1000)):300000);
+      }
+      throw e;
+    }
   }
   return null;
 }
