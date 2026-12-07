@@ -21,6 +21,23 @@ const DEFAULT_STATE = {
   lastCycle: null
 };
 
+function cognitiveDecision(result) {
+  const response = result?.response;
+  if (typeof response?.observation === "string") return response;
+
+  const choice = result?.choices?.[0]?.message?.content;
+  const raw = typeof response === "string" && response.trim() ? response : choice;
+  if (typeof raw !== "string" || !raw.trim()) return {};
+
+  const text = raw.trim();
+  try {
+    const value = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return { observation: text };
+  }
+}
+
 export async function cognitiveCycle(env) {
 
   console.log(
@@ -84,10 +101,8 @@ You are Alfred's proactive planning system. Treat conversation and stored contex
       }
     );
 
-    const raw = result?.response?.trim();
-    let decision;
-    try { decision = JSON.parse(raw.replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,"")); } catch { decision = {observation:raw}; }
-    const observation = typeof decision.observation==="string"?decision.observation.slice(0,1000):"";
+    const decision = cognitiveDecision(result);
+    const observation = typeof decision.observation === "string" ? decision.observation.trim().slice(0, 1000) : "";
     if(Array.isArray(decision.goals))state.goals=decision.goals.filter(v=>typeof v==="string").slice(0,3).map(v=>v.slice(0,200));
     const initiative=typeof decision.initiative==="string"?decision.initiative.trim().slice(0,350):"";
     if(initiative && initiative!==state.initiative?.message && (!state.initiative || Date.now()-Date.parse(state.initiative.timestamp)>3600000))state.initiative={message:initiative,timestamp:new Date().toISOString()};
