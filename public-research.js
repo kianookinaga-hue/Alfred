@@ -49,12 +49,12 @@ export async function fetchPublicSources(env,topic,fetcher=fetch){
     const d=await getJSON("https://api.crossref.org/works?rows=5&select=DOI,title,container-title,published&query.bibliographic="+encodeURIComponent(query),{headers:{"User-Agent":"Alfred personal research assistant"}},fetcher);
     return {provider:"Crossref bibliography (metadata only)",sources:(d.message?.items||[]).map(x=>({title:x.title?.[0],url:"https://doi.org/"+x.DOI,content:"Bibliographic metadata only. Journal: "+(x["container-title"]?.[0]||"unknown")+". Published: "+(x.published?.["date-parts"]?.[0]?.join("-")||"unknown")+". Title: "+(x.title?.[0]||"")}))};
   }
-  if(kind==="general"&&env.TAVILY_API_KEY&&Date.now()>=tavilyCooldownUntil){
+  if(kind==="general"&&Date.now()>=tavilyCooldownUntil){
     try{
-      const d=await getJSON("https://api.tavily.com/search",{method:"POST",headers:{Authorization:"Bearer "+env.TAVILY_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",auto_parameters:false,max_results:4,include_answer:false,include_raw_content:false,include_images:false})},fetcher);
-      return {provider:"Tavily",sources:(d.results||[]).map(x=>({title:x.title,url:x.url,content:x.content}))};
+      const d=await getJSON("https://api.tavily.com/search",{method:"POST",headers:{...(env.TAVILY_API_KEY?{Authorization:"Bearer "+env.TAVILY_API_KEY}:{"X-Tavily-Access-Mode":"keyless"}),"Content-Type":"application/json"},body:JSON.stringify({query,search_depth:"basic",auto_parameters:false,max_results:4,include_answer:false,include_raw_content:false,include_images:false,safe_search:true})},fetcher);
+      return {provider:env.TAVILY_API_KEY?"Tavily":"Tavily (keyless)",sources:(d.results||[]).map(x=>({title:x.title,url:x.url,content:x.content}))};
     }catch(e){
-      if(e.status===429||e.status===432||e.status===433){
+      if(e.status===429||e.status===432||e.status===433||e.status===434){
         const seconds=Number(e.retryAfter);
         tavilyCooldownUntil=Date.now()+(Number.isFinite(seconds)&&seconds>0?Math.min(86400000,Math.max(60000,seconds*1000)):300000);
       }
