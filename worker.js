@@ -777,6 +777,14 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   const action = body?.action;
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if (action === "engineering-report" && trustedDesktop) {
+    const [diagnostics, repair, optimization] = await Promise.all([
+      env.MEMORY.get("engineering:last-report", "json"),
+      env.MEMORY.get("engineering:repair-plan", "json"),
+      env.MEMORY.get("engineering:optimization-report", "json")
+    ]);
+    return json({ diagnostics, repair, optimization });
+  }
   if(action==="status") {
     const state=await status();
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null});
