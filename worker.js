@@ -157,6 +157,31 @@ export default {
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/intent") return resolveIntent(request,env);
         if(url.pathname === "/api/duties") return json(await reviewDuties(env));
+        if (url.pathname === "/api/mobile-tools") {
+          if (request.headers.get("Origin") !== url.origin) return json({error:"Origin rejected."},403);
+          if (!env.MEMORY) return json({error:"Shared storage unavailable."},503);
+          const raw = await request.text();
+          if (raw.length > 20000) return json({error:"Request too large."},413);
+          let body; try { body=JSON.parse(raw); } catch { return json({error:"Invalid JSON."},400); }
+          if (!body || typeof body !== "object") return json({error:"Invalid request."},400);
+          if (body.action === "engineering-report") {
+            const [diagnostics,repair,optimization,readiness]=await Promise.all([
+              env.MEMORY.get("engineering:last-report","json"),env.MEMORY.get("engineering:repair-plan","json"),
+              env.MEMORY.get("engineering:optimization-report","json"),env.MEMORY.get("engineering:readiness","json")
+            ]);
+            return json({diagnostics,repair,optimization,readiness,version:env.CF_VERSION_METADATA?.id||null});
+          }
+          if (body.action === "research-report") {
+            const {status=200,...result}=await researchReport(env,body.topic); return json(result,status);
+          }
+          if (["recurring-list","recurring-create","recurring-remove"].includes(body.action)) {
+            const {status=200,...result}=await recurringReportRequest(env.MEMORY,body); return json(result,status);
+          }
+          if (["journal-list","journal-add"].includes(body.action)) {
+            return batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:body.action,query:body.query,content:body.content})}),env,false);
+          }
+          return json({error:"Unsupported mobile operation."},400);
+        }
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
