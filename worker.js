@@ -891,6 +891,7 @@ async function resolveIntent(request,env){
  {name:"desktop_status",description:"Check Batcomputer connectivity"},
  {name:"list_organizer",description:"Read pending calendar and tasks"},
  {name:"list_notes",description:"List synced personal note titles"},
+ {name:"read_note",description:"Read a specific personal note explicitly requested by exact title",parameters:{type:"OBJECT",properties:{title:str},required:["title"]}},
  {name:"list_files",description:"List synced personal file names"},
  {name:"create_note",description:"Save an explicitly requested personal note in shared cloud notes",parameters:{type:"OBJECT",properties:{content:str},required:["content"]}},
  {name:"complete_task",description:"Complete an explicitly requested task by its exact title",parameters:{type:"OBJECT",properties:{title:str},required:["title"]}},
@@ -913,6 +914,7 @@ async function resolveIntent(request,env){
  if(used<4){used++;try{
  if(name==="review_duties"){const d=await reviewDuties(env);out={reviewed:true,pending:d.pendingCount,due:d.due.length,conflicts:d.conflicts.length,desktopOnline:d.desktopOnline};}
  else if(name==="list_organizer"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];out={entries:rows.filter(x=>!x.done).slice(0,20)};}
+ else if(name==="read_note"){const cloud=await env.MEMORY.get("alfred-cloud-notes-v1","json")||[];const local=await env.MEMORY.get(BAT_KEYS.notes,"json")||[];const matches=[...cloud,...local].filter(x=>String(x.title).toLowerCase()===String(args.title||"").trim().toLowerCase());out=matches.length===1?{content:String(matches[0].content).slice(0,10000)}:{error:"Note not uniquely identified."};}
  else if(name==="create_note"){const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:"note-create",content:args.content})}),env);out=await res.json();}
  else if(name==="complete_task"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];const matches=rows.filter(x=>x.kind==="task"&&!x.done&&x.title.toLowerCase()===String(args.title||"").trim().toLowerCase());if(matches.length!==1)out={error:"Task not uniquely identified."};else{const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"complete",id:matches[0].id})}),env);out=await res.json();}}
  else if(name==="add_entry"){const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"add",entry:args})}),env);out=await res.json();}
@@ -921,10 +923,11 @@ async function resolveIntent(request,env){
  const spokenTime=t=>{if(!t)return "";const m=/^(\d{2}):(\d{2})$/.exec(t);if(!m)return "";const h=Number(m[1]);return (h%12||12)+":"+m[2]+" "+(h<12?"AM":"PM");};
  let spoken;
  if(out.error)spoken=String(out.error);
- else if(name==="desktop_status")spoken=out.online?"The desktop is connected.":"The desktop is offline, but shared data remains available.";
+ else if(name==="desktop_status")spoken=out.online?"The desktop is connected. Open applications: "+(out.openApps||[]).join(", ")+".":"The desktop is offline, but shared data remains available.";
  else if(name==="review_duties")spoken=(out.pending?out.pending+" pending entries":"No pending entries")+(out.due?", "+out.due+" due":"")+(out.conflicts?", "+out.conflicts+" scheduling conflicts":"")+".";
  else if(name==="list_organizer")spoken=(out.entries||[]).map(x=>x.title+(x.date?" on "+x.date:"")+(x.time?" at "+spokenTime(x.time):"")).join("; ")||"Nothing pending.";
  else if(name==="add_entry")spoken=out.entry?"Saved "+out.entry.title+(out.entry.time?" at "+spokenTime(out.entry.time):"")+".":"The entry was not confirmed.";
+ else if(name==="read_note")spoken=out.content||"Note is empty.";
  else if(name==="create_note")spoken=out.note?"Saved your shared note.":"Note creation not confirmed.";
  else if(name==="complete_task")spoken=out.ok?"Task marked complete.":"Task completion not confirmed.";
  else if(name==="list_notes")spoken=(out.notes||[]).map(x=>x.title).join("; ")||"No saved notes.";
