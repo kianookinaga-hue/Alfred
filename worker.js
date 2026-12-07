@@ -1,3 +1,4 @@
+import { researchReport } from "./research-report.js";
 export { JournalStore } from "./journal-store.js";
 import { sharedLibrary } from "./shared-library.js";
 import { recurringReportRequest, runRecurringReports } from "./recurring-reports.js";
@@ -783,6 +784,10 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   const action = body?.action;
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if (trustedDesktop && action === "research-report") {
+    const { status = 200, ...result } = await researchReport(env, body.topic);
+    return json(result, status);
+  }
   if (trustedDesktop && ["recurring-list", "recurring-create", "recurring-remove"].includes(action)) {
     const { status = 200, ...result } = await recurringReportRequest(env.MEMORY, body);
     return json(result, status);
