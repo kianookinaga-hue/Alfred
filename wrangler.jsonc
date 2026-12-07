@@ -4,7 +4,7 @@
   "main": "./worker.js",
   "compatibility_date": "2026-12-02",
   "assets": {
-    "directory": "./",
+    "directory": "./.public",
     "binding": "ASSETS",
     "run_worker_first": [
       "/models/*",
@@ -52,7 +52,12 @@
     },
     {
       "tag": "journal-storage-v1",
-      "new_sqlite_classes": ["JournalStore"]
+      "new_sqlite_classes": [
+        "JournalStore"
+      ]
     }
-  ]
+  ],
+  "build": {
+    "command": "npm run check && npm test"
+  }
 }

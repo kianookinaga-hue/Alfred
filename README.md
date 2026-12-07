@@ -1,49 +1,58 @@
-# pocket-voice
+# Alfred
 
-Clone any voice and synthesize speech directly in your browser with ONNX Runtime Web. Zero servers, pure client-side execution.
+Published web app at [Alfred](https://alfred.kianookinaga.workers.dev).
 
-## Run
+Alfred is a Cloudflare Worker with a browser voice interface, authenticated APIs, KV memory, and Durable Objects. Gemini and ElevenLabs features require their configured provider credentials and available quota.
 
-Serve locally over localhost or HTTPS (required for AudioWorklet and microphone access):
+Required deployed secret names are `DIAGNOSTIC_KEY`, `GEMINI_API_KEY`, and `ELEVENLABS_API_KEY`. The existing deployment already has these names configured. Presence does not establish that a key is valid or has remaining quota. `TAVILY_API_KEY` is optional for the research integration that uses it.
 
-```bash
-npx serve .
-# or
-python3 -m http.server 8080
+The root `.assetsignore` explicitly lists browser files. The build copies those files into `.public`. Add new browser assets to that list. Do not include Worker source, tests, dependencies or secret files. Legacy voice studio and inference files remain available.
+
+## Validate a release
+
+Use Node.js 24 and the committed npm lockfile.
+
+```sh
+npm ci
+npm run build
 ```
 
-Open `http://localhost:8080` in your browser.
+The build checks JavaScript syntax, inline scripts, local imports, referenced browser assets and manifests, runs the tests, and packages the Worker without deploying. GitHub Actions runs the same command for pull requests and main.
 
-## How it works
+## Publish
 
-The entire pipeline runs in-browser using WebAssembly and Web Workers:
+The existing Cloudflare Workers Builds integration watches `main` and runs `npx wrangler deploy`. A merge to main starts production deployment. Wrangler now runs the release checks through `build.command` before uploading. Dependencies are pinned in `package-lock.json`.
 
-1. **Voice conditioning**: A short reference audio sample (recorded via mic or uploaded) is passed through Kyutai's Mimi encoder to extract voice embedding latents.
-2. **Flow matching**: Text is tokenized via SentencePiece and conditioned with the voice embeddings. The Flow LM predicts audio latent frames.
-3. **Streaming playback**: Mimi decodes the latent frames into Float32 PCM audio, streamed directly into an `AudioWorklet` ring buffer for low-latency playback.
+For a deployment from an authenticated local checkout, run
 
-Models load on first use from Hugging Face CDN and are cached locally by the browser.
+```sh
+npm ci
+npm run deploy
+```
 
-## Features
+Use the existing Cloudflare account and Worker name. Login through Wrangler if your local machine is not connected. Manage credentials using Cloudflare's secret settings or Wrangler's interactive secret commands. Never commit values or put them in browser code.
 
-- **Zero server inference** — Everything runs in-browser via ONNX Runtime Web. No audio or text ever leaves your machine.
-- **Voice cloning** — Record 5-10 seconds of audio or upload a WAV/MP3 clip to extract voice latents.
-- **Streaming audio** — AudioWorklet ring buffer plays chunks as they generate, keeping TTFB low.
-- **Saved voices** — Cloned voices persist in IndexedDB for reuse across sessions.
-- **Predefined voices** — 20+ built-in voices available out of the box.
-- **Multilingual** — Supports English, German, Italian, Portuguese, and Spanish bundles.
-- **iOS Safari compatible** — Adapts memory usage and execution paths to run smoothly within Mobile Safari limits.
+A local dry run cannot verify provider quota, live audio, phone permissions, or authenticated production requests. After publishing, confirm the Cloudflare build succeeded, open the app, and test the features you need. Do not interpret a passed build as confirmation that a provider subscription is unlimited.
 
-## Deployment
+## Recovery
 
-Fully static with zero build step. Deploy directly to GitHub Pages, Netlify, Vercel, or Hugging Face Spaces (static SDK).
+Cloudflare's Worker deployment history can restore the last known working version. Also revert the faulty Git commit so the next main deployment keeps the correction. Code rollback does not restore KV or Durable Object data.
 
-## Credits
+## Local development
 
-Massive credit to [KevinAHM](https://huggingface.co/KevinAHM) for [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) — the ONNX export, INT8 quantization, Flow LM split, and web inference pipeline that made in-browser execution possible.
+```sh
+npm ci
+npm run dev
+```
 
-Original Pocket TTS architecture and models by [Kyutai](https://kyutai.org) ([pocket-tts](https://github.com/kyutai-labs/pocket-tts)).
+Private local values belong in ignored `.dev.vars` files. The release tests use synthetic credentials and in-memory fixtures. They do not transmit production passcodes or call paid AI or speech providers.
 
-## License
+## Release verification
 
-MIT © [Hemanth.HM](https://h3manth.com)
+The prepared release passed source and asset checks, 7 Node tests, and a Wrangler dry run. The production binding names were inspected without reading secret values. Physical iPhone audio, Bluetooth, and authenticated production flows still require device testing.
+
+This repository publishes a web app. It does not include an Apple App Store or Google Play package.
+
+## Original browser voice code
+
+Legacy voice tooling uses the Kyutai pocket-tts model and KevinAHM pocket-tts-onnx exports. Original pocket-voice browser code is credited to Hemanth.HM, MIT.
