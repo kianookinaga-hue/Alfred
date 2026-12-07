@@ -1,5 +1,10 @@
 const prefix = "shared-library:file:";
 const maxFiles = 20;
+const previewTypes = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif",
+  "audio/mpeg", "audio/wav", "audio/ogg",
+  "video/mp4", "video/webm"
+]);
 const maxBytes = 8 * 1024 * 1024;
 const idPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/;
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -49,7 +54,9 @@ export async function sharedLibrary(request, memory) {
     if ((await listFiles(memory)).length >= maxFiles) return json({ error: "Shared library is full." }, 409);
     const blob = await readFileBytes(request);
     if (!blob || !blob.size) return json({ error: "Choose a nonempty file up to 8 MiB." }, 413);
-    const file = { id: crypto.randomUUID(), name, size: blob.size, created: new Date().toISOString() };
+    const requestedType = request.headers.get("Content-Type")?.split(";")[0].toLowerCase();
+    const type = previewTypes.has(requestedType) ? requestedType : null;
+    const file = { id: crypto.randomUUID(), name, size: blob.size, type, created: new Date().toISOString() };
     await memory.put(prefix + file.id, await blob.arrayBuffer(), { metadata: file });
     return json({ file }, 201);
   }
