@@ -49,10 +49,16 @@ Private local values belong in ignored `.dev.vars` files. The release tests use 
 
 ## Release verification
 
-The prepared release passed source and asset checks, 7 Node tests, and a Wrangler dry run. The production binding names were inspected without reading secret values. Physical iPhone audio, Bluetooth, and authenticated production flows still require device testing.
+The prepared release passed source and asset checks, 17 Node tests, and a Wrangler dry run. The production binding names were inspected without reading secret values. Physical iPhone audio, Bluetooth, and authenticated production flows still require device testing.
 
 This repository publishes a web app. It does not include an Apple App Store or Google Play package.
 
 ## Original browser voice code
 
 Legacy voice tooling uses the Kyutai pocket-tts model and KevinAHM pocket-tts-onnx exports. Original pocket-voice browser code is credited to Hemanth.HM, MIT.
+
+## Response and voice fixes
+
+Ordinary conversation bypasses personal tool selection. Personal commands are routed once and return confirmed execution receipts without an unused second generation. Speech keeps the configured Alfred voice ID and uses Eleven Flash v2.5. The next sentence is prepared during playback, with ordered audio and cancellation of pending requests.
+
+Tests cover interrupted speech, provider errors, truncated stream framing, and microphone stop/restart in a browser with synthetic audio. Provider response time and physical iPhone playback were not measured.

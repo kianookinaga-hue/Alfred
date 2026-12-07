@@ -1,4 +1,18 @@
 const MODEL = "scribe_v2_realtime";
+export function transcriptionFailure(type) {
+ const permanent={
+   auth_error:"ElevenLabs rejected the transcription API key.",
+   quota_exceeded:"ElevenLabs transcription quota has been reached.",
+   unaccepted_terms:"Accept the Scribe terms in your ElevenLabs dashboard.",
+   invalid_request:"ElevenLabs rejected the microphone configuration.",
+   input_error:"The transcription service rejected the audio format.",
+   chunk_size_exceeded:"The transcription audio chunk is too large."
+ };
+ if(permanent[type])return {event:"Error",message:permanent[type],retryable:false};
+ if(["rate_limited","resource_exhausted","queue_overflow","transcriber_error","error","commit_throttled","session_time_limit_exceeded","insufficient_audio_activity"].includes(type))
+   return {event:"Error",message:"Live transcription interrupted. Reconnecting…",retryable:true};
+ return null;
+}
 
 export function realtimeTranscription(request, env, url) {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -77,7 +91,8 @@ export function realtimeTranscription(request, env, url) {
           if(event.message_type==="session_started")browser.send(JSON.stringify({event:"Ready"}));
           if(event.message_type==="partial_transcript")browser.send(JSON.stringify({event:"Update",text:event.text||""}));
           if(event.message_type==="committed_transcript")browser.send(JSON.stringify({event:"EndOfTurn",text:event.text||""}));
-          if(/error|quota_exceeded|auth_error/.test(event.message_type||""))close(1011,"Scribe transcription failed");
+          const failure=transcriptionFailure(event.message_type==="error"&&typeof event.error==="string"?event.error:event.message_type);
+          if(failure){browser.send(JSON.stringify(failure));close(failure.retryable?1011:4001,"Scribe transcription failed");}
         }catch{}
       });
       upstream.addEventListener("close", () => close(1011, "Live transcription disconnected"));
@@ -90,3 +105,4 @@ export function realtimeTranscription(request, env, url) {
 
   return new Response(null, { status: 101, webSocket: client });
 }
+
