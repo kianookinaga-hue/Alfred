@@ -661,6 +661,7 @@ style="display:none">
 
 </main>
 
+<script src="speech-queue.js?v=1"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;cloneContext ||= new A();cloneContext.resume().catch(()=>{});}catch{}}
@@ -679,6 +680,8 @@ let stopDeviceSpeech;
 function cancelClone() {
   cloneEpoch++;
   elevenRequest?.abort();
+  fastSpeechQueue.cancel();
+  speaking=false;
   stopDeviceSpeech?.();
   for (const node of cloneNodes) {
     try { node.stop(); } catch {}
@@ -748,74 +751,53 @@ async function playStreamingSpeech(response, epoch, started) {
         samples.push(decodeSample(value[index], value[index + 1]));
       }
       if (index < value.length) leftover = value[index];
-      if (samples.length >= 1200) playSamples();
+      if (samples.length >= 2880) playSamples();
     }
     playSamples();
     if (epoch === cloneEpoch && !last) throw new Error("Empty audio stream");
     if (last) await last;
     return epoch === cloneEpoch;
   } catch (error) {
-    if (!last) throw error;
-    await last;
-    return false;
+    if (last) await last;
+    throw error;
   } finally {
     reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
 
-async function speakWithElevenLabs(text, epoch) {
-  const controller = new AbortController();
-  elevenRequest = controller;
-  speaking = true;
-  voiceStatus.textContent = "Generating ElevenLabs speech…";
-  const request = async streaming => {
-    const response = await fetch(streaming ? "/api/voice?stream=1" : "/api/voice", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + getAccessKey(),
-      },
-      body: JSON.stringify({ text: text.slice(0, 4000) }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      const detail = await response.json().catch(() => null);
-      const error = new Error(detail?.error || "ElevenLabs unavailable");
-      error.code = detail?.code;
-      throw error;
-    }
-    return response;
-  };
-  const startSpeaking = () => { voiceStatus.textContent = "Speaking with ElevenLabs"; };
-
-  try {
-    let played;
-    try {
-      const response = await request(true);
-      if (epoch !== cloneEpoch) return false;
-      if (response.headers.get("Content-Type") !== "audio/pcm") {
-        await response.body?.cancel();
-        throw new Error("PCM stream unavailable");
-      }
-      played = await playStreamingSpeech(response, epoch, startSpeaking);
-    } catch (error) {
-      if (epoch !== cloneEpoch) return false;
-      if (error.code === "elevenlabs_key_unavailable" || error.code === "elevenlabs_voice_unavailable") throw error;
-      const response = await request(false);
-      const buffer = await cloneContext.decodeAudioData(await response.arrayBuffer());
-      await cloneContext.resume();
-      if (epoch !== cloneEpoch) return false;
-      startSpeaking();
-      await scheduleSpeech(buffer, cloneContext.currentTime);
-      played = epoch === cloneEpoch;
-    }
-    if (played) voiceStatus.textContent = "ElevenLabs voice ready";
-    return played;
-  } finally {
-    if (elevenRequest === controller) elevenRequest = null;
+async function prepareElevenSpeech(text, signal) {
+  const response = await fetch("/api/voice?stream=1", {
+    method:"POST",
+    headers:{"Content-Type":"application/json",Authorization:"Bearer "+getAccessKey()},
+    body:JSON.stringify({text:text.slice(0,4000)}),
+    signal:AbortSignal.any([signal,AbortSignal.timeout(45000)])
+  });
+  if(!response.ok) {
+    if(response.status===401) localStorage.removeItem("alfred-key");
+    const detail=await response.json().catch(()=>null);
+    throw Error(detail?.error || "Voice server returned "+response.status);
   }
+  if(response.headers.get("Content-Type")?.split(";")[0]!=="audio/pcm") {
+    await response.body?.cancel();
+    throw Error("The voice server returned an unsupported audio format.");
+  }
+  return response;
 }
+const fastSpeechQueue = new AlfredSpeechQueue({
+  prepare:prepareElevenSpeech,
+  play:async(response,signal)=>{
+    if(signal.aborted)return false;
+    const epoch=cloneEpoch;
+    speaking=true;
+    try {
+      const played=await playStreamingSpeech(response,epoch,()=>{voiceStatus.textContent="Speaking with ElevenLabs";});
+      if(played)voiceStatus.textContent="ElevenLabs voice ready";
+      return played;
+    } finally {if(epoch===cloneEpoch)speaking=false;}
+  },
+  onError:error=>{voiceStatus.textContent="ElevenLabs: "+error.message;}
+});
 
 function speakWithDeviceVoice(text, epoch) {
   const synth = window.speechSynthesis;
@@ -873,6 +855,11 @@ try{remoteSocket.send(JSON.stringify({type:'speak',id,text:t}))}catch{remoteJob.
 function speak(t){
  latestSpeech=t; if(holding)return Promise.resolve(false);
  if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
+ if(useElevenLabs()) {
+   unlockCloneAudio();
+   if(!speaking)voiceStatus.textContent="Preparing ElevenLabs speech…";
+   return fastSpeechQueue.enqueue(t);
+ }
  const epoch=cloneEpoch;
  const task=speechQueue.then(async()=>{
  if(epoch!==cloneEpoch)return false;
@@ -882,9 +869,7 @@ function speak(t){
    await cloneContext.resume();
    return await remoteSpeak(t,epoch);
  }
- if (useElevenLabs()) {
-   try { return await speakWithElevenLabs(t, epoch); } catch (error) { if (epoch === cloneEpoch) voiceStatus.textContent = "ElevenLabs: " + error.message; return false; }
- }
+
  bootPromise ||= preloadAlfred().catch(e=>{bootPromise=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;throw e});
  await bootPromise;
  if(epoch!==cloneEpoch)return false;
@@ -1289,8 +1274,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
         try {
           while (true) {
             const { value, done } = await reader.read();
-            if (done) break;
-            pending += decoder.decode(value, { stream: true });
+            pending += done ? decoder.decode()+"\n" : decoder.decode(value, { stream: true });
             const lines = pending.split("\n");
             pending = lines.pop();
             for (const raw of lines) {
@@ -1300,8 +1284,11 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
               if (!data || data === "[DONE]") continue;
               let text;
               try {
-                text = JSON.parse(data).response;
-              } catch {
+                const event=JSON.parse(data);
+                if(event.error) throw new Error(event.error);
+                text = event.response;
+              } catch(error) {
+                if(!(error instanceof SyntaxError))throw error;
                 continue;
               }
               if (typeof text !== "string") continue;
@@ -1319,12 +1306,14 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
                 started = true;
               }
             }
+            if(done)break;
           }
 
           if (phrase.trim()) onPhrase(phrase.trim());
           if (!full.trim()) throw new Error("Empty streamed response");
           return full.trim();
         } finally {
+          reader.cancel().catch(()=>{});
           reader.releaseLock();
         }
       }
@@ -1480,6 +1469,7 @@ let turn = 0;
 let captureAfter = 0;
 let transcriptionAbort = null;
 let bargeStream = null;
+let captureContext = null;
 let captureNode = null;
 let captureSource = null;
 let captureMute = null;
@@ -1513,6 +1503,11 @@ function openLiveTranscription(id, onReady, onDisconnect) {
       return;
     }
 
+    if(result.event==="Error") {
+      if(!result.retryable) {stop();notice(result.message || "Live transcription unavailable.");}
+      else notice(result.message || "Reconnecting live transcription…");
+      return;
+    }
     if (result.event === "Ready") {
       clearTimeout(readyTimer);
       onReady(true);
@@ -1541,6 +1536,7 @@ async function startBarge() {
   try {
     const Audio = window.AudioContext || window.webkitAudioContext;
     const context = new Audio({sampleRate:16000});
+    captureContext = context;
     const resumed = context.resume();
     resumed.catch(() => {});
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -1548,6 +1544,7 @@ async function startBarge() {
     });
     if (!active || id !== session) {
       stream.getTracks().forEach(track => track.stop());
+      context.close().catch(()=>{});
       return;
     }
     bargeStream = stream;
@@ -1575,9 +1572,12 @@ async function startBarge() {
       }, code => {
         liveReady = false;
         if (!processing) notice("Reconnecting live transcription…");
-        if (code !== 1008 && active && id === session) {
+        if(reconnects>=4 && active && id===session) {
+          stop();notice("Live transcription could not reconnect. Check your connection and restart the microphone.");return;
+        }
+        if (code !== 1008 && code !== 4001 && active && id === session) {
           transcriptionReconnect = setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(reconnects++, 4)));
-        } else if(code === 1008) { notice("Microphone authentication failed. Restart the voice session."); }
+        } else if(code === 1008 || code === 4001) { stop();notice("Microphone authentication or provider configuration failed. Check your access settings."); }
       });
     }
     const encode = createMicEncoder(context.sampleRate, bytes => {
@@ -1672,6 +1672,8 @@ function stopBarge() {
   captureNode = captureSource = captureMute = null;
   bargeStream?.getTracks().forEach(track => track.stop());
   bargeStream = null;
+  const context=captureContext;captureContext=null;
+  context?.close().catch(()=>{});
 }
 
 async function transcribeBatch(audio, signal) {
@@ -1734,22 +1736,23 @@ async function submitVoiceTurn(id, readTranscript) {
     notice("Heard: " + heard);
 
     let lastSpeech;
-    const direct=batCommand(heard); let intent=null; if(!direct && /\b(batcomputer|calendar|schedule|appointment|tasks?|notes?|files?|organizer|diagnostics|duties|open|launch|remind|system status)\b/i.test(heard)){try{const r=await fetch("/api/intent",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+getAccessKey()},body:JSON.stringify({text:heard}),signal:controller.signal});if(r.ok)intent=await r.json()}catch{}} if(!isCurrent())return; const reply = await (direct || (intent?.handled?Promise.resolve(intent.reply):null) || brain.respond(heard, phrase => {
+    const direct=batCommand(heard); if(!isCurrent())return; const reply = await (direct || brain.respond(heard, phrase => {
       if (!isCurrent()) return;
       el("waveform").classList.add("speaking");
       lastSpeech = speak(phrase);
     }, controller.signal));
     if (!isCurrent()) return;
     if (reply.includes("Diagnostic:")) {
+      cancelClone();
       notice(reply);
       return;
     }
 
     el("waveform").classList.add("speaking");
     const played = await (lastSpeech || speak(reply));
-    if (!played && isCurrent()) notice("Voice playback failed. Try again.");
+    if (!played && isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
-    if (isCurrent()) notice(error.message);
+    if (isCurrent()) {cancelClone();notice(error.message);}
   } finally {
     clearTimeout(timeout);
     if (transcriptionAbort === controller) transcriptionAbort = null;

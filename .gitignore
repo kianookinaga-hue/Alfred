@@ -1,2 +1,11 @@
 lighthouse-report.json
 ai-index.html
+
+
+node_modules/
+.wrangler/
+.release/
+.dev.vars*
+.env*
+!.env.example
+.public/

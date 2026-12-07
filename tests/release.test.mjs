@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+// Node exercises request routing. Wrangler separately validates the real Worker bundle.
+let source=await readFile(new URL("../worker.js",import.meta.url),"utf8");
+source=source.replace('import { WorkerEntrypoint } from "cloudflare:workers";',"class WorkerEntrypoint {}");
+source=source.replace(/(from\s+["'])(\.\/[^"']+)(["'])/g,(_,a,p,b)=>a+new URL("../"+p,import.meta.url).href+b);
+const {default:worker}=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+test("Alfred rejects unauthenticated API calls and unsupported methods",async()=>{
+ assert.equal((await worker.fetch(new Request("https://test.invalid/api/status",{method:"POST"}),{DIAGNOSTIC_KEY:"local-test"})).status,401);
+ assert.equal((await worker.fetch(new Request("https://test.invalid/api/status"),{})).status,405);
+});
+test("Alfred status reads local memory with the test credential",async()=>{
+ const r=await worker.fetch(new Request("https://test.invalid/api/status",{method:"POST",headers:{Authorization:"Bearer local-test"}}),{DIAGNOSTIC_KEY:"local-test",MEMORY:{get:async()=>({cycles:4})}});
+ assert.equal(r.status,200);assert.equal((await r.json()).cycles,4);
+ assert.equal(r.headers.get("Cache-Control"),"no-store");
+});
+test("static assets route to the assets binding",async()=>{
+ const r=await worker.fetch(new Request("https://test.invalid/"),{ASSETS:{fetch:async()=>new Response("Alfred")}});
+ assert.equal(await r.text(),"Alfred");
+});
+test("ordinary non-greeting conversation makes no tool-selection call",async()=>{
+ const original=globalThis.fetch;let networkCalls=0;
+ globalThis.fetch=async()=>{networkCalls++;throw Error("unexpected provider lookup")};
+ try {
+ const r=await worker.fetch(new Request("https://test.invalid/api/alfred",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify({message:"Tell me something encouraging."})}),{DIAGNOSTIC_KEY:"local-test",MEMORY:{get:async()=>null,put:async()=>{}},AI:{run:async()=>({response:"One step at a time."})}});
+ assert.equal(r.status,200);assert.equal((await r.json()).reply,"One step at a time.");assert.equal(networkCalls,0);
+ }finally{globalThis.fetch=original}
+});
+test("personal tools execute once and return receipts without an unused second generation",async()=>{
+ const original=globalThis.fetch;let generations=0;
+ globalThis.fetch=async url=>{
+ if(String(url).includes("models?page"))return Response.json({models:[{name:"models/gemini-3.5-flash-lite",supportedGenerationMethods:["generateContent"]}]});
+ generations++;return Response.json({candidates:[{content:{role:"model",parts:[{functionCall:{name:"list_organizer",args:{}}}]}}]});
+ };
+ try {
+ const r=await worker.fetch(new Request("https://test.invalid/api/intent",{method:"POST",headers:{Authorization:"Bearer local-test"},body:JSON.stringify({text:"Read my schedule"})}),{DIAGNOSTIC_KEY:"local-test",GEMINI_API_KEY:"fake-key",MEMORY:{get:async()=>[]}});
+ assert.equal((await r.json()).handled,true);assert.equal(generations,1);
+ }finally{globalThis.fetch=original}
+});
+test("voice keeps the enrolled voice, uses streaming Flash and exposes quota errors",async()=>{
+ const original=globalThis.fetch;let url,body;
+ globalThis.fetch=async(u,o)=>{url=String(u);body=JSON.parse(o.body);return new Response("",{status:429})};
+ try {
+ const r=await worker.fetch(new Request("https://test.invalid/api/voice?stream=1",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test","Content-Type":"application/json"},body:JSON.stringify({text:"Testing"})}),{DIAGNOSTIC_KEY:"local-test",ELEVENLABS_API_KEY:"sk_test"});
+ assert.match(url,/uGzSA2XukMgWDH5aedwx\/stream/);assert.equal(body.model_id,"eleven_flash_v2_5");
+ assert.equal(r.status,429);assert.equal((await r.json()).code,"elevenlabs_rate_limited");
+ }finally{globalThis.fetch=original}
+});

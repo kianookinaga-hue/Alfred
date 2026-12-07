@@ -1,3 +1,4 @@
+import { translateGeminiStream } from "./gemini-stream.js";
 import { screenPublicQuery, independentResearch } from "./public-research.js";
 export function isWebQuery(text) {
   const q=String(text||"").trim();
@@ -109,5 +110,5 @@ async function runGemini(env, options, search){
  if(!r.ok){if(r.status===404)expires=0;if(r.status===429)conversationCooldownUntil=Date.now()+quotaDelay(r);throw Error("Gemini HTTP "+r.status);}
  const extract=x=>(x.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
  if(!stream||search){const x=await r.json();const grounding=x.candidates?.[0]?.groundingMetadata||null;const chunks=(grounding?.groundingChunks||[]).filter(c=>{try{const u=new URL(c.web?.uri);return u.protocol==="https:"&&!u.username&&!u.password&&typeof c.web?.title==="string"&&c.web.title.trim();}catch{return false;}});let reply=extract(x);if(search){if(chunks.length&&reply.trim()){const names=[...new Set(chunks.map(c=>c.web.title))].slice(0,4);if(names.length)reply+="\nSources: "+names.join(", ")+ ".";}else reply="Gemini responded but returned no verified web sources. I cannot confirm current information for this request."}if(!stream)return {response:reply,model:search?searchModel:cachedModel,grounding:search?(chunks.length&&extract(x).trim()?{...grounding,groundingChunks:chunks}:null):grounding};return new ReadableStream({start(c){const e=new TextEncoder();c.enqueue(e.encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});}
- let pending="";return r.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream({transform(chunk,c){pending+=chunk;const lines=pending.split("\n");pending=lines.pop();for(const l of lines){if(!l.startsWith("data:"))continue;const v=l.slice(5).trim();if(!v||v==="[DONE]")continue;const t=extract(JSON.parse(v));if(t)c.enqueue("data: "+JSON.stringify({response:t})+"\n\n");}},flush(c){c.enqueue("data: [DONE]\n\n");}})).pipeThrough(new TextEncoderStream());
+ return translateGeminiStream(r.body);
 }
