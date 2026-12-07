@@ -1,4 +1,5 @@
 import { researchReport } from "./research-report.js";
+import { readPublicPage, deepResearch, researchStatus } from "./research-workspace.js";
 export { JournalStore } from "./journal-store.js";
 import { sharedLibrary } from "./shared-library.js";
 import { recurringReportRequest, runRecurringReports } from "./recurring-reports.js";
@@ -170,6 +171,11 @@ export default {
               env.MEMORY.get("engineering:optimization-report","json"),env.MEMORY.get("engineering:readiness","json")
             ]);
             return json({diagnostics,repair,optimization,readiness,version:env.CF_VERSION_METADATA?.id||null});
+          }
+          if (body.action === "research-status") return json(researchStatus(env));
+          if (body.action === "read-public-page" || body.action === "deep-research") {
+            const {status=200,...result}=await (body.action==="read-public-page"?readPublicPage(env,body):deepResearch(env,body));
+            return json(result,status);
           }
           if (body.action === "research-report") {
             const {status=200,...result}=await researchReport(env,body.topic); return json(result,status);
@@ -816,6 +822,11 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     if ((organizer !== null && organizer !== undefined && !Array.isArray(organizer)) ||
         (cloudNotes !== null && cloudNotes !== undefined && !Array.isArray(cloudNotes))) return json({error:"Workspace data has an unsupported format."},503);
     return json({version:1,kind:"shared-workspace",exportedAt:new Date().toISOString(),organizer:organizer||[],cloudNotes:cloudNotes||[]});
+  }
+  if (trustedDesktop && action === "research-status") return json(researchStatus(env));
+  if (trustedDesktop && (action === "read-public-page" || action === "deep-research")) {
+    const {status=200,...result}=await (action==="read-public-page"?readPublicPage(env,body):deepResearch(env,body));
+    return json(result,status);
   }
   if (trustedDesktop && action === "research-report") {
     const { status = 200, ...result } = await researchReport(env, body.topic);

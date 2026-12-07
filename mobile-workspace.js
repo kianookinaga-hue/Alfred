@@ -43,8 +43,21 @@
       const jobs=async()=>{const d=await mobile({action:"recurring-list"});return list(d.jobs||[],(li,j)=>{li.textContent=j.label+" · "+j.frequency+(j.latest?" · Last report "+fmt(j.latest.at)+": "+j.latest.pendingCount+" pending, "+j.latest.dueCount+" due":" · Awaiting scheduled run");li.append(" ",button("Remove",()=>{if(confirm("Remove this recurring report?"))run(async()=>{await mobile({action:"recurring-remove",id:j.id});return jobs();});}));});};
       load("Recurring reports",jobs);load("Create report",async()=>{if(!label.input.value.trim())throw Error("Enter a report name.");await mobile({action:"recurring-create",label:label.input.value,frequency:frequency.input.value});label.input.value="";return jobs();});
     } else if(page==="knowledge"){
-      const q=field("Public research topic","text",400);controls.append(q.wrap,node("p","Uses live search when available. Source links are retrieved references, not independent verification of every claim."));
-      load("Research",async()=>{if(!q.input.value.trim())throw Error("Enter a public topic.");const d=await mobile({action:"research-report",topic:q.input.value});if(!d.report)throw Error("No report returned.");const box=node("div");box.append(node("h3",d.report.topic),node("p",d.report.body),list(d.report.sources||[],(li,s)=>{try{const u=new URL(s.url);if(u.protocol!=="https:"||u.username||u.password)return;const a=node("a",s.title||u.hostname);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";li.append(a);}catch{}}));return box;});
+      const q=field("Public research topic","text",400),url=field("Official documentation URL","url",500);
+      controls.append(q.wrap,node("p","Retrieved excerpts are references, not independent verification of every claim."));
+      const render=report=>{
+        if(!report)throw Error("No report returned.");
+        const box=node("div");
+        box.append(node("h3",report.topic),node("p",report.body));
+        if(report.coverage)box.append(node("p",report.coverage));
+        box.append(list(report.sources||[],(li,s)=>{try{const u=new URL(s.url);if(u.protocol!=="https:"||u.username||u.password)return;const a=node("a",s.title||u.hostname);a.href=u.href;a.target="_blank";a.rel="noopener noreferrer";li.append(a);}catch{}}));
+        return box;
+      };
+      load("Research",async()=>{if(!q.input.value.trim())throw Error("Enter a public topic.");return render((await mobile({action:"research-report",topic:q.input.value})).report);});
+      load("Deep research",async()=>{if(!q.input.value.trim())throw Error("Enter a public topic.");return render((await mobile({action:"deep-research",topic:q.input.value})).report);});
+      controls.append(url.wrap,node("p","Reader supports selected official documentation domains, including MDN, Python, React, GitHub, Cloudflare, NASA and NOAA. No redirects, private sites or PDFs."));
+      load("Read public page",async()=>{if(!url.input.value.trim())throw Error("Enter an approved public URL.");return render((await mobile({action:"read-public-page",url:url.input.value,question:q.input.value})).report);});
+      load("Provider configuration",async()=>{const d=await mobile({action:"research-status"});const box=node("div");box.append(node("p",d.note),list(d.providers||[],(li,p)=>li.textContent=p.name+" · "+(p.configured?"Configured":"Not configured")));return box;});
     } else if(page==="tools"){
       const title=field("Title"),kind=select("Type",["task","event","schedule"]),date=field("Date (Honolulu)","date"),time=field("Time (Honolulu)","time");controls.append(title.wrap,kind.wrap,date.wrap,time.wrap);
       const tasks=async()=>{const d=await api("/api/organizer",{action:"list"});return list((d.entries||[]).slice().sort((a,b)=>Number(a.done)-Number(b.done)||String(a.date||"9999").localeCompare(String(b.date||"9999"))),(li,x)=>{li.textContent=(x.done?"Completed: ":"")+x.title+" · "+x.kind+(x.date?" · "+x.date:"")+(x.time?" "+x.time+" HST":"");if(!x.done)li.append(" ",button("Complete",()=>run(async()=>{await api("/api/organizer",{action:"complete",id:x.id});return tasks();})));});};
