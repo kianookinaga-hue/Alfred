@@ -5,7 +5,7 @@ const limit = 10;
 const intervals = { daily: day, weekly: 7 * day };
 
 async function definitions(memory) {
-  const { keys } = await memory.list({ prefix, limit });
+  const { keys } = await memory.list({ prefix });
   return keys.map(key => key.metadata).filter(job => job && Object.hasOwn(intervals, job.frequency));
 }
 

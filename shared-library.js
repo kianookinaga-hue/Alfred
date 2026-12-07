@@ -1,0 +1,75 @@
+const prefix = "shared-library:file:";
+const maxFiles = 20;
+const maxBytes = 8 * 1024 * 1024;
+const idPattern = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/;
+const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const json = (body, status = 200) => Response.json(body, { status, headers });
+
+async function listFiles(memory) {
+  const { keys } = await memory.list({ prefix });
+  return keys.map(key => key.metadata).filter(Boolean);
+}
+
+async function readFileBytes(request) {
+  if (!request.body || Number(request.headers.get("Content-Length")) > maxBytes) return null;
+  const reader = request.body.getReader();
+  let size = 0;
+  const chunks = [];
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks);
+}
+
+export async function sharedLibrary(request, memory) {
+  const id = new URL(request.url).searchParams.get("id");
+  if (!memory) return json({ error: "Shared library unavailable." }, 503);
+
+  if (request.method === "GET" && !id) {
+    return json({ files: await listFiles(memory) });
+  }
+
+  if (request.method === "POST" && !id) {
+    let name;
+    try {
+      name = decodeURIComponent(request.headers.get("X-Batcomputer-Filename") || "").trim();
+    } catch {
+      return json({ error: "Invalid filename." }, 400);
+    }
+    if (!name || name.length > 160 || /[\u0000-\u001f\u007f/\\]/.test(name)) {
+      return json({ error: "Choose a filename up to 160 characters." }, 400);
+    }
+    if ((await listFiles(memory)).length >= maxFiles) return json({ error: "Shared library is full." }, 409);
+    const blob = await readFileBytes(request);
+    if (!blob || !blob.size) return json({ error: "Choose a nonempty file up to 8 MiB." }, 413);
+    const file = { id: crypto.randomUUID(), name, size: blob.size, created: new Date().toISOString() };
+    await memory.put(prefix + file.id, await blob.arrayBuffer(), { metadata: file });
+    return json({ file }, 201);
+  }
+
+  if (!id || !idPattern.test(id)) return json({ error: "Invalid file ID." }, 400);
+  if (request.method === "GET") {
+    const { value, metadata } = await memory.getWithMetadata(prefix + id, "stream");
+    if (!value || !metadata) return json({ error: "File not found." }, 404);
+    const filename = encodeURIComponent(metadata.name).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
+    return new Response(value, { headers: {
+      ...headers,
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename*=UTF-8''${filename}`
+    } });
+  }
+
+  if (request.method === "DELETE") {
+    await memory.delete(prefix + id);
+    return new Response(null, { status: 204, headers });
+  }
+
+  return json({ error: "Method not allowed." }, 405);
+}
