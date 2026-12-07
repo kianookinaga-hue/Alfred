@@ -11,6 +11,7 @@
   const fmt=value=>value&&Number.isFinite(new Date(value).getTime())?new Date(value).toLocaleString():"Not recorded";
   async function api(path,body={}){
     const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+getAccessKey()},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+    if(response.status===401){localStorage.removeItem("alfred-key");throw Error("Access key rejected. Tap the action again to enter your key.");}
     if(!response.ok){const e=await response.json().catch(()=>({}));throw Error(e.error||"Request failed (HTTP "+response.status+").");}
     return response.json();
   }
