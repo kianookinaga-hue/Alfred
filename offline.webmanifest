@@ -1,0 +1,17 @@
+{
+  "id": "/offline.html",
+  "name": "Alfred Local",
+  "short_name": "Alfred Local",
+  "start_url": "/offline.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101215",
+  "theme_color": "#101215",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
