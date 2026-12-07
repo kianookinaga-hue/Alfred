@@ -1216,7 +1216,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
       () => controller.abort(),
 
-      45000
+      60000
 
     );
 
@@ -1721,7 +1721,7 @@ async function submitVoiceTurn(id, readTranscript) {
   const currentTurn = ++turn;
   const controller = new AbortController();
   transcriptionAbort = controller;
-  const timeout = setTimeout(() => controller.abort(), 45000);
+  const timeout = setTimeout(() => controller.abort(), 75000);
   const isCurrent = () => active && id === session && currentTurn === turn;
 
   try {
@@ -1808,4 +1808,4 @@ if(speechCoreMode){
  start.onclick=async()=>{start.disabled=true;status.textContent='LOADING';try{getAccessKey();warmVoice();await bootPromise;status.textContent='CONNECTING // secure relay';test.disabled=false;connectSpeech('core');navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){status.textContent='ERROR: '+e.message;start.disabled=false}};
  test.onclick=async()=>{if(window.coreBusy||window.coreTesting)return;window.coreTesting=true;unlockCloneAudio();await cloneContext.resume();test.disabled=true;status.textContent='PROCESSING';const t=performance.now();try{const ok=await speak('Speech Core online. Voice system operational, sir.');status.textContent=ok?'READY // test completed in '+Math.round(performance.now()-t)+' ms':'TEST FAILED // '+voiceStatus.textContent}catch(e){status.textContent='ERROR: '+e.message}finally{window.coreTesting=false;test.disabled=false}};
 }
-</script><script src="./mobile-workspace.js?v=1"></script></body></html>
+</script><script src="./mobile-workspace.js?v=2"></script></body></html>
