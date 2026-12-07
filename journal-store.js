@@ -23,6 +23,10 @@ export class JournalStore {
 
   async fetch(request) {
     const body = await request.json();
+    if (body.action === "journal-export") {
+      const entries = this.sql.exec("SELECT id, content, created FROM journal ORDER BY seq ASC").toArray();
+      return json({ entries });
+    }
     if (body.action === "journal-list") {
       const query = typeof body.query === "string" ? body.query.toLowerCase().slice(0, 200) : "";
       const rows = this.sql.exec("SELECT id, content, created FROM journal ORDER BY seq DESC").toArray();
