@@ -1,3 +1,4 @@
+import { equipmentRequest } from "./workspace-equipment.js";
 export function validateJournalBatch(entries) {
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > 10) return false;
   const ids = new Set();
@@ -35,6 +36,10 @@ export class JournalStore {
 
   async fetch(request) {
     const body = await request.json();
+    if (["equipment-list","equipment-save","equipment-remove"].includes(body.action)) {
+      const { status = 200, ...data } = await equipmentRequest(this.storage, body);
+      return json(data, status);
+    }
     if (body.action === "journal-restore") {
       if (!validateJournalBatch(body.entries)) return json({ error: "Invalid journal restore batch." }, 400);
       const result = this.storage.transactionSync(() => {
