@@ -404,6 +404,19 @@ svg {
  
 .app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view select{background:#11171c;color:inherit;border:1px solid #343d44;padding:9px;margin:0 4px}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
 #notice{white-space:pre-wrap;font-size:14px;line-height:1.6;text-align:left}.extra button{margin:4px}.extra a{color:#dce0e4}.extra pre{max-height:45vh;overflow:auto}.extra label{display:block;margin:10px 0}.extra select{background:#10161a;color:#dce0e4;padding:8px}</style>
+<style>
+#mobile-workspace[hidden]{display:none}
+#mobile-workspace{color:inherit;line-height:1.55;overflow-wrap:anywhere}
+#mobile-workspace label{display:block;margin:.65rem 0}
+#mobile-workspace input,#mobile-workspace select,#mobile-workspace textarea{box-sizing:border-box;display:block;width:100%;background:#101316;color:#e4e6e8;border:1px solid #444b53;border-radius:4px;padding:.65rem;font:inherit}
+#mobile-workspace textarea{min-height:7rem;resize:vertical}
+#mobile-workspace button{min-height:44px;background:#22262b;color:#e4e6e8;border:1px solid #51575e;border-radius:4px;padding:.6rem .8rem;margin:.25rem .35rem .25rem 0;font:inherit;cursor:pointer}
+#mobile-workspace button:focus-visible,#mobile-workspace input:focus-visible{outline:2px solid #b66c70;outline-offset:2px}
+#mobile-workspace h3{font-size:1rem;margin:1rem 0 .5rem}
+#mobile-workspace li{padding:.5rem 0;border-bottom:1px solid #34383d;white-space:pre-wrap}
+#mobile-workspace a{color:#c8d4df;text-decoration:underline}
+#mobile-workspace p{white-space:pre-wrap}
+</style>
 </head>
 
 <body>
@@ -569,6 +582,7 @@ style="display:none">
 <section class="panel module-view" id="module">
   <h2 id="module-title"></h2>
   <p id="module-description"></p>
+  <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
@@ -1794,4 +1808,4 @@ if(speechCoreMode){
  start.onclick=async()=>{start.disabled=true;status.textContent='LOADING';try{getAccessKey();warmVoice();await bootPromise;status.textContent='CONNECTING // secure relay';test.disabled=false;connectSpeech('core');navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){status.textContent='ERROR: '+e.message;start.disabled=false}};
  test.onclick=async()=>{if(window.coreBusy||window.coreTesting)return;window.coreTesting=true;unlockCloneAudio();await cloneContext.resume();test.disabled=true;status.textContent='PROCESSING';const t=performance.now();try{const ok=await speak('Speech Core online. Voice system operational, sir.');status.textContent=ok?'READY // test completed in '+Math.round(performance.now()-t)+' ms':'TEST FAILED // '+voiceStatus.textContent}catch(e){status.textContent='ERROR: '+e.message}finally{window.coreTesting=false;test.disabled=false}};
 }
-</script></body></html>
+</script><script src="./mobile-workspace.js?v=1"></script></body></html>
