@@ -1,3 +1,4 @@
+import { recurringReportRequest, runRecurringReports } from "./recurring-reports.js";
 import { analyzeImage } from "./image-analysis.js";
 import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -361,6 +362,8 @@ export default {
   // BACKGROUND INTELLIGENCE
 
   async scheduled(event, env, ctx) {
+    ctx.waitUntil(runRecurringReports(env.MEMORY, event.scheduledTime, () => reviewDuties(env))
+      .catch(error => console.error("[ALFRED] Recurring reports failed:", error.message)));
     ctx.waitUntil(engineeringCheck(env).catch(error => console.error("[ALFRED] Engineering check failed:", error.message)));
     ctx.waitUntil(
       (async () => {
@@ -778,6 +781,10 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   const action = body?.action;
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if (trustedDesktop && ["recurring-list", "recurring-create", "recurring-remove"].includes(action)) {
+    const { status = 200, ...result } = await recurringReportRequest(env.MEMORY, body);
+    return json(result, status);
+  }
   if (action === "engineering-report" && trustedDesktop) {
     const [diagnostics, repair, optimization] = await Promise.all([
       env.MEMORY.get("engineering:last-report", "json"),
@@ -887,7 +894,7 @@ async function reviewDuties(env) {
  const slots=new Map();
  for(const x of pending.filter(x=>x.kind!=="task"&&x.date>=today&&x.time)){const k=x.date+" "+x.time;slots.set(k,[...(slots.get(k)||[]),x.title]);}
  const conflicts=[...slots].filter(([,v])=>v.length>1).map(([slot,titles])=>({slot,titles}));
- const report={reviewedAt:now,objectives:["Review organizer","Identify overlapping appointments","Check desktop heartbeat"],pendingCount:pending.length,due:due.slice(0,30),conflicts:conflicts.slice(0,30),desktopLastSync:desktop?.updated||null,desktopOnline:!!desktop&&now-desktop.updated<45000,activity:[{at:now,action:"Reviewed organizer and desktop heartbeat"},...(previous?.activity||[])].slice(0,50)};
+ const report={reviewedAt:now,objectives:["Review organizer","Identify overlapping appointments","Check desktop heartbeat"],pendingCount:pending.length,dueCount:due.length,conflictCount:conflicts.length,due:due.slice(0,30),conflicts:conflicts.slice(0,30),desktopLastSync:desktop?.updated||null,desktopOnline:!!desktop&&now-desktop.updated<45000,activity:[{at:now,action:"Reviewed organizer and desktop heartbeat"},...(previous?.activity||[])].slice(0,50)};
  await env.MEMORY.put("alfred-duty-report-v1",JSON.stringify(report));
  return report;
 }
