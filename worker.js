@@ -1,3 +1,4 @@
+import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
@@ -359,6 +360,7 @@ export default {
   // BACKGROUND INTELLIGENCE
 
   async scheduled(event, env, ctx) {
+    ctx.waitUntil(engineeringCheck(env).catch(error => console.error("[ALFRED] Engineering check failed:", error.message)));
     ctx.waitUntil(
       (async () => {
         try {
