@@ -806,8 +806,9 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const metadata = trustedDesktop ? env.CF_VERSION_METADATA : null;
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
-  if(action==="journal-export" && !trustedDesktop) return json({error:"Desktop authorization required."},403);
-  if(action==="journal-list"||action==="journal-add"||action==="journal-export"){
+  if(["journal-export","journal-restore"].includes(action) && !trustedDesktop) return json({error:"Desktop authorization required."},403);
+  if(action==="journal-restore" && !env.JOURNAL_STORE) return json({error:"Transactional journal storage unavailable."},503);
+  if(action==="journal-list"||action==="journal-add"||action==="journal-export"||action==="journal-restore"){
     if (env.JOURNAL_STORE) {
       return env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/", {
         method: "POST",
