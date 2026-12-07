@@ -1,0 +1,15 @@
+/.github/
+/.gitignore
+/.assetsignore
+/README.md
+/wrangler.jsonc
+/lh-ai.json
+/worker.js
+/brain.js
+/cognitive-core.js
+/conversation-model.js
+/engineering-core.js
+/optimization-core.js
+/realtime-transcription.js
+/voice-server/
+/wayne-cloud/
