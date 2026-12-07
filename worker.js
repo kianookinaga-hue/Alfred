@@ -779,6 +779,18 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const state=await status();
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null});
   }
+  if(action==="journal-list"||action==="journal-add"){
+    const key="alfred-personal-journal-v1";
+    const rows=await env.MEMORY.get(key,"json")||[];
+    if(action==="journal-list"){
+      const q=typeof body.query==="string"?body.query.toLowerCase().slice(0,200):"";
+      return json({entries:rows.filter(x=>!q||x.content.toLowerCase().includes(q)).slice(-50)});
+    }
+    if(typeof body.content!=="string"||!body.content.trim()||body.content.length>8000||rows.length>=500)return json({error:"Invalid entry or journal full"},400);
+    const entry={id:crypto.randomUUID(),content:body.content.trim(),created:new Date().toISOString()};
+    await env.MEMORY.put(key,JSON.stringify([...rows,entry]));
+    return json({entry});
+  }
   if(action==="note-create") {
     if(typeof body.content!=="string"||!body.content.trim()||body.content.length>10000)return json({error:"Invalid note"},400);
     const key="alfred-cloud-notes-v1";const rows=await env.MEMORY.get(key,"json")||[];
@@ -891,6 +903,8 @@ async function resolveIntent(request,env){
  {name:"desktop_status",description:"Check Batcomputer connectivity"},
  {name:"list_organizer",description:"Read pending calendar and tasks"},
  {name:"list_notes",description:"List synced personal note titles"},
+ {name:"journal_add",description:"Save an explicitly requested personal journal entry",parameters:{type:"OBJECT",properties:{content:str},required:["content"]}},
+ {name:"journal_search",description:"Search the user’s personal journal by requested text",parameters:{type:"OBJECT",properties:{query:str},required:["query"]}},
  {name:"read_note",description:"Read a specific personal note explicitly requested by exact title",parameters:{type:"OBJECT",properties:{title:str},required:["title"]}},
  {name:"list_files",description:"List synced personal file names"},
  {name:"create_note",description:"Save an explicitly requested personal note in shared cloud notes",parameters:{type:"OBJECT",properties:{content:str},required:["content"]}},
@@ -914,6 +928,7 @@ async function resolveIntent(request,env){
  if(used<4){used++;try{
  if(name==="review_duties"){const d=await reviewDuties(env);out={reviewed:true,pending:d.pendingCount,due:d.due.length,conflicts:d.conflicts.length,desktopOnline:d.desktopOnline};}
  else if(name==="list_organizer"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];out={entries:rows.filter(x=>!x.done).slice(0,20)};}
+ else if(name==="journal_add"||name==="journal_search"){const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:name==="journal_add"?"journal-add":"journal-list",content:args.content,query:args.query})}),env);out=await res.json();}
  else if(name==="read_note"){const cloud=await env.MEMORY.get("alfred-cloud-notes-v1","json")||[];const local=await env.MEMORY.get(BAT_KEYS.notes,"json")||[];const matches=[...cloud,...local].filter(x=>String(x.title).toLowerCase()===String(args.title||"").trim().toLowerCase());out=matches.length===1?{content:String(matches[0].content).slice(0,10000)}:{error:"Note not uniquely identified."};}
  else if(name==="create_note"){const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:"note-create",content:args.content})}),env);out=await res.json();}
  else if(name==="complete_task"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];const matches=rows.filter(x=>x.kind==="task"&&!x.done&&x.title.toLowerCase()===String(args.title||"").trim().toLowerCase());if(matches.length!==1)out={error:"Task not uniquely identified."};else{const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"complete",id:matches[0].id})}),env);out=await res.json();}}
@@ -927,6 +942,8 @@ async function resolveIntent(request,env){
  else if(name==="review_duties")spoken=(out.pending?out.pending+" pending entries":"No pending entries")+(out.due?", "+out.due+" due":"")+(out.conflicts?", "+out.conflicts+" scheduling conflicts":"")+".";
  else if(name==="list_organizer")spoken=(out.entries||[]).map(x=>x.title+(x.date?" on "+x.date:"")+(x.time?" at "+spokenTime(x.time):"")).join("; ")||"Nothing pending.";
  else if(name==="add_entry")spoken=out.entry?"Saved "+out.entry.title+(out.entry.time?" at "+spokenTime(out.entry.time):"")+".":"The entry was not confirmed.";
+ else if(name==="journal_add")spoken=out.entry?"Journal entry saved.":"Journal entry not confirmed.";
+ else if(name==="journal_search")spoken=(out.entries||[]).slice(-5).map(x=>x.created+": "+x.content).join("\n")||"No matching entries.";
  else if(name==="read_note")spoken=out.content||"Note is empty.";
  else if(name==="create_note")spoken=out.note?"Saved your shared note.":"Note creation not confirmed.";
  else if(name==="complete_task")spoken=out.ok?"Task marked complete.":"Task completion not confirmed.";
