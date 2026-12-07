@@ -793,12 +793,13 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     return json(result, status);
   }
   if (action === "engineering-report" && trustedDesktop) {
-    const [diagnostics, repair, optimization] = await Promise.all([
+    const [diagnostics, repair, optimization, readiness] = await Promise.all([
       env.MEMORY.get("engineering:last-report", "json"),
       env.MEMORY.get("engineering:repair-plan", "json"),
-      env.MEMORY.get("engineering:optimization-report", "json")
+      env.MEMORY.get("engineering:optimization-report", "json"),
+      env.MEMORY.get("engineering:readiness", "json")
     ]);
-    return json({ diagnostics, repair, optimization });
+    return json({ diagnostics, repair, optimization, readiness });
   }
   if(action==="status") {
     const state=await status();
