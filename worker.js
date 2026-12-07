@@ -5,7 +5,7 @@ import { recurringReportRequest, runRecurringReports } from "./recurring-reports
 import { analyzeImage } from "./image-analysis.js";
 import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { runConversation } from "./conversation-model.js";
+import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
@@ -635,7 +635,7 @@ const replica = {
 
       }
 
-      const toolResult=await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const toolResult=isWebQuery(message)?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
@@ -963,6 +963,7 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ if(isWebQuery(b.text))return json({handled:false});
  const key=env.GEMINI_API_KEY?.trim();if(!key)return json({error:"Gemini unavailable"},503);
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
