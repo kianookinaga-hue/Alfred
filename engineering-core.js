@@ -9,6 +9,12 @@ export async function engineeringCheck(env) {
   catch { checks.push({name:"memory-read",ok:false,recommendation:"Inspect KV availability and permissions"}); }
  }
  const report={version:1,at:new Date().toISOString(),ok:checks.every(c=>c.ok),checks};
- if(env.MEMORY) await env.MEMORY.put("engineering:last-report",JSON.stringify(report));
+ if(env.MEMORY) { await env.MEMORY.put("engineering:last-report",JSON.stringify(report)); await env.MEMORY.put("engineering:repair-plan",JSON.stringify(repairPlan(report))); }
  return report;
+}
+
+// Deterministic repair proposals; never executes commands or changes permissions.
+export function repairPlan(report) {
+ const remedies={AI:"Check Workers AI binding and service availability",MEMORY:"Review configured KV namespace and binding",ASSETS:"Verify static asset deployment",SPEECH_BRIDGE:"Review Durable Object binding and migration status","memory-read":"Review KV read errors and service availability"};
+ return {version:1,at:report.at,status:report.ok?"healthy":"review-required",actions:report.checks.filter(c=>!c.ok).map(c=>({component:c.name,recommendation:remedies[c.name]||"Review component diagnostics",approvalRequired:true}))};
 }
