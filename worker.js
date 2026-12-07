@@ -508,7 +508,7 @@ async function livePublicInfo(message) {
   const tasks=[];
   if(weather)tasks.push((async()=>{
     if(/\b(?:honolulu|hawaii|oahu|oʻahu|here|local)\b/.test(q)===false && /\b(?:in|for|at)\s+[a-z]/.test(q))return "Weather source supports Honolulu only; do not assume other locations.";
-    const r=await fetch("https://api.weather.gov/gridpoints/HFO/154,127/forecast",{headers:{"User-Agent":"Alfred personal assistant","Accept":"application/geo+json"},signal:AbortSignal.timeout(6000)});
+    const r=await fetch("https://api.weather.gov/gridpoints/HFO/154,145/forecast",{headers:{"User-Agent":"Alfred personal assistant","Accept":"application/geo+json"},signal:AbortSignal.timeout(6000)});
     if(!r.ok)throw Error("Weather unavailable");
     const j=await r.json();return JSON.stringify({source:"National Weather Service, Honolulu area",updated:j.properties.updateTime,forecast:j.properties.periods.slice(0,3).map(p=>({name:p.name,temperature:p.temperature,unit:p.temperatureUnit,forecast:p.detailedForecast}))});
   })());
