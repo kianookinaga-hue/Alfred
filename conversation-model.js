@@ -1,3 +1,4 @@
+import { screenPublicQuery, independentResearch } from "./public-research.js";
 export function isWebQuery(text) {
   const q=String(text||"").trim();
   // Personal productivity and journal searches must remain local.
@@ -23,6 +24,7 @@ function searchUnavailable(options,reason){
 export async function runConversation(env, workersModel, options) {
   const latest=options.messages.filter(m=>m.role==="user").at(-1)?.content||"";
   const search=options.forceSearch === true || isWebQuery(latest);
+  if(search)return routePublicResearch(env,options,latest);
   try {
     if(Date.now()<catalogCooldownUntil||Date.now()<(search?searchCooldownUntil:conversationCooldownUntil)) {
       if(search)return searchUnavailable(options,"Gemini is in a quota cooldown.");
@@ -44,6 +46,31 @@ export async function runConversation(env, workersModel, options) {
     if (typeof response !== "string" || !response.trim()) throw new Error("Workers AI returned no response.");
     return { response, model: workersModel, grounding: null };
   }
+}
+
+// Preserve the streaming contract of the voice client, but select a source before speaking.
+function publicReply(result,stream){
+  if(!stream)return result;
+  return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:result.response})+"\n\ndata: [DONE]\n\n"));c.close();}});
+}
+async function routePublicResearch(env,options,latest){
+  const topic=await screenPublicQuery(env,latest);
+  if(!topic)return searchUnavailable(options,"I can research ordinary public topics, but this request could not be cleared for external search.");
+  const scoped={...options,stream:false,messages:[{role:"user",content:topic.query}]};
+  let independent=null,grounded=null;
+  // Prefer official public datasets when the question fits one.
+  if(topic.kind!=="general"){
+    independent=await independentResearch(env,topic).catch(()=>null);
+    if(independent)return publicReply(independent,options.stream);
+  }
+  if(Date.now()>=catalogCooldownUntil&&Date.now()>=searchCooldownUntil){
+    try{grounded=await runGemini(env,scoped,true);}catch{}
+    if(grounded?.grounding?.groundingChunks?.length)return publicReply(grounded,options.stream);
+  }
+  // General search can use a separately configured Tavily account, not another Gemini account.
+  independent=await independentResearch(env,{query:topic.query,kind:"general"}).catch(()=>null);
+  if(independent)return publicReply(independent,options.stream);
+  return searchUnavailable(options,"No configured public source returned usable results.");
 }
 
 function latestPublicQuery(messages){return String(messages.filter(m=>m.role==="user").at(-1)?.content||"").slice(0,2000);}
