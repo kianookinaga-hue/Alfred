@@ -17,3 +17,7 @@
 !/voice-capture.js
 !/voice-studio.html
 !/mobile-workspace.js
+!/offline.html
+!/offline.js
+!/offline-sw.js
+!/offline.webmanifest
