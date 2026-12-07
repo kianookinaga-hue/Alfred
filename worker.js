@@ -788,7 +788,8 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   }
   if(action==="status") {
     const state=await status();
-    return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null});
+    const metadata = trustedDesktop ? env.CF_VERSION_METADATA : null;
+    return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
   if(action==="journal-list"||action==="journal-add"){
     const key="alfred-personal-journal-v1";
