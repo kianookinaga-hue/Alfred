@@ -784,6 +784,15 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   const action = body?.action;
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if (action === "workspace-export") {
+    if (!trustedDesktop) return json({error:"Desktop authorization required."},403);
+    const [organizer,cloudNotes] = await Promise.all([
+      env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get("alfred-cloud-notes-v1","json")
+    ]);
+    if ((organizer !== null && organizer !== undefined && !Array.isArray(organizer)) ||
+        (cloudNotes !== null && cloudNotes !== undefined && !Array.isArray(cloudNotes))) return json({error:"Workspace data has an unsupported format."},503);
+    return json({version:1,kind:"shared-workspace",exportedAt:new Date().toISOString(),organizer:organizer||[],cloudNotes:cloudNotes||[]});
+  }
   if (trustedDesktop && action === "research-report") {
     const { status = 200, ...result } = await researchReport(env, body.topic);
     return json(result, status);
