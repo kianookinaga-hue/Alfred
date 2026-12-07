@@ -806,7 +806,8 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const metadata = trustedDesktop ? env.CF_VERSION_METADATA : null;
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
-  if(action==="journal-list"||action==="journal-add"){
+  if(action==="journal-export" && !trustedDesktop) return json({error:"Desktop authorization required."},403);
+  if(action==="journal-list"||action==="journal-add"||action==="journal-export"){
     if (env.JOURNAL_STORE) {
       return env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/", {
         method: "POST",
@@ -816,6 +817,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     }
     const key="alfred-personal-journal-v1";
     const rows=await env.MEMORY.get(key,"json")||[];
+    if(action==="journal-export") return json({entries:rows});
     if(action==="journal-list"){
       const q=typeof body.query==="string"?body.query.toLowerCase().slice(0,200):"";
       return json({entries:rows.filter(x=>!q||x.content.toLowerCase().includes(q)).slice(-50)});
