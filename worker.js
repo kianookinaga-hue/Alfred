@@ -5,7 +5,7 @@ import { recurringReportRequest, runRecurringReports } from "./recurring-reports
 import { analyzeImage } from "./image-analysis.js";
 import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { runConversation } from "./conversation-model.js";
+import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
@@ -157,6 +157,31 @@ export default {
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/intent") return resolveIntent(request,env);
         if(url.pathname === "/api/duties") return json(await reviewDuties(env));
+        if (url.pathname === "/api/mobile-tools") {
+          if (request.headers.get("Origin") !== url.origin) return json({error:"Origin rejected."},403);
+          if (!env.MEMORY) return json({error:"Shared storage unavailable."},503);
+          const raw = await request.text();
+          if (raw.length > 20000) return json({error:"Request too large."},413);
+          let body; try { body=JSON.parse(raw); } catch { return json({error:"Invalid JSON."},400); }
+          if (!body || typeof body !== "object") return json({error:"Invalid request."},400);
+          if (body.action === "engineering-report") {
+            const [diagnostics,repair,optimization,readiness]=await Promise.all([
+              env.MEMORY.get("engineering:last-report","json"),env.MEMORY.get("engineering:repair-plan","json"),
+              env.MEMORY.get("engineering:optimization-report","json"),env.MEMORY.get("engineering:readiness","json")
+            ]);
+            return json({diagnostics,repair,optimization,readiness,version:env.CF_VERSION_METADATA?.id||null});
+          }
+          if (body.action === "research-report") {
+            const {status=200,...result}=await researchReport(env,body.topic); return json(result,status);
+          }
+          if (["recurring-list","recurring-create","recurring-remove"].includes(body.action)) {
+            const {status=200,...result}=await recurringReportRequest(env.MEMORY,body); return json(result,status);
+          }
+          if (["journal-list","journal-add"].includes(body.action)) {
+            return batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:body.action,query:body.query,content:body.content})}),env,false);
+          }
+          return json({error:"Unsupported mobile operation."},400);
+        }
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
 
@@ -610,7 +635,7 @@ const replica = {
 
       }
 
-      const toolResult=await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const toolResult=isWebQuery(message)?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
@@ -784,6 +809,15 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   const action = body?.action;
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
+  if (action === "workspace-export") {
+    if (!trustedDesktop) return json({error:"Desktop authorization required."},403);
+    const [organizer,cloudNotes] = await Promise.all([
+      env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get("alfred-cloud-notes-v1","json")
+    ]);
+    if ((organizer !== null && organizer !== undefined && !Array.isArray(organizer)) ||
+        (cloudNotes !== null && cloudNotes !== undefined && !Array.isArray(cloudNotes))) return json({error:"Workspace data has an unsupported format."},503);
+    return json({version:1,kind:"shared-workspace",exportedAt:new Date().toISOString(),organizer:organizer||[],cloudNotes:cloudNotes||[]});
+  }
   if (trustedDesktop && action === "research-report") {
     const { status = 200, ...result } = await researchReport(env, body.topic);
     return json(result, status);
@@ -793,19 +827,29 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     return json(result, status);
   }
   if (action === "engineering-report" && trustedDesktop) {
-    const [diagnostics, repair, optimization] = await Promise.all([
+    const [diagnostics, repair, optimization, readiness] = await Promise.all([
       env.MEMORY.get("engineering:last-report", "json"),
       env.MEMORY.get("engineering:repair-plan", "json"),
-      env.MEMORY.get("engineering:optimization-report", "json")
+      env.MEMORY.get("engineering:optimization-report", "json"),
+      env.MEMORY.get("engineering:readiness", "json")
     ]);
-    return json({ diagnostics, repair, optimization });
+    return json({ diagnostics, repair, optimization, readiness });
   }
   if(action==="status") {
     const state=await status();
     const metadata = trustedDesktop ? env.CF_VERSION_METADATA : null;
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
-  if(action==="journal-list"||action==="journal-add"){
+  if (["equipment-list","equipment-save","equipment-remove"].includes(action)) {
+    if (!trustedDesktop) return json({error:"Desktop authorization required."},403);
+    if (!env.JOURNAL_STORE) return json({error:"Workspace storage unavailable."},503);
+    return env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/", {
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+    });
+  }
+  if(["journal-export","journal-restore"].includes(action) && !trustedDesktop) return json({error:"Desktop authorization required."},403);
+  if(action==="journal-restore" && !env.JOURNAL_STORE) return json({error:"Transactional journal storage unavailable."},503);
+  if(action==="journal-list"||action==="journal-add"||action==="journal-export"||action==="journal-restore"){
     if (env.JOURNAL_STORE) {
       return env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/", {
         method: "POST",
@@ -815,6 +859,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     }
     const key="alfred-personal-journal-v1";
     const rows=await env.MEMORY.get(key,"json")||[];
+    if(action==="journal-export") return json({entries:rows});
     if(action==="journal-list"){
       const q=typeof body.query==="string"?body.query.toLowerCase().slice(0,200):"";
       return json({entries:rows.filter(x=>!q||x.content.toLowerCase().includes(q)).slice(-50)});
@@ -918,6 +963,7 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ if(isWebQuery(b.text))return json({handled:false});
  const key=env.GEMINI_API_KEY?.trim();if(!key)return json({error:"Gemini unavailable"},503);
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
