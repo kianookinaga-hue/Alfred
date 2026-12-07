@@ -892,6 +892,8 @@ async function resolveIntent(request,env){
  {name:"list_organizer",description:"Read pending calendar and tasks"},
  {name:"list_notes",description:"List synced personal note titles"},
  {name:"list_files",description:"List synced personal file names"},
+ {name:"create_note",description:"Save an explicitly requested personal note in shared cloud notes",parameters:{type:"OBJECT",properties:{content:str},required:["content"]}},
+ {name:"complete_task",description:"Complete an explicitly requested task by its exact title",parameters:{type:"OBJECT",properties:{title:str},required:["title"]}},
  {name:"add_entry",description:"Create an explicitly requested personal task or calendar entry",parameters:{type:"OBJECT",properties:{kind:{type:"STRING",enum:["task","event","schedule"]},title:str,date:{type:"STRING",description:"YYYY-MM-DD or empty"},time:{type:"STRING",description:"HH:MM or empty"}},required:["kind","title","date","time"]}},
  {name:"open_app",description:"Queue an explicitly requested desktop application",parameters:{type:"OBJECT",properties:{app:{type:"STRING",enum:["files","browser","notes","media","monitor","settings","wayne","alfred"]}},required:["app"]}}
  ];
@@ -911,6 +913,8 @@ async function resolveIntent(request,env){
  if(used<4){used++;try{
  if(name==="review_duties"){const d=await reviewDuties(env);out={reviewed:true,pending:d.pendingCount,due:d.due.length,conflicts:d.conflicts.length,desktopOnline:d.desktopOnline};}
  else if(name==="list_organizer"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];out={entries:rows.filter(x=>!x.done).slice(0,20)};}
+ else if(name==="create_note"){const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action:"note-create",content:args.content})}),env);out=await res.json();}
+ else if(name==="complete_task"){const rows=await env.MEMORY.get("alfred-organizer-v1","json")||[];const matches=rows.filter(x=>x.kind==="task"&&!x.done&&x.title.toLowerCase()===String(args.title||"").trim().toLowerCase());if(matches.length!==1)out={error:"Task not uniquely identified."};else{const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"complete",id:matches[0].id})}),env);out=await res.json();}}
  else if(name==="add_entry"){const res=await organizer(new Request(request.url,{method:"POST",body:JSON.stringify({action:"add",entry:args})}),env);out=await res.json();}
  else if(["desktop_status","list_notes","list_files","open_app"].includes(name)){const action={desktop_status:"status",list_notes:"notes",list_files:"files",open_app:"open"}[name];if(action==="open"&&!["files","browser","notes","media","monitor","settings","wayne","alfred"].includes(args.app))throw Error("Unsupported app");const res=await batcomputerBridge(new Request(request.url,{method:"POST",body:JSON.stringify({action,app:args.app})}),env);out=await res.json();if(action==="notes")out={...out,notes:(out.notes||[]).slice(0,20).map(x=>({title:x.title})),...(!out.synced&&!out.notes?.length?{error:"No desktop note snapshot has been received yet."}:{})};if(action==="files")out={...out,files:(out.files||[]).slice(0,20).map(x=>({name:x.name})),...(!out.synced?{error:"No desktop file snapshot has been received yet."}:{})};}
  }catch{out={error:"Tool execution failed"};}}
@@ -921,6 +925,8 @@ async function resolveIntent(request,env){
  else if(name==="review_duties")spoken=(out.pending?out.pending+" pending entries":"No pending entries")+(out.due?", "+out.due+" due":"")+(out.conflicts?", "+out.conflicts+" scheduling conflicts":"")+".";
  else if(name==="list_organizer")spoken=(out.entries||[]).map(x=>x.title+(x.date?" on "+x.date:"")+(x.time?" at "+spokenTime(x.time):"")).join("; ")||"Nothing pending.";
  else if(name==="add_entry")spoken=out.entry?"Saved "+out.entry.title+(out.entry.time?" at "+spokenTime(out.entry.time):"")+".":"The entry was not confirmed.";
+ else if(name==="create_note")spoken=out.note?"Saved your shared note.":"Note creation not confirmed.";
+ else if(name==="complete_task")spoken=out.ok?"Task marked complete.":"Task completion not confirmed.";
  else if(name==="list_notes")spoken=(out.notes||[]).map(x=>x.title).join("; ")||"No saved notes.";
  else if(name==="list_files")spoken=(out.files||[]).map(x=>x.name).join("; ")||"No synchronized files.";
  else if(name==="open_app")spoken=out.queued?"Application launch queued, not yet confirmed.":"Application launch unavailable.";
