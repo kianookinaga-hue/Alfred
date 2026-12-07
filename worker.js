@@ -242,19 +242,14 @@ export default {
         // MANUAL COGNITIVE DIAGNOSTIC
 
         if (url.pathname === "/api/diagnostic") {
-          await reviewDuties(env);
-          const state = {cycles: "routine review"};
-
+          const report = await engineeringCheck(env);
           return Response.json({
-            status: "operational",
-            intelligence: "online",
-            memory: "online",
-            cycles: state.cycles,
-            lastActive: state.timestamp,
-            reflection: state.observation
-          }, {
-            headers
-          });
+            status: report.ok ? "binding-checks-passed" : "review-required",
+            intelligence: env.AI || env.GEMINI_API_KEY ? "configured-not-functionally-tested" : "unconfigured",
+            memory: report.checks.some(c=>c.name==="memory-read"&&c.ok) ? "read-verified" : "unverified",
+            lastActive: report.at,
+            checks: report.checks
+          }, {headers});
         }
 
         if (url.pathname === "/api/initiative") {
@@ -262,8 +257,12 @@ export default {
           return Response.json({initiative:state?.initiative||null,goals:state?.goals||[]},{headers});
         }
         if (url.pathname === "/api/memory") {
-          const history = await env.MEMORY.get("alfred-conversations", "json");
-          return Response.json({history: Array.isArray(history) ? history : []}, {headers});
+          const [unified, legacy] = await Promise.all([
+            env.MEMORY.get("alfred-unified-history","json"),
+            env.MEMORY.get("alfred-conversations","json")
+          ]);
+          const history = [...(Array.isArray(legacy)?legacy:[]),...(Array.isArray(unified)?unified:[])].filter(item=>item && ["user","assistant"].includes(item.role) && typeof item.content==="string").slice(-100);
+          return Response.json({history}, {headers});
         }
         if (url.pathname === "/api/reflections") {
           const state = await env.MEMORY.get("alfred-state", "json");
@@ -665,7 +664,7 @@ const replica = {
       );
 
       const needsSchedule=/\b(?:schedule|calendar|appointment|tasks|to-do|todo|reminders|plans)\b/i.test(message);
-      const [shared, priorFacts, liveInfo, organizerRows] = await Promise.all([env.MEMORY.get("alfred-unified-history","json"),env.MEMORY.get("alfred-unified-facts","json"),livePublicInfo(message),needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):Promise.resolve(null)]);
+      const [shared, priorFacts, liveInfo, organizerRows] = await Promise.all([env.MEMORY.get("alfred-unified-history","json"),env.MEMORY.get("alfred-unified-facts","json"),isWebQuery(message)?Promise.resolve(""):livePublicInfo(message),needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):Promise.resolve(null)]);
       const history = Array.isArray(shared) ? shared.slice(-12) : [];
 
       const conversation = history
@@ -749,7 +748,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
       );
 
-      if(streaming){const decoder=new TextDecoder();let pending="",reply="";const transform=new TransformStream({transform(chunk,controller){controller.enqueue(chunk);pending+=decoder.decode(chunk,{stream:true});let i;while((i=pending.indexOf("\n"))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(line.startsWith("data:"))try{reply+=JSON.parse(line.slice(5)).response||""}catch{}}},async flush(){if(reply.trim())await env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));}});return new Response(result.pipeThrough(transform),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});}
+      if(streaming){const decoder=new TextDecoder();let pending="",reply="";const transform=new TransformStream({transform(chunk,controller){controller.enqueue(chunk);pending+=decoder.decode(chunk,{stream:true});let i;while((i=pending.indexOf("\n"))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(line.startsWith("data:"))try{reply+=JSON.parse(line.slice(5)).response||""}catch{}}},async flush(){if(reply.trim()){try{await Promise.all([env.MEMORY.put("alfred-unified-history",JSON.stringify([...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40))),...(JSON.stringify(priorFacts||[])!==JSON.stringify(savedFacts)?[env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts))]:[])]);}catch{console.warn("[ALFRED] Conversation completed but memory persistence failed.");}}}});return new Response(result.pipeThrough(transform),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});}
       const reply =
         typeof result.response === "string"
           ? result.response.trim()
