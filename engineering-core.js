@@ -1,3 +1,4 @@
+import { engineeringReadiness } from "./engineering-readiness.js";
 import { optimizationReport } from "./optimization-core.js";
 
 // Scheduled diagnostics measure binding availability and a cognitive state read.
@@ -35,7 +36,10 @@ export async function engineeringCheck(env) {
   if (env.MEMORY) {
     await env.MEMORY.put("engineering:last-report", JSON.stringify(report));
     await env.MEMORY.put("engineering:repair-plan", JSON.stringify(repairPlan(report)));
-    await env.MEMORY.put("engineering:optimization-report", JSON.stringify(optimizationReport(report)));
+    const optimization = optimizationReport(report);
+    await env.MEMORY.put("engineering:optimization-report", JSON.stringify(optimization));
+    const prior = await env.MEMORY.get("engineering:readiness", "json");
+    await env.MEMORY.put("engineering:readiness", JSON.stringify(engineeringReadiness(report, optimization, prior?.history)));
   }
 
   return report;
