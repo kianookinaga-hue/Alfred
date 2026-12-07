@@ -1,3 +1,4 @@
+export { JournalStore } from "./journal-store.js";
 import { sharedLibrary } from "./shared-library.js";
 import { recurringReportRequest, runRecurringReports } from "./recurring-reports.js";
 import { analyzeImage } from "./image-analysis.js";
@@ -800,6 +801,13 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     return json({online:Boolean(state&&now-state.updated<45000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
   if(action==="journal-list"||action==="journal-add"){
+    if (env.JOURNAL_STORE) {
+      return env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+    }
     const key="alfred-personal-journal-v1";
     const rows=await env.MEMORY.get(key,"json")||[];
     if(action==="journal-list"){

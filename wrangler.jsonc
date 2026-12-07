@@ -36,6 +36,10 @@
       {
         "name": "SPEECH_BRIDGE",
         "class_name": "SpeechBridge"
+      },
+      {
+        "name": "JOURNAL_STORE",
+        "class_name": "JournalStore"
       }
     ]
   },
@@ -45,6 +49,10 @@
       "new_sqlite_classes": [
         "SpeechBridge"
       ]
+    },
+    {
+      "tag": "journal-storage-v1",
+      "new_sqlite_classes": ["JournalStore"]
     }
   ]
 }
