@@ -1,3 +1,4 @@
+import { noteReadIntent, readSavedNotes } from "./note-access.js";
 import { needsPersonalTools } from "./intent-routing.js";
 import { researchReport } from "./research-report.js";
 import { readPublicPage, deepResearch, researchStatus } from "./research-workspace.js";
@@ -596,16 +597,6 @@ const replica = {
 
     }
 
-    if (!env.AI && !env.GEMINI_API_KEY) {
-
-      return json({
-
-        error: "Intelligence binding unavailable."
-
-      }, 503);
-
-    }
-
     try {
 
       const raw = await request.text();
@@ -642,12 +633,23 @@ const replica = {
 
       }
 
-      const toolResult=(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const noteIntent=noteReadIntent(message);
+      const toolResult=noteIntent?await readSavedNotes(env.MEMORY,noteIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
+    if (!env.AI && !env.GEMINI_API_KEY) {
+
+      return json({
+
+        error: "Intelligence binding unavailable."
+
+      }, 503);
+
+    }
+
       const now = new Date();
 
       const time = now.toLocaleTimeString(
@@ -975,6 +977,8 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ const noteIntent=noteReadIntent(b.text);
+ if(noteIntent)return json(await readSavedNotes(env.MEMORY,noteIntent));
  if(!needsPersonalTools(b.text)||isWebQuery(b.text))return json({handled:false});
  const key=env.GEMINI_API_KEY?.trim();if(!key)return json({error:"Gemini unavailable"},503);
  const base="https://generativelanguage.googleapis.com/v1beta/";

@@ -48,3 +48,9 @@ test("voice keeps the enrolled voice, uses streaming Flash and exposes quota err
  assert.equal(r.status,429);assert.equal((await r.json()).code,"elevenlabs_rate_limited");
  }finally{globalThis.fetch=original}
 });
+test("spoken note requests return saved content even without Gemini",async()=>{
+ const r=await worker.fetch(new Request("https://test.invalid/api/alfred",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify({message:"Read my notes",stream:true})}),{DIAGNOSTIC_KEY:"local-test",MEMORY:{get:async k=>k==="alfred-cloud-notes-v1"?[{title:"Test note",content:"Confirmed stored content"}]:null}});
+ assert.equal(r.status,200);
+ assert.match(r.headers.get("Content-Type"),/text\/event-stream/);
+ assert.match(await r.text(),/Confirmed stored content/);
+});
