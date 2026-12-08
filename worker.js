@@ -73,7 +73,7 @@ async function synthesizeVoice(request, env) {
           "Content-Type": "application/json",
           Accept: streaming ? "audio/pcm" : "audio/mpeg",
         },
-        body: JSON.stringify({ text, model_id: "eleven_flash_v2_5", voice_settings: { stability: 0.5, similarity_boost: 0.8, speed: 1 } }),
+        body: JSON.stringify({ text, previous_text: typeof body.previousText === "string" ? body.previousText.slice(-400) : undefined, model_id: "eleven_flash_v2_5", voice_settings: { stability: 0.5, similarity_boost: 0.8, speed: 1 } }),
         redirect: "manual",
         signal: controller.signal,
       }

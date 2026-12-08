@@ -4,11 +4,11 @@ globalThis.AlfredSpeechQueue = class {
     Object.assign(this,{prepare,play,onError});
     this.items=[];this.generation=0;this.running=false;
   }
-  enqueue(text) {
+  enqueue(text,previousText="") {
     const controller=new AbortController();
     let resolve;
     const result=new Promise(r=>{resolve=r});
-    this.items.push({text,controller,resolve,ready:null,response:null,cancelled:false});
+    this.items.push({text,previousText,controller,resolve,ready:null,response:null,cancelled:false});
     this.prime();
     if(!this.running) this.drain(this.generation);
     return result;
@@ -18,7 +18,7 @@ globalThis.AlfredSpeechQueue = class {
       if(item.ready) continue;
       item.ready=Promise.resolve().then(()=> {
         if(item.cancelled) throw new DOMException("Cancelled","AbortError");
-        return this.prepare(item.text,item.controller.signal);
+        return this.prepare(item.text,item.controller.signal,item.previousText);
       }).then(response=>{
         item.response=response;
         if(item.cancelled) response?.body?.cancel().catch(()=>{});
