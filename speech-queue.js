@@ -4,6 +4,27 @@ globalThis.AlfredSpeechQueue = class {
     Object.assign(this,{prepare,play,onError});
     this.items=[];this.generation=0;this.running=false;
   }
+  // Keep a single performance unless the server's character limit requires a split.
+  async enqueueReply(text,previousText="") {
+    const pending=[];
+    let rest=text.trim();
+    while(rest) {
+      let end=Math.min(rest.length,4000);
+      if(rest.length>end) {
+        const prefix=rest.slice(0,end);
+        const sentence=prefix.search(/[.!?]\s+(?![\s\S]*[.!?]\s)/);
+        const space=prefix.lastIndexOf(" ");
+        if(sentence>=2000) end=sentence+1;
+        else if(space>=2000) end=space;
+        else if(/[\uD800-\uDBFF]/.test(prefix.at(-1))) end--;
+      }
+      const part=rest.slice(0,end).trim();
+      pending.push(this.enqueue(part,previousText));
+      previousText=part.slice(-400);
+      rest=rest.slice(end).trimStart();
+    }
+    return pending.length>0 && (await Promise.all(pending)).every(Boolean);
+  }
   enqueue(text,previousText="") {
     const controller=new AbortController();
     let resolve;

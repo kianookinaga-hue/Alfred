@@ -36,3 +36,19 @@ test("queued speech keeps context within the current reply",async()=>{
   await Promise.all([q.enqueue("Hello"),q.enqueue("Kiano","Hello"),q.enqueue("New reply")]);
   assert.deepEqual(seen,[["Hello",""],["Kiano","Hello"],["New reply",""]]);
 });
+test("ordinary multi-sentence replies use one voice generation",async()=>{
+  const calls=[];
+  const q=new AlfredSpeechQueue({prepare:async t=>calls.push(t),play:async()=>true});
+  const reply="Good evening, Kiano. How was work? I have your notes ready.";
+  assert.equal(await q.enqueueReply(reply),true);
+  assert.deepEqual(calls,[reply]);
+});
+test("oversized replies preserve text, voice context and whole Unicode characters",async()=>{
+  const calls=[];
+  const q=new AlfredSpeechQueue({prepare:async(t,s,p)=>calls.push([t,p]),play:async()=>true});
+  const reply="a".repeat(3999)+"🌙"+"b".repeat(4100);
+  assert.equal(await q.enqueueReply(reply),true);
+  assert.equal(calls.map(([t])=>t).join(""),reply);
+  assert.ok(calls.every(([t])=>t.length<=4000 && t.isWellFormed()));
+  assert.equal(calls[1][1],calls[0][0].slice(-400));
+});

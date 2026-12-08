@@ -44,6 +44,7 @@ test("voice keeps the enrolled voice, uses streaming Flash and exposes quota err
  try {
  const r=await worker.fetch(new Request("https://test.invalid/api/voice?stream=1",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test","Content-Type":"application/json"},body:JSON.stringify({text:"Testing"})}),{DIAGNOSTIC_KEY:"local-test",ELEVENLABS_API_KEY:"sk_test"});
  assert.match(url,/uGzSA2XukMgWDH5aedwx\/stream/);assert.equal(body.model_id,"eleven_flash_v2_5");
+ assert.equal(body.seed,2022);assert.equal(body.voice_settings.stability,0.82);
  assert.equal(r.status,429);assert.equal((await r.json()).code,"elevenlabs_rate_limited");
  }finally{globalThis.fetch=original}
 });

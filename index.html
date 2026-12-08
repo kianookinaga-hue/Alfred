@@ -661,7 +661,7 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=2"></script>
+<script src="speech-queue.js?v=3"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
@@ -885,7 +885,7 @@ function speak(t,previousText=""){
  if(useElevenLabs()) {
    unlockCloneAudio();
    if(!speaking)voiceStatus.textContent="Preparing ElevenLabs speech…";
-   return fastSpeechQueue.enqueue(t,previousText);
+   return fastSpeechQueue.enqueueReply(t,previousText);
  }
  const epoch=cloneEpoch;
  const task=speechQueue.then(async()=>{
@@ -1205,7 +1205,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
   };
 
 
-  async function requestIntelligence(message, onPhrase, externalSignal) {
+  async function requestIntelligence(message, streamReply, externalSignal) {
 
     const history = memory.history
 
@@ -1236,7 +1236,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
       const payload = {
         message,
-        stream: Boolean(onPhrase),
+        stream: Boolean(streamReply),
         history,
         memory: memory.facts.slice(-20)
           .filter(fact => typeof fact?.content === "string")
@@ -1290,14 +1290,11 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
       }
 
-      if (onPhrase && response.headers.get("Content-Type")?.includes("text/event-stream")) {
+      if (streamReply && response.headers.get("Content-Type")?.includes("text/event-stream")) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let pending = "";
         let full = "";
-        let phrase = "";
-        let started = false;
-
         try {
           while (true) {
             const { value, done } = await reader.read();
@@ -1320,23 +1317,10 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
               }
               if (typeof text !== "string") continue;
               full += text;
-              phrase += text;
-
-              while (phrase) {
-                const sentence = phrase.match(/^.{7,}?[.!?](?=\s|$)/s);
-                const clause = !started && phrase.match(/^.{31,}?[,;:](?=\s|$)/s);
-                const boundary = clause && (!sentence || clause[0].length < sentence[0].length)
-                  ? clause : sentence;
-                if (!boundary) break;
-                onPhrase(boundary[0].trim());
-                phrase = phrase.slice(boundary[0].length).trimStart();
-                started = true;
-              }
             }
             if(done)break;
           }
 
-          if (phrase.trim()) onPhrase(phrase.trim());
           if (!full.trim()) throw new Error("Empty streamed response");
           return full.trim();
         } finally {
@@ -1367,7 +1351,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
   }
 
-  async function respond(input,onPhrase,signal) {
+  async function respond(input,streamReply,signal) {
 
     const message =
       String(input || "").trim().slice(0, 2000);
@@ -1409,7 +1393,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
       }
 
       const reply =
-        await requestIntelligence(message,onPhrase,signal);
+        await requestIntelligence(message,streamReply,signal);
 
       addHistory("user", message);
 
@@ -1763,13 +1747,9 @@ async function submitVoiceTurn(id, readTranscript) {
     latestSpeech="";
     notice("Heard: " + heard);
 
-    let lastSpeech, previousPhrase="";
-    const direct=batCommand(heard); if(!isCurrent())return; const reply = await (direct || brain.respond(heard, phrase => {
-      if (!isCurrent()) return;
-      el("waveform").classList.add("speaking");
-      lastSpeech = speak(phrase,previousPhrase);
-      previousPhrase=phrase.slice(-400);
-    }, controller.signal));
+    const direct=batCommand(heard);
+    if(!isCurrent())return;
+    const reply = await (direct || brain.respond(heard,true,controller.signal));
     if (!isCurrent()) return;
     if (reply.includes("Diagnostic:")) {
       cancelClone();
@@ -1778,7 +1758,7 @@ async function submitVoiceTurn(id, readTranscript) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = await (lastSpeech || speak(reply));
+    const played = await speak(reply);
     if (!played && isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
     if (isCurrent()) {cancelClone();notice(error.message);}
