@@ -54,3 +54,12 @@ test("spoken note requests return saved content even without Gemini",async()=>{
  assert.match(r.headers.get("Content-Type"),/text\/event-stream/);
  assert.match(await r.text(),/Confirmed stored content/);
 });
+
+
+test("authenticated workspace reads bypass Gemini in both conversational routes",async()=>{
+ const env={DIAGNOSTIC_KEY:"local-test",MEMORY:{list:async()=>({keys:[{metadata:{name:"shared-test.txt"}}]}),get:async()=>null}};
+ for(const [path,body] of [["/api/alfred",{message:"List shared files"}],["/api/intent",{text:"List shared files"}]]){
+ const r=await worker.fetch(new Request("https://test.invalid"+path,{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify(body)}),env);
+ assert.equal(r.status,200);assert.match((await r.json()).reply,/shared-test.txt/);
+ }
+});
