@@ -79,8 +79,31 @@ export async function sharedLibrary(request, memory) {
     } });
   }
 
+  if (request.method === "PUT") {
+    const previous = await memory.getWithMetadata(prefix + id, "arrayBuffer");
+    if (!previous.value || !previous.metadata) return json({error:"File not found."},404);
+    const meta = previous.metadata;
+    if (!meta.digest || request.headers.get("If-Match") !== meta.digest) return json({error:"The file changed. Refresh before replacing."},409);
+    const blob = await readFileBytes(request);
+    if (!blob || !blob.size) return json({error:"Choose a nonempty replacement up to 8 MiB."},413);
+    const data = await blob.arrayBuffer(), bytes = new Uint8Array(data);
+    const text = new TextDecoder();
+    const ext = meta.name.split(".").pop().toLowerCase();
+    const starts = (...values) => values.every((v,i)=>bytes[i]===v);
+    const valid = ext==="pdf"?text.decode(bytes.subarray(0,5))==="%PDF-":ext==="docx"?starts(80,75,3,4):ext==="png"?starts(137,80,78,71,13,10,26,10):["jpg","jpeg"].includes(ext)?starts(255,216,255):ext==="webp"?text.decode(bytes.subarray(0,4))==="RIFF"&&text.decode(bytes.subarray(8,12))==="WEBP":true;
+    if (!valid) return json({error:"Replacement does not match the existing file format."},415);
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),b=>b.toString(16).padStart(2,"0")).join("");
+    const latest=await memory.getWithMetadata(prefix+id,"arrayBuffer");
+    if(latest.metadata?.digest!==meta.digest)return json({error:"The file changed. Refresh before replacing."},409);
+    await memory.put("shared-library:previous:"+id,previous.value,{metadata:meta});
+    const file={...meta,size:data.byteLength,digest,modified:new Date().toISOString()};
+    await memory.put(prefix+id,data,{metadata:file});
+    return json({file});
+  }
+
   if (request.method === "DELETE") {
     await memory.delete(prefix + id);
+    await memory.delete("shared-library:previous:"+id);
     return new Response(null, { status: 204, headers });
   }
 
