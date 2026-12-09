@@ -128,3 +128,21 @@ test("live voice API sends only the spoken answer and does not synthesize a bibl
    assert.equal(calls.length,1);
  }finally{globalThis.fetch=original;}
 });
+
+test("incident lockdown requires both a valid browser session and fresh owner credential",async()=>{
+ const {IncidentControl}=await import("../incident-control.js");
+ const map=new Map();const tx={get:async k=>map.get(k),put:async(k,v)=>map.set(k,v)};
+ const control=new IncidentControl({storage:{transaction:fn=>fn(tx)}});
+ const env={DIAGNOSTIC_KEY:"local-test",OWNER_ATTEMPTS:{limit:async()=>({success:true})},INCIDENT_CONTROL:{getByName:()=>({fetch:(url,opts)=>control.fetch(new Request(url,opts))})}};
+ const send=(path,opts={})=>worker.fetch(new Request("https://test.invalid"+path,opts),env);
+ const post={method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:"{}"};
+ assert.equal((await send("/api/security",post)).status,401);
+ const login=await send("/unlock",{method:"POST",headers:{Origin:"https://test.invalid","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key:"local-test"})});
+ assert.equal(login.status,303);
+ const Cookie=login.headers.get("Set-Cookie").split(";")[0];
+ assert.equal((await send("/api/security",{headers:{Cookie}})).status,200);
+ assert.equal((await send("/api/security",{...post,headers:{Origin:"https://test.invalid",Cookie}})).status,401);
+ assert.equal((await send("/api/security",{...post,headers:{...post.headers,Cookie}})).status,200);
+ assert.equal((await send("/api/status",post)).status,423);
+ assert.equal((await send("/",{headers:{Cookie}})).status,423);
+});
