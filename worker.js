@@ -943,10 +943,10 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     await Promise.all([
       env.MEMORY.put(BAT_KEYS.notes,JSON.stringify(cleanNotes)),
       env.MEMORY.put(BAT_KEYS.files,JSON.stringify(cleanFiles)),
-      env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS",noteEdits:body.noteEdits===true,photoEdits:body.photoEdits===true}))
+      env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS",noteEdits:body.noteEdits===true,photoEdits:body.photoEdits===true,fileActions:body.fileActions===true}))
     ]);
     const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
-    return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&(BAT_APPS.has(x.app)||(body.noteEdits===true&&x.kind==="note-edit")||(body.photoEdits===true&&x.kind==="photo-edit"))).slice(0,12)});
+    return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&(BAT_APPS.has(x.app)||(body.noteEdits===true&&x.kind==="note-edit")||(body.photoEdits===true&&x.kind==="photo-edit")||(body.fileActions===true&&x.kind==="local-file"))).slice(0,12)});
   }
   if(action==="ack"&&trustedDesktop) {
     if(!Array.isArray(body.ids)||body.ids.length>20)return json({error:"Invalid acknowledgement."},400);
@@ -955,11 +955,11 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const pending=Array.isArray(commands)?commands:[];
     const outcomes=Array.isArray(body.editResults)?body.editResults.slice(0,20):Array.isArray(body.noteResults)?body.noteResults.slice(0,20):[];
     for(const row of outcomes){
-      if(!row||typeof row.ok!=="boolean"||!ids.has(row.id)||!pending.some(x=>x.id===row.id&&["note-edit","photo-edit"].includes(x.kind)))continue;
+      if(!row||typeof row.ok!=="boolean"||!ids.has(row.id)||!pending.some(x=>x.id===row.id&&["note-edit","photo-edit","local-file"].includes(x.kind)))continue;
       await env.MEMORY.put("batcomputer-note-edit-result-v1",JSON.stringify({id:row.id,ok:row.ok,reason:String(row.reason||"").slice(0,200),at:now}));
     }
     // A note edit must include an actual outcome; a plain launch acknowledgement is insufficient.
-    const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&["note-edit","photo-edit"].includes(x.kind))||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
+    const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&["note-edit","photo-edit","local-file"].includes(x.kind))||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
     await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending.filter(x=>!done.has(x.id)&&now-x.created<120000)));
     return json({ok:true});
   }
