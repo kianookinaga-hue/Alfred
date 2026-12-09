@@ -73,3 +73,23 @@ test("both authenticated Alfred endpoints read shared document bytes without Gem
  assert.equal(r.status,200);assert.match((await r.json()).reply,/Confirmed document content/);
  }
 });
+
+test("natural spoken requests execute a validated workspace function through both authenticated interfaces",async()=>{
+ const original=globalThis.fetch,key="alfred-cloud-notes-v1",data=new Map([[key,[{id:"n",title:"Training",content:"Old"}]]]);
+ let generations=0;
+ globalThis.fetch=async(url,options)=>{
+   if(String(url).includes("models?page"))return Response.json({models:[{name:"models/gemini-3.5-flash-lite",supportedGenerationMethods:["generateContent"]}]});
+   generations++;const body=JSON.parse(options.body);
+   assert.ok(body.tools[0].functionDeclarations.some(f=>f.name==="workspace_request"));
+   assert.match(body.systemInstruction.parts[0].text,/"Training"/);
+   return Response.json({candidates:[{content:{role:"model",parts:[{functionCall:{name:"workspace_request",args:{operation:"append_note",target:"Training",content:"Run tomorrow"}}}]}}]});
+ };
+ const env={DIAGNOSTIC_KEY:"local-test",GEMINI_API_KEY:"fake-key",MEMORY:{get:async k=>data.get(k)||null,put:async(k,v)=>data.set(k,JSON.parse(v)),list:async()=>({keys:[]})}};
+ try{
+   for(const [path,body] of [["/api/alfred",{message:"Could you add run tomorrow to my training note?"}],["/api/intent",{text:"Could you add run tomorrow to my training note?"}]]){
+     const r=await worker.fetch(new Request("https://test.invalid"+path,{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify(body)}),env);
+     assert.equal(r.status,200);assert.match((await r.json()).reply,/Saved/);
+   }
+   assert.equal(generations,2);assert.equal(data.get(key)[0].content,"Old\nRun tomorrow\nRun tomorrow");
+ }finally{globalThis.fetch=original;}
+});
