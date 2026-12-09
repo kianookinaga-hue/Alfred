@@ -661,7 +661,7 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=4"></script>
+<script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -798,6 +798,7 @@ async function prepareElevenSpeech(text, signal, previousText) {
     const detail=await response.json().catch(()=>null);
     throw Error(detail?.error || "Voice server returned "+response.status);
   }
+  if(response.status===204)return null;
   if(response.headers.get("Content-Type")?.split(";")[0]!=="audio/pcm") {
     await response.body?.cancel();
     throw Error("The voice server returned an unsupported audio format.");
@@ -816,6 +817,7 @@ const fastSpeechQueue = new AlfredSpeechQueue({
   prepare:prepareElevenSpeech,
   play:async(response,signal)=>{
     if(signal.aborted)return false;
+    if(response===null)return true;
     const epoch=cloneEpoch;
     speaking=true;
     try {
