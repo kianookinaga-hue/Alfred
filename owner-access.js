@@ -1,0 +1,70 @@
+// Server-side owner gate. Existing API bearer credentials are kept for trusted
+// integrations; the browser UI and voice sockets require an expiring session.
+const name="__Host-alfred-session", ttl=12*60*60;
+const encoder=new TextEncoder();
+const headers={"Cache-Control":"private, no-store","X-Robots-Tag":"noindex, nofollow, noarchive","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"};
+const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,"0")).join("");
+async function signature(secret,value){
+ const key=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return hex(await crypto.subtle.sign("HMAC",key,encoder.encode(value)));
+}
+function equal(a,b){
+ if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;
+ let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
+}
+export async function ownerSession(request,env,now=Date.now()){
+ const secret=env.DIAGNOSTIC_KEY;if(!secret)return false;
+ const cookie=request.headers.get("Cookie")||"";
+ const token=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||"";
+ const match=/^(\d{10,13})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
+ if(!match)return false;
+ const [,exp,nonce,sig]=match;const seconds=Math.floor(now/1000);
+ if(Number(exp)<=seconds||Number(exp)>seconds+ttl)return false;
+ return equal(sig,await signature(secret,"alfred-owner-v1:"+exp+"."+nonce));
+}
+function response(body,status=200,extra={}){return new Response(body,{status,headers:{...headers,...extra}});}
+function loginPage(error=false,core=false){
+ return response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Restricted access</title><style>body{background:#08090a;color:#ddd;font:16px system-ui;display:grid;min-height:100vh;place-items:center;margin:0}main{width:min(340px,85vw);padding:24px;border:1px solid #353535;background:#111}h1{font-size:20px;letter-spacing:2px}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0}input,button{padding:13px;background:#171717;color:#eee;border:1px solid #555;border-radius:4px}button{cursor:pointer;font-weight:bold}p{color:#aaa}</style><main><h1>RESTRICTED ACCESS</h1><p>Owner authentication required.</p>'+(error?'<p role="alert">Access denied.</p>':'')+'<form action="/unlock" method="post"><label for="key">Private access key</label><input id="key" name="key" type="password" autocomplete="current-password" required maxlength="512"><input type="hidden" name="core" value="'+(core?'1':'0')+'"><button type="submit">UNLOCK</button></form></main></html>',error?401:200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
+}
+async function limited(env,request){
+ if(!env.OWNER_ATTEMPTS)return false; // fail closed if production binding is absent
+ try{return (await env.OWNER_ATTEMPTS.limit({key:request.headers.get("CF-Connecting-IP")||"unknown"})).success===true}catch{return false;}
+}
+export function protectAsset(result){
+ const h=new Headers(result.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
+ return new Response(result.body,{status:result.status,statusText:result.statusText,headers:h});
+}
+export async function ownerGate(request,env,url){
+ const path=url.pathname;
+ if(path==="/unlock"){
+   if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1");
+   if(request.method!=="POST")return response("Method not allowed",405);
+   if(request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
+   if(!env.DIAGNOSTIC_KEY)return response("Unavailable",503);
+   if(!await limited(env,request))return response("Too many attempts. Try again later.",429,{"Retry-After":"60"});
+   if(request.headers.get("Content-Type")?.split(";")[0]!=="application/x-www-form-urlencoded")return response("Invalid request",415);
+   const reader=request.body?.getReader();if(!reader)return response("Invalid request",400);
+   let size=0,parts=[];
+   try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>4096){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
+   const form=new URLSearchParams(await new Blob(parts).text());const key=form.get("key")||"";
+   const core=form.get("core")==="1";
+   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY)))return loginPage(true,core);
+   const exp=Math.floor(Date.now()/1000)+ttl,nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=exp+"."+nonce;
+   const sig=await signature(env.DIAGNOSTIC_KEY,"alfred-owner-v1:"+payload);
+   return response(null,303,{"Location":core?"/?speechcore=1":"/","Set-Cookie":name+"="+payload+"."+sig+"; Path=/; Max-Age="+ttl+"; Secure; HttpOnly; SameSite=Strict"});
+ }
+ if(path==="/lock"){
+   if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
+   return response(null,303,{"Location":"/unlock","Set-Cookie":name+"=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
+ }
+ const websocket=path==="/api/live-transcribe"||path==="/api/speech-bridge";
+ if(path.startsWith("/api/")&&!websocket){
+   // API authentication is still enforced by the Worker. Rate-limit rejected credentials.
+   if(request.method==="POST"&&request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY&&env.OWNER_ATTEMPTS&&!await limited(env,request))return response("Too many attempts",429,{"Retry-After":"60"});
+   return null;
+ }
+ if(await ownerSession(request,env))return null;
+ if(websocket)return response("Unauthorized",401);
+ if(request.method==="GET"&&(path==="/"||path.endsWith(".html")))return response(null,303,{"Location":"/unlock"+(url.searchParams.get("speechcore")==="1"?"?core=1":"")});
+ return response("Not found",404);
+}

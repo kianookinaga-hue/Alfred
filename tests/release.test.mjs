@@ -15,9 +15,28 @@ test("Alfred status reads local memory with the test credential",async()=>{
  assert.equal(r.status,200);assert.equal((await r.json()).cycles,4);
  assert.equal(r.headers.get("Cache-Control"),"no-store");
 });
-test("static assets route to the assets binding",async()=>{
- const r=await worker.fetch(new Request("https://test.invalid/"),{ASSETS:{fetch:async()=>new Response("Alfred")}});
- assert.equal(await r.text(),"Alfred");
+test("static assets and browser sockets require owner authentication",async()=>{
+ let served=0;
+ const env={DIAGNOSTIC_KEY:"local-test",OWNER_ATTEMPTS:{limit:async()=>({success:true})},ASSETS:{fetch:async()=>{served++;return new Response("Alfred")}}};
+ const req=(path,options)=>new Request("https://test.invalid"+path,options);
+ assert.equal((await worker.fetch(req("/"),env)).status,303);
+ assert.equal((await worker.fetch(req("/index.html"),env)).status,303);
+ assert.equal((await worker.fetch(req("/app.js"),env)).status,404);
+ assert.equal((await worker.fetch(req("/models/model.onnx"),env)).status,404);
+ assert.equal((await worker.fetch(req("/api/live-transcribe"),env)).status,401);
+ assert.equal((await worker.fetch(req("/api/speech-bridge"),env)).status,401);
+ assert.equal(served,0);
+ const login=(key,origin="https://test.invalid")=>worker.fetch(req("/unlock",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key})}),env);
+ assert.equal((await login("wrong")).status,401);
+ assert.equal((await login("local-test","https://elsewhere.invalid")).status,403);
+ const session=await login("local-test");assert.equal(session.status,303);
+ const cookie=session.headers.get("Set-Cookie");assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);
+ const page=await worker.fetch(req("/",{headers:{Cookie:cookie.split(";")[0]}}),env);
+ assert.equal(await page.text(),"Alfred");assert.equal(page.headers.get("Cache-Control"),"private, no-store");
+ assert.equal((await worker.fetch(req("/",{headers:{Cookie:cookie.split(";")[0]+"x"}}),env)).status,303);
+ assert.equal((await worker.fetch(req("/",{headers:{Cookie:cookie.split(";")[0]}}),{...env,DIAGNOSTIC_KEY:"rotated"})).status,303);
+ env.OWNER_ATTEMPTS.limit=async()=>({success:false});
+ assert.equal((await login("local-test")).status,429);
 });
 test("ordinary non-greeting conversation makes no tool-selection call",async()=>{
  const original=globalThis.fetch;let networkCalls=0;
