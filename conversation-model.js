@@ -5,6 +5,10 @@ export function isWebQuery(text) {
   // Personal productivity and journal searches must remain local.
   if (/^(?:alfred[, ]+)?(?:please )?(?:search|look up|find|read|show|list|check|review)\s+(?:in\s+)?(?:my|our|your|the personal|the shared)\s+(?:journal|notes|files|calendar|schedule|tasks|to-do|memory|health|diagnostics)\b/i.test(q)) return false;
   if (!/\b(?:search (?:the )?(?:web|internet|online)|google|web search|online search)\b/i.test(q) && /\b(?:my|our|your)\s+(?:journal|notes|files|calendar|schedule|tasks|to-do list|memory|health|diagnostics|appointments|reminders)\b/i.test(q)) return false;
+  // Explicit research commands and concrete public topics take precedence over casual wording.
+  if (/\b(?:search (?:the )?(?:web|internet|online)|look (?:it|that|this) up|look up|web search|online search|google|headlines|weather forecast|latest news|breaking news)\b/i.test(q)) return true;
+  const conversational = q.replace(/^(?:(?:hey )?alfred[,.! ]+)?/i, "");
+  if (/^(?:i(?:'m|’m| am) (?:feeling|sad|upset|angry|tired|happy|excited|worried|stressed|frustrated|lonely|doing|having)|i (?:feel|had|have had|miss|love|hate|need (?:your |some )?help)|my day|today (?:i|was|has been|is my)|how (?:are you|was your day|much (?:do you (?:care|remember|know about me)|do i matter))|what should i do (?:today|tonight)|what are we doing (?:today|tonight))\b/i.test(conversational)) return false;
   return /\b(?:search (?:the )?(?:web|internet|online)|look (?:it|that|this) up|look up|research|latest|current(?:ly)?|news|today|tonight|weather|forecast|online|internet|web|recent|verify|find out|what happened|how much|who won|headlines|updates|happening|right now|this week|search for|google)\b/i.test(q);
 }
 
