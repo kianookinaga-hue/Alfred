@@ -1,12 +1,12 @@
 "use strict";
 globalThis.VengeanceUI=(()=>{
- const labels={"alfred-signin-failed":"ALFRED / INVALID CREDENTIALS","alfred-rate-limited":"ALFRED / RATE LIMIT ENFORCED","batcomputer-signin-failed":"BATCOMPUTER / INVALID CREDENTIALS","batcomputer-rate-limited":"BATCOMPUTER / RATE LIMIT ENFORCED","manual-lockdown":"OWNER / CONTAINMENT ACTIVATED"};
+ const labels={"automatic-login-containment":"AUTOMATIC / LOGIN CONTAINMENT","alfred-signin-failed":"ALFRED / INVALID CREDENTIALS","alfred-rate-limited":"ALFRED / RATE LIMIT ENFORCED","batcomputer-signin-failed":"BATCOMPUTER / INVALID CREDENTIALS","batcomputer-rate-limited":"BATCOMPUTER / RATE LIMIT ENFORCED","manual-lockdown":"OWNER / CONTAINMENT ACTIVATED"};
  function model(state,now=Date.now()){
   if(!state||state.unavailable||typeof state.locked!=="boolean")return {mode:"UNAVAILABLE",count:0,events:[],locked:false};
   const events=(Array.isArray(state.events)?state.events:[]).filter(e=>e&&Object.hasOwn(labels,e.kind)&&Number.isFinite(e.at)&&Number.isFinite(e.count)&&e.count>0).slice(-50);
   const recent=events.filter(e=>e.at>=now-600000&&e.kind!=="manual-lockdown");
   const count=events.filter(e=>e.kind!=="manual-lockdown").reduce((n,e)=>n+e.count,0);
-  const mode=state.locked?"CONTAINED":recent.some(e=>e.kind.endsWith("rate-limited"))||recent.reduce((n,e)=>n+e.count,0)>=5?"ELEVATED":recent.length?"CAUTION":"GUARDED";
+  const mode=state.locked?"CONTAINED":state.loginLockedUntil>now?"LOGIN CONTAINMENT":recent.some(e=>e.kind.endsWith("rate-limited"))||recent.reduce((n,e)=>n+e.count,0)>=5?"ELEVATED":recent.length?"CAUTION":"GUARDED";
   return {mode,count,events,locked:state.locked,until:Number(state.lockedUntil)||0};
  }
  function mount(app){
@@ -21,7 +21,7 @@ globalThis.VengeanceUI=(()=>{
   function draw(state){
    last=model(state);panel.dataset.mode=last.mode;
    q("[data-condition]").textContent=last.mode;q("[data-count]").textContent=last.mode==="UNAVAILABLE"?"—":String(last.count).padStart(3,"0");
-   q("[data-state]").textContent=last.locked?"CONTAINMENT CONFIRMED // NEW REQUESTS DENIED":last.mode==="UNAVAILABLE"?"SECURITY STATUS UNAVAILABLE":last.mode==="ELEVATED"?"SUSPICIOUS ACTIVITY // OWNER REVIEW REQUIRED":"CONTROLLER ONLINE // MONITORING";
+   q("[data-state]").textContent=last.locked?"CONTAINMENT CONFIRMED // NEW REQUESTS DENIED":last.mode==="UNAVAILABLE"?"SECURITY STATUS UNAVAILABLE":last.mode==="LOGIN CONTAINMENT"?"NEW SIGN-INS TEMPORARILY PAUSED":last.mode==="ELEVATED"?"SUSPICIOUS ACTIVITY // OWNER REVIEW REQUIRED":"CONTROLLER ONLINE // MONITORING";
    for(const sel of ["[data-alfred]","[data-bat]"])q(sel).textContent=last.locked?"CONTAINMENT ACTIVE":last.mode==="UNAVAILABLE"?"UNKNOWN":"NOT IN LOCKDOWN";
    q("[data-session]").textContent=last.locked?"PRIOR SESSIONS INVALIDATED":last.mode==="UNAVAILABLE"?"UNKNOWN":state?.codewordVersion?"CODEWORD ACTIVE":"CODEWORD NOT ENROLLED";
    q("[data-events]").textContent=last.events.slice().reverse().map(e=>new Date(e.at).toLocaleString()+" // "+labels[e.kind]+" ×"+e.count).join("\n")||(last.mode==="UNAVAILABLE"?"No confirmed incident status.":"No recorded incidents in retained history.");

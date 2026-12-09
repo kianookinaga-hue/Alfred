@@ -130,7 +130,7 @@ export default {
       if(request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY||!env.DIAGNOSTIC_KEY)return json({error:"Reauthentication required"},401);
       const state=await incidentCall(env,"lockdown",{source:"alfred"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);
     }
-    const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"");
+    const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
 
     if (url.pathname === "/api/live-transcribe") {

@@ -1,3 +1,4 @@
+import { containmentPage } from "./vengeance-screen.js";
 import {wordField,setupPage,readBoundedForm,validWord} from "./codeword.js";
 import {incidentCall} from "./incident-control.js";
 import { incidentEvent } from "./incident-control.js";
@@ -37,7 +38,7 @@ export function protectAsset(result){
  const h=new Headers(result.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
  return new Response(result.body,{status:result.status,statusText:result.statusText,headers:h});
 }
-export async function ownerGate(request,env,url,revokedBefore=0,version=""){
+export async function ownerGate(request,env,url,revokedBefore=0,version="",loginLockedUntil=0){
  const path=url.pathname;
  if(path==="/codeword/setup"){
    if(!env.INCIDENT_CONTROL)return response("Security controller unavailable",503);
@@ -55,6 +56,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version=""){
    return response(null,303,{"Location":"/unlock","Set-Cookie":name+"=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
  }
  if(path==="/unlock"){
+   if(loginLockedUntil>Date.now())return loginContainment(request,loginLockedUntil);
    if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1",version,url.searchParams.get("setup")==="1");
    if(request.method!=="POST")return response("Method not allowed",405);
    if(request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
@@ -66,10 +68,10 @@ export async function ownerGate(request,env,url,revokedBefore=0,version=""){
    try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
    const form=new URLSearchParams(await new Blob(parts).text());const key=form.get("key")||"";
    const core=form.get("core")==="1",setup=form.get("setup")==="1";
-   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core,version,setup);}
+   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){const event=await incidentEvent(env,"alfred-signin-failed");if(event?.loginLockedUntil>Date.now())return loginContainment(request,event.loginLockedUntil);return loginPage(true,core,version,setup);}
    if(version){
      const result=await incidentCall(env,"codeword-verify",{version,word:form.get("codeword")||""});
-     if(!result?.verified||result.version!==version){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core,version,setup);}
+     if(!result?.verified||result.version!==version){const event=await incidentEvent(env,"alfred-signin-failed");if(event?.loginLockedUntil>Date.now())return loginContainment(request,event.loginLockedUntil);return loginPage(true,core,version,setup);}
    }
    const exp=Math.floor(Date.now()/1000)+ttl,nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=exp+"."+nonce;
    const sig=await signature(env.DIAGNOSTIC_KEY,"alfred-owner-v1:"+payload+(version?":"+version:""));
@@ -91,3 +93,5 @@ export async function ownerGate(request,env,url,revokedBefore=0,version=""){
  if(request.method==="GET"&&(path==="/"||path.endsWith(".html")))return response(null,303,{"Location":"/unlock"+(url.searchParams.get("speechcore")==="1"?"?core=1":"")});
  return response("Not found",404);
 }
+
+function loginContainment(request,until){return containmentPage(request,{locked:true,lockedUntil:until,loginOnly:true})||response("Temporary login containment. Try again shortly.",429,{"Retry-After":String(Math.max(1,Math.ceil((until-Date.now())/1000)))});}

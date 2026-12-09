@@ -39,8 +39,16 @@ export class IncidentControl {
     const last=state.events.at(-1);
     if(last?.kind===data.kind&&now-last.at<30000){last.count=(last.count||1)+1;last.at=now;}
     else state.events.push({kind:data.kind,at:now,count:1});
+    if(data.kind.endsWith("-signin-failed")&&!(state.loginLockedUntil>now)&&!(state.lockedUntil>now)){
+     const failures=(state.loginFailures||[]).filter(t=>t>now-60000);
+     failures.push(now);
+     if(failures.length>=5){
+      state.loginLockedUntil=now+60000;state.loginFailures=[];
+      state.events.push({kind:"automatic-login-containment",at:now,count:1});
+     }else state.loginFailures=failures;
+    }
     state.events=state.events.slice(-50);await tx.put("incident-v1",state);
-    return json({recorded:true});
+    return json({recorded:true,loginLockedUntil:state.loginLockedUntil||0});
    }
    if(path==="/lockdown"){
     if(!["alfred","batcomputer"].includes(data.source))return json({error:"Invalid source"},400);
@@ -49,7 +57,7 @@ export class IncidentControl {
     state.events.push({kind:"manual-lockdown",source:data.source,at:now,count:1});state.events=state.events.slice(-50);
     await tx.put("incident-v1",state);
    }else if(path!=="/status")return json({error:"Unknown operation"},404);
-   return json({locked:state.lockedUntil>now,lockedUntil:state.lockedUntil,revokedBefore:state.revokedBefore,codewordVersion:state.codeword?.version||"",events:state.events});
+   return json({locked:state.lockedUntil>now,lockedUntil:state.lockedUntil,revokedBefore:state.revokedBefore,codewordVersion:state.codeword?.version||"",loginLockedUntil:state.loginLockedUntil||0,events:state.events});
   });
  }
 }
@@ -58,7 +66,7 @@ export async function incidentCall(env,action,data={}){
  try{const response=await env.INCIDENT_CONTROL.getByName("shared").fetch("https://incident.internal/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});if(!response.ok)throw Error("Incident control unavailable");return await response.json();}
  catch{return {unavailable:true};}
 }
-export async function incidentEvent(env,kind){await incidentCall(env,"event",{kind});}
+export async function incidentEvent(env,kind){return incidentCall(env,"event",{kind});}
 export function incidentDenied(state){
  if(state?.unavailable)return json({error:"Security controller unavailable. Access temporarily paused."},503);
  if(state?.locked)return json({error:"Emergency lockdown is active. Access is temporarily paused.",lockedUntil:state.lockedUntil},423);
