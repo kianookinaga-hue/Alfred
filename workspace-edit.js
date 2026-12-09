@@ -8,7 +8,15 @@ const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
   if (/^(?:check|show|report)\s+(?:my\s+|the\s+)?(?:workspace edit status|last edit status)$/i.test(q)) return {kind:"edit-status"};
-  let m=q.match(/^replace\s+text\s+"([^"]{1,1000})"\s+with\s+"([^"]{1,4000})"\s+in\s+(?:my\s+|the\s+|shared\s+)*(?:document|file)\s+(.+\.docx)$/i);
+  let m=q.match(/^rotate\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+(clockwise|counterclockwise|180 degrees)$/i);
+  if(m)return {kind:"photo",mode:"rotate",target:clean(m[1]),angle:m[2].toLowerCase()==="clockwise"?90:m[2].toLowerCase()==="counterclockwise"?-90:180};
+  m=q.match(/^flip\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+(horizontally|vertically)$/i);
+  if(m)return {kind:"photo",mode:"flip",target:clean(m[1]),axis:m[2].toLowerCase()};
+  m=q.match(/^resize\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+to\s+(\d{1,4})\s*(?:x|×|by)\s*(\d{1,4})(?:\s+pixels)?$/i);
+  if(m)return {kind:"photo",mode:"resize",target:clean(m[1]),width:Number(m[2]),height:Number(m[3])};
+  m=q.match(/^crop\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+to\s+(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})$/i);
+  if(m)return {kind:"photo",mode:"crop",target:clean(m[1]),x:Number(m[2]),y:Number(m[3]),width:Number(m[4]),height:Number(m[5])};
+  m=q.match(/^replace\s+text\s+"([^"]{1,1000})"\s+with\s+"([^"]{1,4000})"\s+in\s+(?:my\s+|the\s+|shared\s+)*(?:document|file)\s+(.+\.docx)$/i);
   if(m)return {kind:"file",mode:"replace-text",target:clean(m[3]),search:m[1],content:m[2]};
   m=q.match(/^rotate\s+page\s+(\d{1,3})\s+of\s+(?:my\s+|the\s+|shared\s+)*(?:pdf|document|file)\s+(.+?\.pdf)\s+(clockwise|counterclockwise|180 degrees)$/i);
   if(m)return {kind:"file",mode:"rotate-pdf",target:clean(m[2]),page:Number(m[1]),angle:m[3].toLowerCase()==="clockwise"?90:m[3].toLowerCase()==="counterclockwise"?-90:180};
@@ -34,7 +42,7 @@ export async function editWorkspace(env,intent){
   try{
     if(intent.kind==="edit-status"){
       const last=await mem.get("batcomputer-note-edit-result-v1","json");
-      return reply(last?("Last acknowledged desktop note edit: "+(last.ok?"saved.":"not saved. "+last.reason)+" "+new Date(last.at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",hour12:true})+" HST."):"No desktop note edit has been acknowledged yet.");
+      return reply(last?("Last acknowledged desktop workspace edit: "+(last.ok?"saved.":"not saved. "+last.reason)+" "+new Date(last.at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",hour12:true})+" HST."):"No desktop workspace edit has been acknowledged yet.");
     }
     if(intent.kind==="journal"){
       if(!env.JOURNAL_STORE)return reply("Transactional journal storage is unavailable. Nothing was changed.");
@@ -79,6 +87,20 @@ export async function editWorkspace(env,intent){
       }
       await mem.put(ORGANIZER_KEY,JSON.stringify(entries.map(x=>x.id===entry.id?updated:x)));
       return reply("Saved organizer edit: "+updated.title+(updated.date?" on "+updated.date:"")+(updated.time?" at "+updated.time:"")+".");
+    }
+    if(intent.kind==="photo"){
+      const {keys}=await mem.list({prefix:"shared-library:file:"});
+      const matches=keys.filter(x=>same(x.metadata?.name,intent.target));
+      if(matches.length!==1)return reply("Specify one exact, unique shared photo filename. Nothing was changed.");
+      const meta=matches[0].metadata;
+      if(!/\.(png|jpe?g|webp)$/i.test(meta.name)||!meta.digest||meta.size>8*1024*1024)return reply("Only shared JPEG, PNG and WebP images up to 8 MiB can be edited.");
+      const state=await mem.get("batcomputer-bridge-status-v1","json");
+      if(!state?.photoEdits||Date.now()-state.updated>=45000)return reply("Open the updated Batcomputer on an authorized device so it can process the photo edit.");
+      const key="batcomputer-bridge-commands-v1",pending=rows(await mem.get(key,"json")).filter(x=>Date.now()-x.created<120000);
+      if(pending.length>=12)return reply("The desktop command queue is full.");
+      const command={id:crypto.randomUUID(),kind:"photo-edit",fileId:meta.id,digest:meta.digest,name:meta.name,edit:intent,created:Date.now()};
+      await mem.put(key,JSON.stringify([...pending,command]));
+      return reply("Queued the requested photo edit to "+meta.name+". Ask me to check workspace edit status for the confirmed result.");
     }
     if(intent.kind==="file"){
       // Shared library uses UUID keys and metadata; preserve the existing ID, name, and creation date.
