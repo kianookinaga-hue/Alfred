@@ -17,7 +17,7 @@ export function naturalWorkspaceCandidate(text){
 }
 export function explicitWorkspaceMutation(text){
  const q=clean(text).replace(/^(?:(?:hey )?alfred[,. ]+)?/i,"").replace(/^(?:please |actually[, ]+|now )*/i,"");
- if(/\b(?:how (?:do|can|would|should) (?:i|we)|what if|what would happen|hypothetically|do not|don't|never|without (?:editing|changing|saving))\b/i.test(q))return false;
+ if(/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|what would happen|what happens|hypothetically|do not|don't|never|without (?:editing|changing|saving))\b/i.test(q))return false;
  return edit.test(q)&&(/^(?:can|could|would|will) you\b/i.test(q)||/^(?:i (?:want|need|would like) you to|i(?:'d|’d) like you to|i (?:want|need) (?:my|the))\b/i.test(q)||/^(?:edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|complete|mark|open|launch|record|log)\b/i.test(q));
 }
 const str={type:"STRING"},num={type:"INTEGER"};
@@ -38,7 +38,7 @@ export function validateNaturalWorkspace(args,latest){
  if(!naturalWorkspaceDeclaration.parameters.properties.operation.enum.includes(op))return null;
  if(!readOps.has(op)&&!explicitWorkspaceMutation(latest))return null;
  const target=clean(args.target), content=clean(args.content), search=clean(args.search);
- if(op==="clarify")return {kind:"clarify",question:"I need a little more detail: which item or change did you mean?"};
+ if(op==="clarify")return {kind:"clarify",question:bounded(args.question,240)&&args.question.trim().endsWith("?")?args.question.trim():"I need a little more detail: which item or change did you mean?"};
  if(op==="list_notes")return {kind:"note-read",list:true};
  if(op==="search_notes"&&bounded(search,200))return {kind:"note-read",query:search};
  if(op==="read_note"&&bounded(target,200))return {kind:"note-read",title:target};
