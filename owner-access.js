@@ -1,3 +1,4 @@
+import { incidentEvent } from "./incident-control.js";
 // Server-side owner gate. Existing API bearer credentials are kept for trusted
 // integrations; the browser UI and voice sockets require an expiring session.
 const name="__Host-alfred-session", ttl=12*60*60;
@@ -12,14 +13,14 @@ function equal(a,b){
  if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;
  let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
 }
-export async function ownerSession(request,env,now=Date.now()){
+export async function ownerSession(request,env,now=Date.now(),revokedBefore=0){
  const secret=env.DIAGNOSTIC_KEY;if(!secret)return false;
  const cookie=request.headers.get("Cookie")||"";
  const token=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||"";
  const match=/^(\d{10,13})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(token);
  if(!match)return false;
  const [,exp,nonce,sig]=match;const seconds=Math.floor(now/1000);
- if(Number(exp)<=seconds||Number(exp)>seconds+ttl)return false;
+ if(Number(exp)<=seconds||Number(exp)>seconds+ttl||(revokedBefore>0&&(Number(exp)-ttl)*1000<revokedBefore))return false;
  return equal(sig,await signature(secret,"alfred-owner-v1:"+exp+"."+nonce));
 }
 function response(body,status=200,extra={}){return new Response(body,{status,headers:{...headers,...extra}});}
@@ -34,21 +35,21 @@ export function protectAsset(result){
  const h=new Headers(result.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
  return new Response(result.body,{status:result.status,statusText:result.statusText,headers:h});
 }
-export async function ownerGate(request,env,url){
+export async function ownerGate(request,env,url,revokedBefore=0){
  const path=url.pathname;
  if(path==="/unlock"){
    if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1");
    if(request.method!=="POST")return response("Method not allowed",405);
    if(request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
    if(!env.DIAGNOSTIC_KEY)return response("Unavailable",503);
-   if(!await limited(env,request))return response("Too many attempts. Try again later.",429,{"Retry-After":"60"});
+   if(!await limited(env,request)){await incidentEvent(env,"alfred-rate-limited");return response("Too many attempts. Try again later.",429,{"Retry-After":"60"});}
    if(request.headers.get("Content-Type")?.split(";")[0]!=="application/x-www-form-urlencoded")return response("Invalid request",415);
    const reader=request.body?.getReader();if(!reader)return response("Invalid request",400);
    let size=0,parts=[];
    try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>4096){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
    const form=new URLSearchParams(await new Blob(parts).text());const key=form.get("key")||"";
    const core=form.get("core")==="1";
-   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY)))return loginPage(true,core);
+   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core);}
    const exp=Math.floor(Date.now()/1000)+ttl,nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=exp+"."+nonce;
    const sig=await signature(env.DIAGNOSTIC_KEY,"alfred-owner-v1:"+payload);
    return response(null,303,{"Location":core?"/?speechcore=1":"/","Set-Cookie":name+"="+payload+"."+sig+"; Path=/; Max-Age="+ttl+"; Secure; HttpOnly; SameSite=Strict"});
@@ -63,7 +64,7 @@ export async function ownerGate(request,env,url){
    if(request.method==="POST"&&request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY&&env.OWNER_ATTEMPTS&&!await limited(env,request))return response("Too many attempts",429,{"Retry-After":"60"});
    return null;
  }
- if(await ownerSession(request,env))return null;
+ if(await ownerSession(request,env,Date.now(),revokedBefore))return null;
  if(websocket)return response("Unauthorized",401);
  if(request.method==="GET"&&(path==="/"||path.endsWith(".html")))return response(null,303,{"Location":"/unlock"+(url.searchParams.get("speechcore")==="1"?"?core=1":"")});
  return response("Not found",404);
