@@ -119,6 +119,11 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Installation assets contain only the public icon and app metadata.
+    // No application HTML, scripts, data, or API access are made public.
+    if (["GET","HEAD"].includes(request.method) && new Set(["/manifest.webmanifest","/alfred-touch-v1.png","/alfred-icon-192-v1.png","/alfred-icon-512-v1.png"]).has(url.pathname)) {
+      return protectAsset(await env.ASSETS.fetch(request));
+    }
     const security=await incidentCall(env,"status");
     const paused=incidentDenied(security);
     if(paused)return containmentPage(request,security)||paused;
