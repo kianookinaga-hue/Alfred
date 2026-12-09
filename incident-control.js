@@ -1,3 +1,4 @@
+import {validWord,makeVerifier,verifyWord} from "./codeword.js";
 // Shared incident state, only reachable through a Worker binding.
 // No raw IP addresses, credentials or personal contents are recorded.
 const json=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
@@ -12,6 +13,27 @@ export class IncidentControl {
   // Durable Object storage operations are serialized transactionally.
   return this.storage.transaction(async tx=>{
    const state=await tx.get("incident-v1")||initial();const now=Date.now();
+   if(path==="/codeword-verify"||path==="/codeword-set"){
+    if(state.lockedUntil>now)return json({verified:false,reason:"locked"});
+    const current=state.codeword;
+    if(path==="/codeword-verify"&&!current)return json({verified:false,reason:"not-configured"});
+    if(data.version!==(current?.version||""))return json({verified:false,reason:"changed"});
+    const attempts=(state.codewordAttempts||[]).filter(t=>t>now-60000);
+    if(attempts.length>=5)return json({verified:false,reason:"rate-limited"});
+    attempts.push(now);state.codewordAttempts=attempts;
+    if(path==="/codeword-verify"){
+     const verified=await verifyWord(data.word,current);
+     await tx.put("incident-v1",state);
+     return json({verified,version:current.version});
+    }
+    if(!validWord(data.next)||(current&&!await verifyWord(data.old,current))){
+     await tx.put("incident-v1",state);return json({verified:false});
+    }
+    state.codeword=await makeVerifier(data.next);
+    state.codewordAttempts=[];
+    await tx.put("incident-v1",state);
+    return json({verified:true,version:state.codeword.version});
+   }
    if(path==="/event"){
     if(!allowed.has(data.kind))return json({error:"Invalid event"},400);
     const last=state.events.at(-1);
@@ -27,7 +49,7 @@ export class IncidentControl {
     state.events.push({kind:"manual-lockdown",source:data.source,at:now,count:1});state.events=state.events.slice(-50);
     await tx.put("incident-v1",state);
    }else if(path!=="/status")return json({error:"Unknown operation"},404);
-   return json({locked:state.lockedUntil>now,lockedUntil:state.lockedUntil,revokedBefore:state.revokedBefore,events:state.events});
+   return json({locked:state.lockedUntil>now,lockedUntil:state.lockedUntil,revokedBefore:state.revokedBefore,codewordVersion:state.codeword?.version||"",events:state.events});
   });
  }
 }
