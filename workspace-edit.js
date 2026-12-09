@@ -1,3 +1,4 @@
+import { editDocx, editPdf } from "./document-edit.js";
 // Owner-requested, exact-target workspace edits. No model needed and no arbitrary code execution.
 const NOTE_KEY="alfred-cloud-notes-v1", LOCAL_KEY="batcomputer-bridge-notes-v1", ORGANIZER_KEY="alfred-organizer-v1";
 const rows=x=>Array.isArray(x)?x:[];
@@ -7,7 +8,11 @@ const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
   if (/^(?:check|show|report)\s+(?:my\s+|the\s+)?(?:workspace edit status|last edit status)$/i.test(q)) return {kind:"edit-status"};
-  let m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+)?journal entry\s+(?:containing\s+)?(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
+  let m=q.match(/^replace\s+text\s+"([^"]{1,1000})"\s+with\s+"([^"]{1,4000})"\s+in\s+(?:my\s+|the\s+|shared\s+)*(?:document|file)\s+(.+\.docx)$/i);
+  if(m)return {kind:"file",mode:"replace-text",target:clean(m[3]),search:m[1],content:m[2]};
+  m=q.match(/^rotate\s+page\s+(\d{1,3})\s+of\s+(?:my\s+|the\s+|shared\s+)*(?:pdf|document|file)\s+(.+?\.pdf)\s+(clockwise|counterclockwise|180 degrees)$/i);
+  if(m)return {kind:"file",mode:"rotate-pdf",target:clean(m[2]),page:Number(m[1]),angle:m[3].toLowerCase()==="clockwise"?90:m[3].toLowerCase()==="counterclockwise"?-90:180};
+  m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+)?journal entry\s+(?:containing\s+)?(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
   if(m)return {kind:"journal",mode:"replace",target:clean(m[1]),content:m[2].trim()};
   m=q.match(/^append\s+([\s\S]+?)\s+to\s+(?:my\s+|the\s+)?journal entry\s+(?:containing\s+)?(.+)$/i);
   if(m)return {kind:"journal",mode:"append",target:clean(m[2]),content:m[1].trim()};
@@ -81,16 +86,26 @@ export async function editWorkspace(env,intent){
       const matches=keys.filter(x=>same(x.metadata?.name,intent.target));
       if(matches.length!==1)return reply("Specify one exact, unique filename from Shared File Library. Nothing was changed.");
       const key=matches[0].name, meta=matches[0].metadata;
-      if(!/\.(txt|md|csv|json|xml|log|tsv)$/i.test(meta.name))return reply("Only shared plain-text document formats can be edited by Alfred right now. Nothing was changed.");
-      if(!Number.isFinite(meta.size)||meta.size>1024*1024)return reply("The file exceeds the current one MiB edit limit. Nothing was changed.");
+      const word=/\.docx$/i.test(meta.name), pdf=/\.pdf$/i.test(meta.name), text=/\.(txt|md|csv|json|xml|log|tsv)$/i.test(meta.name);
+      if(!word&&!pdf&&!text)return reply("Use the photo editing or file replacement controls for this format. Nothing was changed.");
+      const limit=(word||pdf?8:1)*1024*1024;
+      if(!Number.isFinite(meta.size)||meta.size>limit)return reply("The file exceeds the supported edit limit. Nothing was changed.");
       const found=await mem.getWithMetadata(key,"arrayBuffer");
       if(!found.value||found.metadata?.digest!==meta.digest)return reply("The file changed or could not be retrieved. Nothing was changed.");
-      const old=new TextDecoder("utf-8",{fatal:true}).decode(found.value);
-      const content=changeText(old,intent);
-      if(!content.trim())return reply("An empty replacement is not permitted.");
-      if(/\.json$/i.test(meta.name)){try{JSON.parse(content)}catch{return reply("The replacement would be invalid JSON. Nothing was changed.");}}
-      const bytes=new TextEncoder().encode(content);
-      if(bytes.length>1024*1024)return reply("The replacement exceeds one MiB. Nothing was changed.");
+      let bytes;
+      if(word||pdf){
+        try{bytes=await (word?editDocx:editPdf)(new Uint8Array(found.value),intent);}
+        catch(e){return reply("Document edit not saved: "+String(e?.message||"Unsupported document").slice(0,300));}
+      }else{
+        if(!["replace","append"].includes(intent.mode))return reply("Use append or replace for this text file.");
+        const old=new TextDecoder("utf-8",{fatal:true}).decode(found.value), content=changeText(old,intent);
+        if(!content.trim())return reply("An empty replacement is not permitted.");
+        if(/\.json$/i.test(meta.name)){try{JSON.parse(content)}catch{return reply("The replacement would be invalid JSON. Nothing was changed.");}}
+        bytes=new TextEncoder().encode(content);
+      }
+      if(bytes.length>limit)return reply("The replacement exceeds the supported edit limit. Nothing was changed.");
+      const latest=await mem.getWithMetadata(key,"arrayBuffer");
+      if(latest.metadata?.digest!==meta.digest)return reply("The file changed before saving. Nothing was changed.");
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
       // Retain the previous version for recovery, outside the ordinary file listing.
       await mem.put("shared-library:previous:"+meta.id,found.value,{metadata:found.metadata});
