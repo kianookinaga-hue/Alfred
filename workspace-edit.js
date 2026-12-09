@@ -7,9 +7,9 @@ const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
   let m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
-  if(m)return {kind:m[1].toLowerCase()==="note"?"note":"file",mode:"replace",target:clean(m[2]),content:clean(m[3])};
+  if(m)return {kind:m[1].toLowerCase()==="note"?"note":"file",mode:"replace",target:clean(m[2]),content:m[3].trim()};
   m=q.match(/^append\s+([\s\S]+?)\s+to\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+)$/i);
-  if(m)return {kind:m[2].toLowerCase()==="note"?"note":"file",mode:"append",target:clean(m[3]),content:clean(m[1])};
+  if(m)return {kind:m[2].toLowerCase()==="note"?"note":"file",mode:"append",target:clean(m[3]),content:m[1].trim()};
   m=q.match(/^(?:rename|retitle)\s+(?:my\s+|the\s+)*(task|event|appointment|calendar entry)\s+(.+?)\s+to\s+(.+)$/i);
   if(m)return {kind:"organizer",entryKind:m[1].toLowerCase()==="task"?"task":"event",mode:"rename",target:clean(m[2]),title:clean(m[3])};
   m=q.match(/^reschedule\s+(?:my\s+|the\s+)*(task|event|appointment|calendar entry)\s+(.+?)\s+to\s+(\d{4}-\d{2}-\d{2})(?:\s+at\s+([01]\d|2[0-3]):([0-5]\d))?$/i);
