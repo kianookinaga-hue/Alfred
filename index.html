@@ -653,10 +653,10 @@ style="display:none">
 
 </section>
 
-<footer class="footer">
+<footer class="footer" style="flex-wrap:wrap">
   <span>ALFRED</span>
   <span>ALFRED <b class="red">//</b> VOICE</span>
-  <a href="/codeword/setup" style="color:inherit;border:1px solid #555;padding:5px 10px;font:inherit">CODEWORD SETUP</a>
+  <a href="/codeword/setup" style="color:#f4b7bd;border:1px solid #a64149;padding:12px;font:600 12px system-ui">CODEWORD SETUP</a>
   <form method="post" action="/lock" id="owner-lock"><button type="submit" style="color:inherit;background:transparent;border:1px solid #555;padding:5px 10px;font:inherit;cursor:pointer">LOCK ALFRED</button></form>
 </footer>
 
@@ -1833,6 +1833,6 @@ if(speechCoreMode){
  start.onclick=async()=>{start.disabled=true;status.textContent='LOADING';try{getAccessKey();warmVoice();await bootPromise;status.textContent='CONNECTING // secure relay';test.disabled=false;connectSpeech('core');navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){status.textContent='ERROR: '+e.message;start.disabled=false}};
  test.onclick=async()=>{if(window.coreBusy||window.coreTesting)return;window.coreTesting=true;unlockCloneAudio();await cloneContext.resume();test.disabled=true;status.textContent='PROCESSING';const t=performance.now();try{const ok=await speak('Speech Core online. Voice system operational, sir.');status.textContent=ok?'READY // test completed in '+Math.round(performance.now()-t)+' ms':'TEST FAILED // '+voiceStatus.textContent}catch(e){status.textContent='ERROR: '+e.message}finally{window.coreTesting=false;test.disabled=false}};
 }
-</script><script src="./mobile-workspace.js?v=3"></script><script src="./vengeance-ui.js?v=1"></script>
+</script><script src="./mobile-workspace.js?v=3"></script><script src="./vengeance-ui.js?v=2"></script>
 <script>VengeanceUI.mount("alfred");</script>
 </body></html>
