@@ -18,6 +18,8 @@ import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
+import { spokenAnswer } from "./spoken-answer.js";
+
 const ELEVENLABS_DEFAULT_VOICE = "uGzSA2XukMgWDH5aedwx";
 const MAX_SPEECH_TEXT = 4000;
 const MAX_SPEECH_BODY = 25000;
@@ -60,11 +62,13 @@ async function synthesizeVoice(request, env) {
   } catch {
     return json({ error: "Invalid JSON." }, 400);
   }
-  const text = typeof body?.text === "string" ? body.text.trim() : "";
-  if (!text || text.length > MAX_SPEECH_TEXT) {
+  const rawText = typeof body?.text === "string" ? body.text.trim() : "";
+  const text = spokenAnswer(rawText);
+  if (!rawText || rawText.length > MAX_SPEECH_TEXT) {
     return json({ error: "Speech text must be 1 to 4000 characters." }, 400);
   }
 
+  if (!text) return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
   const streaming = new URL(request.url).searchParams.get("stream") === "1";
   const variant = streaming ? "/stream?output_format=pcm_24000" : "?output_format=mp3_44100_64";
   const controller = new AbortController();
@@ -79,7 +83,7 @@ async function synthesizeVoice(request, env) {
           "Content-Type": "application/json",
           Accept: streaming ? "audio/pcm" : "audio/mpeg",
         },
-        body: JSON.stringify({ text, previous_text: typeof body.previousText === "string" ? body.previousText.slice(-400) : undefined, model_id: "eleven_flash_v2_5", seed: 2022, voice_settings: { stability: 0.82, similarity_boost: 0.9, speed: 1 } }),
+        body: JSON.stringify({ text, previous_text: typeof body.previousText === "string" ? spokenAnswer(body.previousText).slice(-400) || undefined : undefined, model_id: "eleven_flash_v2_5", seed: 2022, voice_settings: { stability: 0.82, similarity_boost: 0.9, speed: 1 } }),
         redirect: "manual",
         signal: controller.signal,
       }
