@@ -8,7 +8,12 @@ const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
   if (/^(?:check|show|report)\s+(?:my\s+|the\s+)?(?:workspace edit status|last edit status)$/i.test(q)) return {kind:"edit-status"};
-  let m=q.match(/^rotate\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+(clockwise|counterclockwise|180 degrees)$/i);
+  if (/^(?:view|see|read|look at|analyze|analyse|inspect)\s+(?:my\s+|the\s+)?(?:batcomputer\s+|desktop\s+)?screen[.!?]*$/i.test(q))return {kind:"screen-help"};
+  let m=q.match(/^share\s+(?:my\s+|the\s+)?(?:local|desktop|batcomputer)\s+file\s+(.+)$/i);
+  if(m)return {kind:"local-file",mode:"share",target:clean(m[1])};
+  m=q.match(/^apply\s+(?:the\s+)?shared\s+(?:revision\s+of\s+)?(?:file\s+)?(.+?)\s+to\s+(?:my\s+|the\s+)?(?:local|desktop|batcomputer)\s+file\s+(.+)$/i);
+  if(m)return {kind:"local-file",mode:"apply",source:clean(m[1]),target:clean(m[2])};
+  m=q.match(/^rotate\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+(clockwise|counterclockwise|180 degrees)$/i);
   if(m)return {kind:"photo",mode:"rotate",target:clean(m[1]),angle:m[2].toLowerCase()==="clockwise"?90:m[2].toLowerCase()==="counterclockwise"?-90:180};
   m=q.match(/^flip\s+(?:my\s+|the\s+|shared\s+)?(?:photo|image)\s+(.+?)\s+(horizontally|vertically)$/i);
   if(m)return {kind:"photo",mode:"flip",target:clean(m[1]),axis:m[2].toLowerCase()};
@@ -87,6 +92,26 @@ export async function editWorkspace(env,intent){
       }
       await mem.put(ORGANIZER_KEY,JSON.stringify(entries.map(x=>x.id===entry.id?updated:x)));
       return reply("Saved organizer edit: "+updated.title+(updated.date?" on "+updated.date:"")+(updated.time?" at "+updated.time:"")+".");
+    }
+    if(intent.kind==="screen-help")return reply("Open Shared File Library on Batcomputer, choose Share one screen snapshot and approve the preview. If your device does not support screen capture, upload a screenshot instead. Then ask me to describe the named image. I cannot see your screen until you share it.");
+    if(intent.kind==="local-file"){
+      const state=await mem.get("batcomputer-bridge-status-v1","json");
+      if(!state?.fileActions||Date.now()-state.updated>=45000)return reply("The updated Batcomputer must be open on the device holding the file.");
+      const local=rows(await mem.get("batcomputer-bridge-files-v1","json")).filter(x=>x.type!=="folder"&&same(x.name,intent.target));
+      if(local.length!==1)return reply("Specify a unique filename from the last desktop snapshot. Nothing was changed.");
+      const command={id:crypto.randomUUID(),kind:"local-file",mode:intent.mode,name:local[0].name,created:Date.now()};
+      if(intent.mode==="apply"){
+        const {keys}=await mem.list({prefix:"shared-library:file:"});
+        const matches=keys.filter(x=>same(x.metadata?.name,intent.source));
+        if(matches.length!==1)return reply("Specify one unique shared revision filename.");
+        const meta=matches[0].metadata;
+        if(meta.name.split(".").pop().toLowerCase()!==command.name.split(".").pop().toLowerCase())return reply("The file extensions must match.");
+        command.fileId=meta.id;command.digest=meta.digest;command.sourceName=meta.name;
+      }
+      const key="batcomputer-bridge-commands-v1",pending=rows(await mem.get(key,"json")).filter(x=>Date.now()-x.created<120000);
+      if(pending.length>=12)return reply("Desktop command queue is full.");
+      await mem.put(key,JSON.stringify([...pending,command]));
+      return reply("Queued the file request. Approve it on the Batcomputer holding the file. Ask me to check workspace edit status for confirmation.");
     }
     if(intent.kind==="photo"){
       const {keys}=await mem.list({prefix:"shared-library:file:"});
