@@ -1010,8 +1010,9 @@ async function resolveIntent(request,env){
  const editIntent=workspaceEditIntent(b.text);
  if(editIntent)return json(await editWorkspace(env,editIntent));
  const naturalCandidate=naturalWorkspaceCandidate(b.text);
+ const naturalEdit=naturalCandidate&&explicitWorkspaceMutation(b.text);
  const academyIntent=trainingIntent(b.text);
- if(!naturalCandidate&&academyIntent)return json(await readTraining(env.MEMORY,academyIntent));
+ if(academyIntent&&!naturalEdit)return json(await readTraining(env.MEMORY,academyIntent));
  const docIntent=documentIntent(b.text);
  if(!naturalCandidate&&docIntent)return json(await readDocuments(env,docIntent));
  const noteIntent=noteReadIntent(b.text);
@@ -1019,16 +1020,26 @@ async function resolveIntent(request,env){
  const workspaceIntent=workspaceReadIntent(b.text);
  if(!naturalCandidate&&workspaceIntent)return json(await readWorkspace(env,workspaceIntent));
  if(!naturalCandidate&&(!needsPersonalTools(b.text)||isWebQuery(b.text)))return json({handled:false});
- const key=env.GEMINI_API_KEY?.trim();if(!key)return naturalCandidate?json({handled:true,reply:"Workspace intelligence is unavailable. No action was confirmed."}):json({error:"Gemini unavailable"},503);
+ const directRead=/^(?:(?:hey )?alfred[, ]+)?(?:please )?(?:read|list|show|search|find|summarize|summarise|describe)\b/i.test(b.text.trim())&&!naturalEdit;
+ const readFallback=async()=>{
+   if(naturalEdit)return null;
+   if(docIntent)return readDocuments(env,docIntent);
+   if(noteIntent)return readSavedNotes(env.MEMORY,noteIntent);
+   if(workspaceIntent)return readWorkspace(env,workspaceIntent);
+   return null;
+ };
+ if(directRead){const result=await readFallback();if(result)return json(result);}
+
+ const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence is unavailable. No action was confirmed."}):json({error:"Gemini unavailable"},503); }
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
  let model=toolModelCache;
  if(!model||Date.now()>toolModelExpiry){
  const catalog=await fetch(base+"models?pageSize=1000",{headers,signal:AbortSignal.timeout(10000)});
- if(!catalog.ok)return json({error:"Gemini catalog unavailable"},503);
+ if(!catalog.ok){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence is temporarily unavailable. No change was confirmed."}):json({error:"Gemini catalog unavailable"},503);}
  const models=(await catalog.json()).models||[];
  model=models.find(m=>m.name==="models/gemini-3.5-flash-lite"&&m.supportedGenerationMethods?.includes("generateContent"))||models.find(m=>/flash-lite/.test(m.name)&&!/preview|experimental|image|audio/.test(m.name)&&m.supportedGenerationMethods?.includes("generateContent"))||models.find(m=>/flash/.test(m.name)&&!/preview|experimental|image|audio|live|tts/.test(m.name)&&m.supportedGenerationMethods?.includes("generateContent"));
- if(!model)return json({error:"No compatible Gemini model"},503);
+ if(!model){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"No compatible workspace intelligence model is available. No change was confirmed."}):json({error:"No compatible Gemini model"},503);}
  toolModelCache=model;toolModelExpiry=Date.now()+3600000;
  }
  const str={type:"STRING"};
@@ -1053,10 +1064,10 @@ async function resolveIntent(request,env){
  const receipts=[];let used=0;
  for(let round=0;round<1;round++){
  const response=await fetch(base+model.name+":generateContent",{method:"POST",headers,body:JSON.stringify({contents,systemInstruction,tools:[{functionDeclarations:declarations}],toolConfig:{functionCallingConfig:{mode:round>0?"NONE":"AUTO"}},generationConfig:{temperature:0,maxOutputTokens:1024}}),signal:AbortSignal.timeout(25000)});
- if(!response.ok)return json(used?{handled:true,reply:receipts.join("; ")}:{handled:false,error:"Gemini tool HTTP "+response.status});
+ if(!response.ok){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence could not interpret the request. No change was confirmed."}):json(used?{handled:true,reply:receipts.join("; ")}:{handled:false,error:"Gemini tool HTTP "+response.status});}
  const candidate=(await response.json()).candidates?.[0]?.content;
  const calls=(candidate?.parts||[]).filter(p=>p.functionCall);
- if(!calls.length){if(naturalCandidate&&explicitWorkspaceMutation(b.text))return json({handled:true,reply:"I did not establish a supported change. Nothing was changed; tell me what you want changed and which item."});return json(used?{handled:true,reply:receipts.join("; ")}:{handled:false});}
+ if(!calls.length){if(naturalEdit)return json({handled:true,reply:"I did not establish a supported change. Nothing was changed; tell me what you want changed and which item."});const fallback=await readFallback();if(fallback)return json(fallback);return json(used?{handled:true,reply:receipts.join("; ")}:{handled:false});}
  contents.push(candidate);
  const parts=[];
  for(const p of calls){
