@@ -21,6 +21,7 @@ export class JournalStore {
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec("CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, content TEXT NOT NULL, created TEXT NOT NULL)");
       this.sql.exec("CREATE TABLE IF NOT EXISTS journal_metadata (name TEXT PRIMARY KEY)");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS journal_previous (id TEXT PRIMARY KEY, content TEXT NOT NULL, edited TEXT NOT NULL)");
       if (this.sql.exec("SELECT name FROM journal_metadata WHERE name = 'imported'").toArray().length) return;
 
       const rows = await env.MEMORY.get(legacyKey, "json") ?? [];
@@ -69,6 +70,25 @@ export class JournalStore {
       const query = typeof body.query === "string" ? body.query.toLowerCase().slice(0, 200) : "";
       const rows = this.sql.exec("SELECT id, content, created FROM journal ORDER BY seq DESC").toArray();
       return json({ entries: rows.filter(row => !query || row.content.toLowerCase().includes(query)).slice(0, 50).reverse() });
+    }
+
+    if (body.action === "journal-edit") {
+      const query=typeof body.query==="string"?body.query.trim().toLowerCase():"";
+      const value=typeof body.content==="string"?body.content.trim():"";
+      if(!query||query.length>200||!value||value.length>8000||!["replace","append"].includes(body.mode))return json({error:"Invalid journal edit. Nothing was changed."},400);
+      const result=this.storage.transactionSync(()=>{
+        const all=this.sql.exec("SELECT id, content, created FROM journal").toArray();
+        const exact=all.filter(row=>row.id.toLowerCase()===query);
+        const matches=exact.length?exact:all.filter(row=>row.content.toLowerCase().includes(query));
+        if(matches.length!==1)return {status:409,error:"Specify a unique journal entry using a distinctive excerpt. Nothing was changed."};
+        const row=matches[0], content=body.mode==="append"?row.content+"\n"+value:value;
+        if(content.length>8000)return {status:400,error:"The edited journal entry exceeds 8,000 characters."};
+        this.sql.exec("INSERT OR REPLACE INTO journal_previous (id, content, edited) VALUES (?, ?, ?)",row.id,row.content,new Date().toISOString());
+        this.sql.exec("UPDATE journal SET content = ? WHERE id = ?",content,row.id);
+        return {entry:{...row,content}};
+      });
+      const {status=200,...data}=result;
+      return json(data,status);
     }
 
     if (body.action === "journal-add") {
