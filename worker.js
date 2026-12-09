@@ -1,3 +1,4 @@
+import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
 import { workspaceEditIntent, editWorkspace } from "./workspace-edit.js";
 import { naturalWorkspaceCandidate, explicitWorkspaceMutation, naturalWorkspaceDeclaration, naturalWorkspaceContext, executeNaturalWorkspace } from "./natural-workspace.js";
@@ -120,7 +121,7 @@ export default {
     const url = new URL(request.url);
     const security=await incidentCall(env,"status");
     const paused=incidentDenied(security);
-    if(paused)return paused;
+    if(paused)return containmentPage(request,security)||paused;
     if(url.pathname==="/api/security"){ 
       if(!security)return json({error:"Security controller unavailable"},503);
       if(!await ownerSession(request,env,Date.now(),security.revokedBefore))return json({error:"Owner sign-in required"},401);
