@@ -51,13 +51,19 @@ export async function sharedLibrary(request, memory) {
     if (!name || name.length > 160 || /[\u0000-\u001f\u007f/\\]/.test(name)) {
       return json({ error: "Choose a filename up to 160 characters." }, 400);
     }
-    if ((await listFiles(memory)).length >= maxFiles) return json({ error: "Shared library is full." }, 409);
+    
     const blob = await readFileBytes(request);
     if (!blob || !blob.size) return json({ error: "Choose a nonempty file up to 8 MiB." }, 413);
+    const data = await blob.arrayBuffer();
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),b=>b.toString(16).padStart(2,"0")).join("");
+    const existing = await listFiles(memory);
+    const duplicate = existing.find(x=>x.name===name&&x.digest===digest);
+    if(duplicate)return json({file:duplicate,duplicate:true});
+    if(existing.length>=maxFiles)return json({error:"Shared library is full."},409);
     const requestedType = request.headers.get("Content-Type")?.split(";")[0].toLowerCase();
-    const type = previewTypes.has(requestedType) ? requestedType : null;
-    const file = { id: crypto.randomUUID(), name, size: blob.size, type, created: new Date().toISOString() };
-    await memory.put(prefix + file.id, await blob.arrayBuffer(), { metadata: file });
+    const type = previewTypes.has(requestedType)||requestedType==="text/plain" ? requestedType : null;
+    const file = { id: crypto.randomUUID(), name, size: blob.size, type, digest, created: new Date().toISOString() };
+    await memory.put(prefix + file.id, data, { metadata: file });
     return json({ file }, 201);
   }
 

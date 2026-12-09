@@ -1,4 +1,7 @@
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
+import { workspaceReadIntent, readWorkspace } from "./workspace-access.js";
+import { documentIntent, readDocuments } from "./document-access.js";
+import {trainingIntent,readTraining,saveTraining} from "./training-access.js";
 import { needsPersonalTools } from "./intent-routing.js";
 import { researchReport } from "./research-report.js";
 import { readPublicPage, deepResearch, researchStatus } from "./research-workspace.js";
@@ -634,7 +637,10 @@ const replica = {
       }
 
       const noteIntent=noteReadIntent(message);
-      const toolResult=noteIntent?await readSavedNotes(env.MEMORY,noteIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const workspaceIntent=workspaceReadIntent(message);
+      const docIntent=documentIntent(message);
+      const academyIntent=trainingIntent(message);
+      const toolResult=academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
@@ -816,6 +822,10 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   if (raw.length > 190000) return json({error:"Bridge request too large."},413);
   let body; try { body=JSON.parse(raw); } catch { return json({error:"Invalid JSON."},400); }
   const action = body?.action;
+  if(action==="training-save"){
+    if(!trustedDesktop)return json({error:"Desktop authorization required."},403);
+    const {status=200,...data}=await saveTraining(env.MEMORY,body.records);return json(data,status);
+  }
   const now=Date.now();
   const status=()=>env.MEMORY.get(BAT_KEYS.status,"json");
   if (action === "workspace-export") {
@@ -977,8 +987,14 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ const academyIntent=trainingIntent(b.text);
+ if(academyIntent)return json(await readTraining(env.MEMORY,academyIntent));
+ const docIntent=documentIntent(b.text);
+ if(docIntent)return json(await readDocuments(env,docIntent));
  const noteIntent=noteReadIntent(b.text);
  if(noteIntent)return json(await readSavedNotes(env.MEMORY,noteIntent));
+ const workspaceIntent=workspaceReadIntent(b.text);
+ if(workspaceIntent)return json(await readWorkspace(env,workspaceIntent));
  if(!needsPersonalTools(b.text)||isWebQuery(b.text))return json({handled:false});
  const key=env.GEMINI_API_KEY?.trim();if(!key)return json({error:"Gemini unavailable"},503);
  const base="https://generativelanguage.googleapis.com/v1beta/";
