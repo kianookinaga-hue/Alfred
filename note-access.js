@@ -2,7 +2,7 @@
 export function noteReadIntent(text) {
   const q=String(text||"").trim().replace(/[.!?]+$/,"");
   if(!/\bnotes?\b/i.test(q) || /\b(?:create|save|write|add|delete|remove|edit|update|make|record|store)\b/i.test(q))return null;
-  if(!/\b(?:read|show|list|find|search|access|check|review|what|which|see|tell|view|open)\b/i.test(q))return null;
+  if(!/\b(?:read|show|list|find|search|access|check|review|what|which|see|tell|view)\b/i.test(q))return null;
   const search=q.match(/\b(?:search|find)\s+(?:my\s+|the\s+)?notes\s+(?:for|containing|about)\s+(.+)$/i);
   if(search)return {title:"",query:search[1].trim(),list:false};
   const named=q.match(/\bnote\s+(?:(?:called|named|titled|about)\s+)?(.+)$/i);

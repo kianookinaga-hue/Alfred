@@ -8,6 +8,7 @@ export function documentIntent(input) {
  if (!/\b(?:read|open|view|describe|analy[sz]e|summari[sz]e|search|find|show|review|what|tell|list)\b/i.test(q)) return null;
  if (/\b(?:delete|remove|rename|upload|download)\b/i.test(q)) return null;
  if (/\b(?:open|launch)\s+(?:the\s+|my\s+)?(?:file explorer|shared file library|file manager)\b/i.test(q))return null;
+ if(/\b(?:list|show|what|which)\b/i.test(q)&&/\b(?:documents|photos|images|pdfs)\b/i.test(q)&&! /\b(?:called|named|titled|containing|for|about)\b/i.test(q))return {mode:"list",query:/\b(?:photos|images)\b/i.test(q)?"images":/\bpdfs\b/i.test(q)?"pdfs":"documents"};
  const search=q.match(/\b(?:search|find)\s+(?:in\s+)?(?:my\s+|the\s+|shared\s+|batcomputer\s+)*(?:documents?|files?)\s+(?:for|containing|about)\s+(.+)$/i);
  if(search)return {mode:"search",query:search[1].trim()};
  const named=q.match(/\b(?:read|open|view|describe|analy[sz]e|summari[sz]e|review|show|find)\s+(?:me\s+)?(?:my\s+|the\s+|shared\s+)*(?:(?:document|file|pdf|photo|image|picture)\s+(?:(?:called|named|titled|about)\s+)?)?(.+)$/i);
@@ -106,6 +107,10 @@ export async function readDocuments(env,intent){
  if(!env.MEMORY)return reply("Shared document storage is unavailable.");
  try{
  const rows=await list(env.MEMORY), q=normalize(intent.query);
+ if(intent.mode==="list"){
+  const files=rows.filter(x=>{const k=fileKind(x.name,x.type);return q==="images"?k?.startsWith("image/"):q==="pdfs"?k==="application/pdf":k==="text"||k==="docx"||k==="application/pdf";});
+  return reply(files.length?"Shared "+q+": "+files.map(x=>x.name).join("; "):"No matching shared "+q+". Share existing files from Batcomputer Explorer first.");
+ }
  if(!q)return reply("Specify the filename or search words.");
  if(intent.mode==="search"){
   const matches=[], skipped=[];let checked=0;
