@@ -121,7 +121,7 @@ export default {
     const url = new URL(request.url);
     // Installation assets contain only the public icon and app metadata.
     // No application HTML, scripts, data, or API access are made public.
-    if (["GET","HEAD"].includes(request.method) && new Set(["/manifest.webmanifest","/alfred-touch-v1.png","/alfred-icon-192-v1.png","/alfred-icon-512-v1.png"]).has(url.pathname)) {
+    if (["GET","HEAD"].includes(request.method) && new Set(["/manifest.webmanifest","/alfred-touch-v2.png","/alfred-icon-192-v2.png","/alfred-icon-512-v2.png","/alfred-touch-v1.png","/alfred-icon-192-v1.png","/alfred-icon-512-v1.png"]).has(url.pathname)) {
       return protectAsset(await env.ASSETS.fetch(request));
     }
     const security=await incidentCall(env,"status");
