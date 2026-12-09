@@ -19,6 +19,7 @@ import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
+import { ownerGate, protectAsset } from "./owner-access.js";
 
 const ELEVENLABS_DEFAULT_VOICE = "uGzSA2XukMgWDH5aedwx";
 const MAX_SPEECH_TEXT = 4000;
@@ -115,6 +116,8 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const denied = await ownerGate(request, env, url);
+    if (denied) return denied;
 
     if (url.pathname === "/api/live-transcribe") {
       return realtimeTranscription(request, env, url);
@@ -332,7 +335,7 @@ export default {
     // EXISTING APPLICATION
 
     if (!url.pathname.startsWith("/models/")) {
-      return env.ASSETS.fetch(request);
+      return protectAsset(await env.ASSETS.fetch(request));
     }
 
     // VOICE MODEL GATEWAY
@@ -384,9 +387,7 @@ export default {
 
       outputHeaders.set(
         "Cache-Control",
-        response.ok
-          ? "public, max-age=86400"
-          : "no-store"
+        "private, no-store"
       );
 
       return new Response(response.body, {
