@@ -7,7 +7,11 @@ const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
   if (/^(?:check|show|report)\s+(?:my\s+|the\s+)?(?:workspace edit status|last edit status)$/i.test(q)) return {kind:"edit-status"};
-  let m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
+  let m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+)?journal entry\s+(?:containing\s+)?(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
+  if(m)return {kind:"journal",mode:"replace",target:clean(m[1]),content:m[2].trim()};
+  m=q.match(/^append\s+([\s\S]+?)\s+to\s+(?:my\s+|the\s+)?journal entry\s+(?:containing\s+)?(.+)$/i);
+  if(m)return {kind:"journal",mode:"append",target:clean(m[2]),content:m[1].trim()};
+  m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
   if(m)return {kind:m[1].toLowerCase()==="note"?"note":"file",mode:"replace",target:clean(m[2]),content:m[3].trim()};
   m=q.match(/^append\s+([\s\S]+?)\s+to\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+)$/i);
   if(m)return {kind:m[2].toLowerCase()==="note"?"note":"file",mode:"append",target:clean(m[3]),content:m[1].trim()};
@@ -26,6 +30,13 @@ export async function editWorkspace(env,intent){
     if(intent.kind==="edit-status"){
       const last=await mem.get("batcomputer-note-edit-result-v1","json");
       return reply(last?("Last acknowledged desktop note edit: "+(last.ok?"saved.":"not saved. "+last.reason)+" "+new Date(last.at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",hour12:true})+" HST."):"No desktop note edit has been acknowledged yet.");
+    }
+    if(intent.kind==="journal"){
+      if(!env.JOURNAL_STORE)return reply("Transactional journal storage is unavailable. Nothing was changed.");
+      const result=await env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"journal-edit",query:intent.target,mode:intent.mode,content:intent.content})});
+      const data=await result.json();
+      return reply(result.ok&&data.entry?"Saved the journal edit. The previous content was retained.":data.error||"Journal edit not confirmed.");
     }
     if(intent.kind==="note"){
       const [shared,local]=await Promise.all([mem.get(NOTE_KEY,"json"),mem.get(LOCAL_KEY,"json")]);
