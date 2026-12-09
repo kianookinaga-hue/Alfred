@@ -661,9 +661,10 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=3"></script>
+<script src="speech-queue.js?v=4"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
 function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;bootPromise=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
@@ -1205,7 +1206,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
   };
 
 
-  async function requestIntelligence(message, streamReply, externalSignal) {
+  async function requestIntelligence(message, streamReply, externalSignal, onProgress) {
 
     const history = memory.history
 
@@ -1317,6 +1318,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
               }
               if (typeof text !== "string") continue;
               full += text;
+              if(!externalSignal?.aborted)onProgress?.(full);
             }
             if(done)break;
           }
@@ -1351,7 +1353,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
   }
 
-  async function respond(input,streamReply,signal) {
+  async function respond(input,streamReply,signal,onProgress) {
 
     const message =
       String(input || "").trim().slice(0, 2000);
@@ -1393,7 +1395,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
       }
 
       const reply =
-        await requestIntelligence(message,streamReply,signal);
+        await requestIntelligence(message,streamReply,signal,onProgress);
 
       addHistory("user", message);
 
@@ -1749,7 +1751,12 @@ async function submitVoiceTurn(id, readTranscript) {
 
     const direct=batCommand(heard);
     if(!isCurrent())return;
-    const reply = await (direct || brain.respond(heard,true,controller.signal));
+    const early=new AlfredEarlySpeech((text,previous)=>{
+      if(!isCurrent()||controller.signal.aborted)return false;
+      el("waveform").classList.add("speaking");
+      return speak(text,previous);
+    });
+    const reply = await (direct || brain.respond(heard,true,controller.signal,full=>early.update(full)));
     if (!isCurrent()) return;
     if (reply.includes("Diagnostic:")) {
       cancelClone();
@@ -1758,7 +1765,7 @@ async function submitVoiceTurn(id, readTranscript) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = await speak(reply);
+    const played = await early.finish(reply);
     if (!played && isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
     if (isCurrent()) {cancelClone();notice(error.message);}
@@ -1775,8 +1782,8 @@ async function submitVoiceTurn(id, readTranscript) {
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
-function stop(){holding=false;heldSpeech="";latestSpeech="";lastTranscript="";transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
-el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
+function stop(){setVoiceAudioSession("auto");holding=false;heldSpeech="";latestSpeech="";lastTranscript="";transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
+el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');setVoiceAudioSession('play-and-record');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
 document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Choose how Alfred speaks. ElevenLabs receives the text of spoken replies.':'This module is not connected to the replicated intelligence engine.'});
@@ -1798,6 +1805,7 @@ el("test-voice").onclick = async () => {
   if (provider === "elevenlabs") elevenRetryAt = 0;
   button.disabled = true;
   status.textContent = "Preparing voice…";
+  if(!active)setVoiceAudioSession("playback");
   unlockCloneAudio();
   try {
     const played = await speak("Alfred here. Ready when you are, Kiano.");
@@ -1810,6 +1818,7 @@ el("test-voice").onclick = async () => {
     }
   } finally {
     button.disabled = false;
+    if(!active)setVoiceAudioSession("auto");
   }
 };
 </script><script>
