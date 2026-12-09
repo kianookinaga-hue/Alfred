@@ -1,3 +1,5 @@
+import {wordField,setupPage,readBoundedForm,validWord} from "./codeword.js";
+import {incidentCall} from "./incident-control.js";
 import { incidentEvent } from "./incident-control.js";
 // Server-side owner gate. Existing API bearer credentials are kept for trusted
 // integrations; the browser UI and voice sockets require an expiring session.
@@ -13,7 +15,7 @@ function equal(a,b){
  if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;
  let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
 }
-export async function ownerSession(request,env,now=Date.now(),revokedBefore=0){
+export async function ownerSession(request,env,now=Date.now(),revokedBefore=0,version=""){
  const secret=env.DIAGNOSTIC_KEY;if(!secret)return false;
  const cookie=request.headers.get("Cookie")||"";
  const token=cookie.split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||"";
@@ -21,11 +23,11 @@ export async function ownerSession(request,env,now=Date.now(),revokedBefore=0){
  if(!match)return false;
  const [,exp,nonce,sig]=match;const seconds=Math.floor(now/1000);
  if(Number(exp)<=seconds||Number(exp)>seconds+ttl||(revokedBefore>0&&(Number(exp)-ttl)*1000<revokedBefore))return false;
- return equal(sig,await signature(secret,"alfred-owner-v1:"+exp+"."+nonce));
+ return equal(sig,await signature(secret,"alfred-owner-v1:"+exp+"."+nonce+(version?":"+version:"")));
 }
 function response(body,status=200,extra={}){return new Response(body,{status,headers:{...headers,...extra}});}
-function loginPage(error=false,core=false){
- return response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Restricted access</title><style>body{background:#08090a;color:#ddd;font:16px system-ui;display:grid;min-height:100vh;place-items:center;margin:0}main{width:min(340px,85vw);padding:24px;border:1px solid #353535;background:#111}h1{font-size:20px;letter-spacing:2px}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0}input,button{padding:13px;background:#171717;color:#eee;border:1px solid #555;border-radius:4px}button{cursor:pointer;font-weight:bold}p{color:#aaa}</style><main><h1>RESTRICTED ACCESS</h1><p>Owner authentication required.</p>'+(error?'<p role="alert">Access denied.</p>':'')+'<form action="/unlock" method="post"><label for="key">Private access key</label><input id="key" name="key" type="password" autocomplete="current-password" required maxlength="512"><input type="hidden" name="core" value="'+(core?'1':'0')+'"><button type="submit">UNLOCK</button></form></main></html>',error?401:200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
+function loginPage(error=false,core=false,version=""){
+ return response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Restricted access</title><style>body{background:#08090a;color:#ddd;font:16px system-ui;display:grid;min-height:100vh;place-items:center;margin:0}main{width:min(340px,85vw);padding:24px;border:1px solid #353535;background:#111}h1{font-size:20px;letter-spacing:2px}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0}input,button{padding:13px;background:#171717;color:#eee;border:1px solid #555;border-radius:4px}button{cursor:pointer;font-weight:bold}p{color:#aaa}</style><main><h1>RESTRICTED ACCESS</h1><p>Owner authentication required.</p>'+(error?'<p role="alert">Access denied.</p>':'')+'<form action="/unlock" method="post"><label for="key">Private access key</label><input id="key" name="key" type="password" autocomplete="current-password" required maxlength="512"><input type="hidden" name="core" value="'+(core?'1':'0')+'">'+(version?wordField():'')+'<button type="submit">UNLOCK</button></form></main></html>',error?401:200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
 }
 async function limited(env,request){
  if(!env.OWNER_ATTEMPTS)return false; // fail closed if production binding is absent
@@ -35,10 +37,25 @@ export function protectAsset(result){
  const h=new Headers(result.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
  return new Response(result.body,{status:result.status,statusText:result.statusText,headers:h});
 }
-export async function ownerGate(request,env,url,revokedBefore=0){
+export async function ownerGate(request,env,url,revokedBefore=0,version=""){
  const path=url.pathname;
+ if(path==="/codeword/setup"){
+   if(!env.INCIDENT_CONTROL)return response("Security controller unavailable",503);
+   if(!await ownerSession(request,env,Date.now(),revokedBefore,version))return response(null,303,{"Location":"/unlock"});
+   if(request.method==="GET")return setupPage(Boolean(version));
+   if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
+   if(!await limited(env,request))return setupPage(Boolean(version),"Too many attempts. Try again later.",429);
+   const form=await readBoundedForm(request);
+   if(!form)return response("Invalid request",400);
+   const key=form.get("key")||"",next=form.get("next")||"";
+   if(!env.DIAGNOSTIC_KEY||!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY)))return setupPage(Boolean(version),"Authorization denied.",401);
+   if(!validWord(next)||next!==form.get("confirm")||next===key)return setupPage(Boolean(version),"Choose a different passphrase of at least 12 characters and confirm it exactly.",400);
+   const result=await incidentCall(env,"codeword-set",{version,next,old:form.get("old")||""});
+   if(!result?.verified)return setupPage(Boolean(version),"Codeword not saved. Check your current codeword or retry later.",result?.unavailable?503:401);
+   return response(null,303,{"Location":"/unlock","Set-Cookie":name+"=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
+ }
  if(path==="/unlock"){
-   if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1");
+   if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1",version);
    if(request.method!=="POST")return response("Method not allowed",405);
    if(request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
    if(!env.DIAGNOSTIC_KEY)return response("Unavailable",503);
@@ -46,12 +63,16 @@ export async function ownerGate(request,env,url,revokedBefore=0){
    if(request.headers.get("Content-Type")?.split(";")[0]!=="application/x-www-form-urlencoded")return response("Invalid request",415);
    const reader=request.body?.getReader();if(!reader)return response("Invalid request",400);
    let size=0,parts=[];
-   try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>4096){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
+   try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
    const form=new URLSearchParams(await new Blob(parts).text());const key=form.get("key")||"";
    const core=form.get("core")==="1";
-   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core);}
+   if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core,version);}
+   if(version){
+     const result=await incidentCall(env,"codeword-verify",{version,word:form.get("codeword")||""});
+     if(!result?.verified||result.version!==version){await incidentEvent(env,"alfred-signin-failed");return loginPage(true,core,version);}
+   }
    const exp=Math.floor(Date.now()/1000)+ttl,nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=exp+"."+nonce;
-   const sig=await signature(env.DIAGNOSTIC_KEY,"alfred-owner-v1:"+payload);
+   const sig=await signature(env.DIAGNOSTIC_KEY,"alfred-owner-v1:"+payload+(version?":"+version:""));
    return response(null,303,{"Location":core?"/?speechcore=1":"/","Set-Cookie":name+"="+payload+"."+sig+"; Path=/; Max-Age="+ttl+"; Secure; HttpOnly; SameSite=Strict"});
  }
  if(path==="/lock"){
@@ -60,11 +81,12 @@ export async function ownerGate(request,env,url,revokedBefore=0){
  }
  const websocket=path==="/api/live-transcribe"||path==="/api/speech-bridge";
  if(path.startsWith("/api/")&&!websocket){
+   if(version&&!await ownerSession(request,env,Date.now(),revokedBefore,version))return response("Owner sign-in required",401);
    // API authentication is still enforced by the Worker. Rate-limit rejected credentials.
    if(request.method==="POST"&&request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY&&env.OWNER_ATTEMPTS&&!await limited(env,request))return response("Too many attempts",429,{"Retry-After":"60"});
    return null;
  }
- if(await ownerSession(request,env,Date.now(),revokedBefore))return null;
+ if(await ownerSession(request,env,Date.now(),revokedBefore,version))return null;
  if(websocket)return response("Unauthorized",401);
  if(request.method==="GET"&&(path==="/"||path.endsWith(".html")))return response(null,303,{"Location":"/unlock"+(url.searchParams.get("speechcore")==="1"?"?core=1":"")});
  return response("Not found",404);
