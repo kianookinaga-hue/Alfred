@@ -87,6 +87,7 @@ globalThis.AlfredEarlySpeech = class {
   update(full) {
     if(this.finished||this.first||typeof full!=="string")return;
     const text=full.trimStart();
+    if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(text))return;
     // Require a following whitespace character to avoid treating a partial token as a boundary.
     const boundary=text.match(/^([\s\S]{18,220}?[.!?])\s+/);
     if(!boundary)return;
