@@ -49,7 +49,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version=""){
    if(!form)return response("Invalid request",400);
    const key=form.get("key")||"",next=form.get("next")||"";
    if(!env.DIAGNOSTIC_KEY||!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY)))return setupPage(Boolean(version),"Authorization denied.",401);
-   if(!validWord(next)||next!==form.get("confirm")||next===key)return setupPage(Boolean(version),"Choose a different passphrase of at least 12 characters and confirm it exactly.",400);
+   if(!validWord(next)||next!==form.get("confirm")||next===key)return setupPage(Boolean(version),"Choose a different passphrase of at least 5 characters and confirm it exactly.",400);
    const result=await incidentCall(env,"codeword-set",{version,next,old:form.get("old")||""});
    if(!result?.verified)return setupPage(Boolean(version),result?.reason==="rate-limited"?"Too many attempts. Try again in a minute.":result?.unavailable?"Security controller unavailable. No codeword change was confirmed.":"Codeword not saved. Check your current codeword or retry later.",result?.reason==="rate-limited"?429:result?.unavailable?503:401);
    return response(null,303,{"Location":"/unlock","Set-Cookie":name+"=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
