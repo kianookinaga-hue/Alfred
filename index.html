@@ -485,7 +485,7 @@ style="display:none">
 
   <div class="wayne">
     <div class="logo">W</div>
-    <div class="company">WAYNE<br>ENTERPRISES</div>
+    <div class="company">ALFRED</div>
   </div>
 
   <div class="brand">
@@ -654,7 +654,7 @@ style="display:none">
 </section>
 
 <footer class="footer">
-  <span>WAYNE ENTERPRISES</span>
+  <span>ALFRED</span>
   <span>ALFRED <b class="red">//</b> VOICE</span>
   <span>PERSONAL ASSISTANT</span>
 </footer>
@@ -1810,7 +1810,7 @@ el("test-voice").onclick = async () => {
   if(!active)setVoiceAudioSession("playback");
   unlockCloneAudio();
   try {
-    const played = await speak("Alfred here. Ready when you are, Kiano.");
+    const played = await speak("Alfred here. Ready when you are, sir.");
     if (!played) status.textContent = "Voice playback failed.";
     else if (provider === "elevenlabs" && voiceStatus.textContent !== "ElevenLabs voice ready") {
       const backup = voiceStatus.textContent.endsWith("Using device voice.") ? "Played the device voice." : "Played the original voice.";
@@ -1826,7 +1826,7 @@ el("test-voice").onclick = async () => {
 </script><script>
 if(speechCoreMode){
  const panel=document.createElement('section');panel.style.cssText='position:fixed;inset:0;z-index:99999;background:#000;color:#ddd;padding:24px;font:16px monospace;overflow:auto';
- panel.innerHTML='<h2>OKINAGA-YEE // SPEECH CORE</h2><p id="sc-status">STANDBY</p><button id="sc-start">INITIALIZE VOICE MODEL</button> <button id="sc-test" disabled>TEST VOICE</button><p><label><input type="checkbox" id="sc-monitor"> Play audio on this phone</label></p><p>Keep this page active on the iPhone 17 Pro.</p><p>Secure speech relay.</p>';
+ panel.innerHTML='<h2>ALFRED // SPEECH CORE</h2><p id="sc-status">STANDBY</p><button id="sc-start">INITIALIZE VOICE MODEL</button> <button id="sc-test" disabled>TEST VOICE</button><p><label><input type="checkbox" id="sc-monitor"> Play audio on this phone</label></p><p>Keep this page active on the iPhone 17 Pro.</p><p>Secure speech relay.</p>';
  document.body.append(panel);const progress=document.createElement('p');progress.style.cssText='color:#9ca9b5;font-size:13px';panel.append(progress);new MutationObserver(()=>{progress.textContent=voiceStatus.textContent}).observe(voiceStatus,{childList:true,subtree:true,characterData:true});panel.querySelectorAll('button').forEach(b=>{b.style.cssText='background:#151a20;color:#eee;border:1px solid #65717c;border-radius:6px;padding:14px;margin:6px 0;display:block;width:100%;font:inherit';});const status=panel.querySelector('#sc-status'),start=panel.querySelector('#sc-start'),test=panel.querySelector('#sc-test');
  start.onclick=async()=>{start.disabled=true;status.textContent='LOADING';try{getAccessKey();warmVoice();await bootPromise;status.textContent='CONNECTING // secure relay';test.disabled=false;connectSpeech('core');navigator.wakeLock?.request('screen').catch(()=>{})}catch(e){status.textContent='ERROR: '+e.message;start.disabled=false}};
  test.onclick=async()=>{if(window.coreBusy||window.coreTesting)return;window.coreTesting=true;unlockCloneAudio();await cloneContext.resume();test.disabled=true;status.textContent='PROCESSING';const t=performance.now();try{const ok=await speak('Speech Core online. Voice system operational, sir.');status.textContent=ok?'READY // test completed in '+Math.round(performance.now()-t)+' ms':'TEST FAILED // '+voiceStatus.textContent}catch(e){status.textContent='ERROR: '+e.message}finally{window.coreTesting=false;test.disabled=false}};
