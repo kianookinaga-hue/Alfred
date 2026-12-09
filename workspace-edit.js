@@ -6,6 +6,7 @@ const reply=message=>({handled:true,reply:message});
 const clean=s=>s.trim().replace(/^["“']|["”']$/g,"");
 export function workspaceEditIntent(input) {
   const q=String(input||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"");
+  if (/^(?:check|show|report)\s+(?:my\s+|the\s+)?(?:workspace edit status|last edit status)$/i.test(q)) return {kind:"edit-status"};
   let m=q.match(/^(?:edit|update|replace)\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+?)\s+(?:with|to read|to say)\s+([\s\S]+)$/i);
   if(m)return {kind:m[1].toLowerCase()==="note"?"note":"file",mode:"replace",target:clean(m[2]),content:m[3].trim()};
   m=q.match(/^append\s+([\s\S]+?)\s+to\s+(?:my\s+|the\s+|shared\s+)*(note|document|file)\s+(.+)$/i);
@@ -22,11 +23,25 @@ export async function editWorkspace(env,intent){
   if(!env.MEMORY)return reply("Shared workspace is unavailable. Nothing was changed.");
   const mem=env.MEMORY;
   try{
+    if(intent.kind==="edit-status"){
+      const last=await mem.get("batcomputer-note-edit-result-v1","json");
+      return reply(last?("Last acknowledged desktop note edit: "+(last.ok?"saved.":"not saved. "+last.reason)+" "+new Date(last.at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",hour12:true})+" HST."):"No desktop note edit has been acknowledged yet.");
+    }
     if(intent.kind==="note"){
       const [shared,local]=await Promise.all([mem.get(NOTE_KEY,"json"),mem.get(LOCAL_KEY,"json")]);
       const matches=rows(shared).filter(x=>same(x.title,intent.target)), localMatches=rows(local).filter(x=>same(x.title,intent.target));
       if(matches.length+localMatches.length!==1)return reply("Specify one exact, unique note title. Nothing was changed.");
-      if(!matches.length)return reply("That note is stored on the desktop, not in shared editable notes. Nothing was changed.");
+      if(!matches.length){
+        const note=localMatches[0], state=await mem.get("batcomputer-bridge-status-v1","json");
+        if(!state?.noteEdits||Date.now()-state.updated>=45000)return reply("The desktop is offline or does not support remote note edits yet. Nothing was changed.");
+        const content=changeText(String(note.content||""),intent);
+        if(!content.trim()||content.length>10000)return reply("The edited note must contain 1 to 10,000 characters. Nothing was changed.");
+        const key="batcomputer-bridge-commands-v1", pending=rows(await mem.get(key,"json")).filter(x=>Date.now()-x.created<120000);
+        if(pending.length>=12)return reply("The desktop command queue is full. Nothing was changed.");
+        const command={id:crypto.randomUUID(),kind:"note-edit",noteId:note.id,expectedModified:note.modified,expectedContent:note.content,content,created:Date.now()};
+        await mem.put(key,JSON.stringify([...pending,command]));
+        return reply("Queued edit to desktop note \""+note.title+"\". The desktop has not confirmed the change. Ask me to check workspace edit status.");
+      }
       const note=matches[0],content=changeText(String(note.content||""),intent);
       if(!content.trim()||content.length>10000)return reply("The edited note must contain 1 to 10,000 characters. Nothing was changed.");
       const updated={...note,content,modified:Date.now()};
