@@ -61,7 +61,7 @@ export async function sharedLibrary(request, memory) {
     if(duplicate)return json({file:duplicate,duplicate:true});
     if(existing.length>=maxFiles)return json({error:"Shared library is full."},409);
     const requestedType = request.headers.get("Content-Type")?.split(";")[0].toLowerCase();
-    const type = previewTypes.has(requestedType) ? requestedType : null;
+    const type = previewTypes.has(requestedType)||requestedType==="text/plain" ? requestedType : null;
     const file = { id: crypto.randomUUID(), name, size: blob.size, type, digest, created: new Date().toISOString() };
     await memory.put(prefix + file.id, data, { metadata: file });
     return json({ file }, 201);

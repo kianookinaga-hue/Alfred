@@ -8,7 +8,7 @@ function storage(files){const m=new Map(files.map(([name,text],i)=>{const bytes=
 test("document routing does not take over notes, file listing, or app launch",()=>{
  assert.deepEqual(documentIntent("Read my document called Project.pdf"),{mode:"read",query:"Project.pdf"});
  assert.deepEqual(documentIntent("Search my documents for Honolulu"),{mode:"search",query:"Honolulu"});
- for(const q of ["Read my notes","Open file explorer","List my files","Delete document Project.pdf"])assert.equal(documentIntent(q),null,q);
+ for(const q of ["Read my notes","Open file explorer","Open the shared file library","List my files","Delete document Project.pdf"])assert.equal(documentIntent(q),null,q);
 });
 test("reads actual shared text, searches contents, reports missing files",async()=>{
  const env={MEMORY:storage([["Project.txt","Honolulu workspace"],["Other.txt","Unrelated"]])};

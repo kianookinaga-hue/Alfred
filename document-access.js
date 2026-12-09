@@ -7,6 +7,7 @@ export function documentIntent(input) {
  const q=String(input||"").trim().replace(/[?!]+$/,"").replace(/\.\s*$/,"");
  if (!/\b(?:read|open|view|describe|analy[sz]e|summari[sz]e|search|find|show|review|what|tell|list)\b/i.test(q)) return null;
  if (/\b(?:delete|remove|rename|upload|download)\b/i.test(q)) return null;
+ if (/\b(?:open|launch)\s+(?:the\s+|my\s+)?(?:file explorer|shared file library|file manager)\b/i.test(q))return null;
  const search=q.match(/\b(?:search|find)\s+(?:in\s+)?(?:my\s+|the\s+|shared\s+|batcomputer\s+)*(?:documents?|files?)\s+(?:for|containing|about)\s+(.+)$/i);
  if(search)return {mode:"search",query:search[1].trim()};
  const named=q.match(/\b(?:read|open|view|describe|analy[sz]e|summari[sz]e|review|show|find)\s+(?:me\s+)?(?:my\s+|the\s+|shared\s+)*(?:(?:document|file|pdf|photo|image|picture)\s+(?:(?:called|named|titled|about)\s+)?)?(.+)$/i);
@@ -18,10 +19,11 @@ export function documentIntent(input) {
  if(!title||/^(?:the|my|a|file|document|photo|image|pdf)$/i.test(title))return null;
  return {mode:/\b(?:summari[sz]e|analy[sz]e|describe|review)\b/i.test(q)?"analyze":"read",query:title};
 }
-function fileKind(name) {
+function fileKind(name,type) {
  const ext=normalize(name).split(".").pop();
  if(["txt","md","csv","json","xml","log","tsv","rtf","ini","yaml","yml","html","js","css","py","sql"].includes(ext))return "text";
  if(ext==="docx")return "docx";
+ if(type==="text/plain")return "text";
  if(ext==="pdf")return "application/pdf";
  return ({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp"})[ext]||null;
 }
@@ -109,7 +111,7 @@ export async function readDocuments(env,intent){
   const matches=[], skipped=[];let checked=0;
   // Search locally readable formats without sending the entire library to a model.
   for(const file of rows.slice(0,20)){
-   const kind=fileKind(file.name);
+   const kind=fileKind(file.name,file.type);
    if(normalize(file.name).includes(q)){matches.push(file.name+" (filename match)");continue;}
    if(kind!=="text"&&kind!=="docx"){skipped.push(file.name);continue;}
    try{const text=await textFor(await bytesFor(env.MEMORY,file),kind);const at=text.toLowerCase().indexOf(q);checked++;if(at>=0)matches.push(file.name+": "+text.slice(Math.max(0,at-65),at+q.length+120));}catch{skipped.push(file.name);}
@@ -120,7 +122,7 @@ export async function readDocuments(env,intent){
  const candidates=exact.length?exact:rows.filter(x=>normalize(x.name).includes(q));
  if(!candidates.length)return reply("No shared document matches \""+intent.query+"\". Share the file from Batcomputer Explorer or Shared File Library first.");
  if(candidates.length!==1)return reply("More than one shared document matches. Specify an exact filename: "+candidates.map(x=>x.name).join("; "));
- const file=candidates[0],kind=fileKind(file.name);
+ const file=candidates[0],kind=fileKind(file.name,file.type);
  if(!kind)return reply("I found "+file.name+", but this format cannot be read by Alfred yet.");
  const bytes=await bytesFor(env.MEMORY,file);
  if(kind==="text"||kind==="docx"){
