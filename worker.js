@@ -643,6 +643,14 @@ const replica = {
       const toolResult=academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
+        // Confirmed receipts are part of the conversation, not disposable UI output.
+        if (typeof reply === "string" && reply.trim()) {
+          try {
+            const saved = await env.MEMORY.get("alfred-unified-history", "json");
+            const history = Array.isArray(saved) ? saved : [];
+            await env.MEMORY.put("alfred-unified-history", JSON.stringify([...history, {role:"user",content:message}, {role:"assistant",content:reply}].slice(-40)));
+          } catch { console.warn("[ALFRED] Tool receipt memory unavailable."); }
+        }
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
