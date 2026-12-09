@@ -78,3 +78,34 @@ globalThis.AlfredSpeechQueue = class {
     this.items=[];
   }
 };
+
+
+// Start the first complete sentence while the model is still generating its reply.
+// Subsequent text remains one continuous performance, rather than one request per token.
+globalThis.AlfredEarlySpeech = class {
+  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.pending=[];this.finished=false; }
+  update(full) {
+    if(this.finished||this.first||typeof full!=="string")return;
+    const text=full.trimStart();
+    if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(text))return;
+    // Require a following whitespace character to avoid treating a partial token as a boundary.
+    const boundary=text.match(/^([\s\S]{18,220}?[.!?])\s+/);
+    if(!boundary)return;
+    const first=boundary[1].trim();
+    // Avoid common honorific/abbreviation and numeric boundaries.
+    if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e)\.$/i.test(first)||/\d\.$/.test(first))return;
+    this.first=first;
+    this.pending.push(Promise.resolve(this.enqueue(first,"")));
+  }
+  async finish(full) {
+    if(this.finished)return false;
+    this.finished=true;
+    const text=String(full||"").trim();
+    if(!text)return false;
+    // If a provider's final response doesn't agree with the stream, don't replay the first sentence.
+    if(this.first&&!text.startsWith(this.first))return false;
+    const rest=text.slice(this.first.length).trim();
+    if(rest)this.pending.push(Promise.resolve(this.enqueue(rest,this.first.slice(-400))));
+    return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
+  }
+};

@@ -93,3 +93,19 @@ test("natural spoken requests execute a validated workspace function through bot
    assert.equal(generations,2);assert.equal(data.get(key)[0].content,"Old\nRun tomorrow\nRun tomorrow");
  }finally{globalThis.fetch=original;}
 });
+
+
+test("live voice API sends only the spoken answer and does not synthesize a bibliography",async()=>{
+ const original=globalThis.fetch;const calls=[];
+ globalThis.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return new Response(new Uint8Array([1,2]),{headers:{"Content-Type":"audio/pcm"}});};
+ const env={DIAGNOSTIC_KEY:"local-test",ELEVENLABS_API_KEY:"sk_test"};
+ const send=(text,previousText)=>worker.fetch(new Request("https://test.invalid/api/voice?stream=1",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test","Content-Type":"application/json"},body:JSON.stringify({text,previousText})}),env);
+ try{
+   const spoken=await send("Expect rain tonight [1].\nSources: NWS. Retrieved 2026-12-09T03:00:00Z.","Earlier forecast. Sources: NWS.");
+   assert.equal(spoken.status,200);
+   assert.equal(calls[0].text,"Expect rain tonight.");
+   assert.equal(calls[0].previous_text,"Earlier forecast.");
+   assert.equal((await send("Sources: NWS.")).status,204);
+   assert.equal(calls.length,1);
+ }finally{globalThis.fetch=original;}
+});

@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import "../speech-queue.js";
+test("voice starts before the complete reply and never repeats the first sentence",async()=>{
+ const sent=[];const speech=new globalThis.AlfredEarlySpeech(async(text,previous)=>{sent.push({text,previous});return true;});
+ speech.update("I have checked the system");assert.equal(sent.length,0);
+ speech.update("I have checked the system. ");assert.equal(sent.length,1);
+ speech.update("I have checked the system. Everything is online.");assert.equal(sent.length,1);
+ assert.equal(await speech.finish("I have checked the system. Everything is online."),true);
+ assert.deepEqual(sent,[{text:"I have checked the system.",previous:""},{text:"Everything is online.",previous:"I have checked the system."}]);
+});
+test("short replies use one voice request and repeated finish is ignored",async()=>{
+ const sent=[];const speech=new globalThis.AlfredEarlySpeech(async text=>{sent.push(text);return true;});
+ speech.update("Yes, sir.");assert.equal(await speech.finish("Yes, sir."),true);
+ assert.equal(await speech.finish("Yes, sir."),false);assert.deepEqual(sent,["Yes, sir."]);
+});
+test("abbreviations and partial punctuation don't start a premature voice request",async()=>{
+ const sent=[];const speech=new globalThis.AlfredEarlySpeech(async text=>{sent.push(text);return true;});
+ speech.update("The appointment is with Dr. ");assert.equal(sent.length,0);
+ assert.equal(await speech.finish("The appointment is with Dr. Smith."),true);
+ assert.deepEqual(sent,["The appointment is with Dr. Smith."]);
+});
