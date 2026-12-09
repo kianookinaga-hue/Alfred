@@ -943,16 +943,24 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     await Promise.all([
       env.MEMORY.put(BAT_KEYS.notes,JSON.stringify(cleanNotes)),
       env.MEMORY.put(BAT_KEYS.files,JSON.stringify(cleanFiles)),
-      env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS"}))
+      env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS",noteEdits:body.noteEdits===true}))
     ]);
     const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
-    return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&BAT_APPS.has(x.app)).slice(0,12)});
+    return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&(BAT_APPS.has(x.app)||(body.noteEdits===true&&x.kind==="note-edit"))).slice(0,12)});
   }
   if(action==="ack"&&trustedDesktop) {
     if(!Array.isArray(body.ids)||body.ids.length>20)return json({error:"Invalid acknowledgement."},400);
     const ids=new Set(body.ids.filter(x=>typeof x==="string"&&x.length<100));
     const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
-    await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify((Array.isArray(commands)?commands:[]).filter(x=>!ids.has(x.id)&&now-x.created<120000)));
+    const pending=Array.isArray(commands)?commands:[];
+    const outcomes=Array.isArray(body.noteResults)?body.noteResults.slice(0,20):[];
+    for(const row of outcomes){
+      if(!row||typeof row.ok!=="boolean"||!ids.has(row.id)||!pending.some(x=>x.id===row.id&&x.kind==="note-edit"))continue;
+      await env.MEMORY.put("batcomputer-note-edit-result-v1",JSON.stringify({id:row.id,ok:row.ok,reason:String(row.reason||"").slice(0,200),at:now}));
+    }
+    // A note edit must include an actual outcome; a plain launch acknowledgement is insufficient.
+    const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&x.kind==="note-edit")||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
+    await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending.filter(x=>!done.has(x.id)&&now-x.created<120000)));
     return json({ok:true});
   }
   return json({error:"Unsupported bridge operation."},400);
