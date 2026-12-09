@@ -1,3 +1,4 @@
+import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
 import { workspaceEditIntent, editWorkspace } from "./workspace-edit.js";
 import { naturalWorkspaceCandidate, explicitWorkspaceMutation, naturalWorkspaceDeclaration, naturalWorkspaceContext, executeNaturalWorkspace } from "./natural-workspace.js";
@@ -19,7 +20,9 @@ import { cognitiveCycle } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
-import { ownerGate, protectAsset } from "./owner-access.js";
+import { ownerGate, protectAsset, ownerSession } from "./owner-access.js";
+import { incidentCall, incidentDenied } from "./incident-control.js";
+export { IncidentControl } from "./incident-control.js";
 
 const ELEVENLABS_DEFAULT_VOICE = "uGzSA2XukMgWDH5aedwx";
 const MAX_SPEECH_TEXT = 4000;
@@ -116,7 +119,18 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const denied = await ownerGate(request, env, url);
+    const security=await incidentCall(env,"status");
+    const paused=incidentDenied(security);
+    if(paused)return containmentPage(request,security)||paused;
+    if(url.pathname==="/api/security"){ 
+      if(!security)return json({error:"Security controller unavailable"},503);
+      if(!await ownerSession(request,env,Date.now(),security.revokedBefore))return json({error:"Owner sign-in required"},401);
+      if(request.method==="GET")return json(security);
+      if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return json({error:"Forbidden"},403);
+      if(request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY||!env.DIAGNOSTIC_KEY)return json({error:"Reauthentication required"},401);
+      const state=await incidentCall(env,"lockdown",{source:"alfred"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);
+    }
+    const denied = await ownerGate(request, env, url, security?.revokedBefore||0);
     if (denied) return denied;
 
     if (url.pathname === "/api/live-transcribe") {
@@ -974,7 +988,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
 }
 
 async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname;return path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;return path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {

@@ -37,6 +37,10 @@
       {
         "name": "JOURNAL_STORE",
         "class_name": "JournalStore"
+      },
+      {
+        "name": "INCIDENT_CONTROL",
+        "class_name": "IncidentControl"
       }
     ]
   },
@@ -51,6 +55,12 @@
       "tag": "journal-storage-v1",
       "new_sqlite_classes": [
         "JournalStore"
+      ]
+    },
+    {
+      "tag": "incident-control-v1",
+      "new_sqlite_classes": [
+        "IncidentControl"
       ]
     }
   ],
