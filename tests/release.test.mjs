@@ -63,3 +63,13 @@ test("authenticated workspace reads bypass Gemini in both conversational routes"
  assert.equal(r.status,200);assert.match((await r.json()).reply,/shared-test.txt/);
  }
 });
+
+
+test("both authenticated Alfred endpoints read shared document bytes without Gemini",async()=>{
+ const id="11111111-1111-4111-8111-111111111111",bytes=new TextEncoder().encode("Confirmed document content");
+ const env={DIAGNOSTIC_KEY:"local-test",MEMORY:{list:async()=>({keys:[{metadata:{id,name:"proof.txt",size:bytes.length}}]}),getWithMetadata:async()=>({value:bytes,metadata:{id,name:"proof.txt"}})}};
+ for(const [path,body] of [["/api/alfred",{message:"Read proof.txt"}],["/api/intent",{text:"Read proof.txt"}]]){
+ const r=await worker.fetch(new Request("https://test.invalid"+path,{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify(body)}),env);
+ assert.equal(r.status,200);assert.match((await r.json()).reply,/Confirmed document content/);
+ }
+});
