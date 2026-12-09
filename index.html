@@ -656,7 +656,7 @@ style="display:none">
 <footer class="footer">
   <span>ALFRED</span>
   <span>ALFRED <b class="red">//</b> VOICE</span>
-  <span>PERSONAL ASSISTANT</span>
+  <form method="post" action="/lock" id="owner-lock"><button type="submit" style="color:inherit;background:transparent;border:1px solid #555;padding:5px 10px;font:inherit;cursor:pointer">LOCK ALFRED</button></form>
 </footer>
 
 </main>
@@ -1781,6 +1781,7 @@ async function submitVoiceTurn(id, readTranscript) {
     }
   }
 }
+document.getElementById('owner-lock')?.addEventListener('submit',()=>{try{stop();localStorage.removeItem('alfred-key')}catch{}});
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
