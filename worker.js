@@ -959,7 +959,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
       await env.MEMORY.put("batcomputer-note-edit-result-v1",JSON.stringify({id:row.id,ok:row.ok,reason:String(row.reason||"").slice(0,200),at:now}));
     }
     // A note edit must include an actual outcome; a plain launch acknowledgement is insufficient.
-    const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&x.kind==="note-edit")||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
+    const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&["note-edit","photo-edit"].includes(x.kind))||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
     await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending.filter(x=>!done.has(x.id)&&now-x.created<120000)));
     return json({ok:true});
   }
