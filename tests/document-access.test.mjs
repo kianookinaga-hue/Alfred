@@ -60,3 +60,11 @@ test("recent shared review uses newest upload and not public search",async()=>{
  finally{globalThis.fetch=originalFetch;}
  assert.match((await readDocuments({MEMORY:storage([])},documentIntent("Review my recent work"))).reply,/not received any files/);
 });
+
+test("BatVision HUD images are reviewed as scenes rather than screen readouts",async()=>{
+ const image=new Uint8Array([255,216,255,224,0,1]);
+ const env={MEMORY:storage([["BATVISION-123-HUD.jpg",image]]),GEMINI_API_KEY:"test"};
+ const original=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>{const body=JSON.parse(opts.body);assert.match(body.systemInstruction.parts[0].text,/Ignore artificial HUD graphics/);assert.match(body.contents[0].parts[0].text,/central subject/);assert.equal(body.contents[0].parts[1].inlineData.mimeType,"image/jpeg");return Response.json({candidates:[{content:{parts:[{text:"Visible scene reviewed"}]}}]});};
+ try{assert.match((await readDocuments(env,{mode:"analyze",query:"BATVISION-123-HUD.jpg"})).reply,/Visible scene reviewed/);}finally{globalThis.fetch=original;}
+});
