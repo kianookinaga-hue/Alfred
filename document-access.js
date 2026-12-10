@@ -3,7 +3,20 @@ import { sharedLibrary } from "./shared-library.js";
 const MAX=8*1024*1024, TEXT_LIMIT=60000, OUTPUT_LIMIT=12000;
 const reply=text=>({handled:true,reply:text});
 const normalize=x=>String(x||"").trim().toLowerCase();
+// Resolve only explicit personal review references, not public recency questions.
+export function recentSharedIntent(input) {
+ const q=String(input||"").trim();
+ if (/\b(?:search (?:the )?(?:web|internet|online)|web search|online search|google)\b/i.test(q)) return null;
+ if (!/\b(?:review|analy[sz]e|summari[sz]e|read|describe|inspect|check|look at|go over)\b/i.test(q)) return null;
+ const sent=/\b(?:i (?:just |recently )?(?:sent|shared|uploaded|submitted|gave)(?: (?:you|him|alfred))?|(?:just |recently )?(?:sent|shared|uploaded|submitted) (?:to (?:you|alfred)|with you))\b/i.test(q);
+ const personalRecent=/\b(?:my (?:most )?(?:recent|latest|last)|(?:the )?(?:most )?(?:recently|last) (?:shared|uploaded|sent))\s+(?:work|files?|documents?|photos?|images?|pictures?|pdfs?)\b/i.test(q);
+ const reference=/\b(?:work|files?|documents?|photos?|images?|pictures?|pdfs?|what|it|that|this|something)\b/i.test(q);
+ if (!personalRecent && !(sent&&reference)) return null;
+ return {mode:"latest-shared",query:""};
+}
 export function documentIntent(input) {
+ const recent=recentSharedIntent(input);
+ if(recent)return recent;
  const q=String(input||"").trim().replace(/[?!]+$/,"").replace(/\.\s*$/,"");
  if (!/\b(?:read|open|view|describe|analy[sz]e|summari[sz]e|search|find|show|review|what|tell|list)\b/i.test(q)) return null;
  if (/\b(?:delete|remove|rename|upload|download)\b/i.test(q)) return null;
@@ -107,6 +120,14 @@ export async function readDocuments(env,intent){
  if(!env.MEMORY)return reply("Shared document storage is unavailable.");
  try{
  const rows=await list(env.MEMORY), q=normalize(intent.query);
+ if(intent.mode==="latest-shared"){
+  if(!rows.length)return reply("I have not received any files in the shared library. If you sent work as a message or note instead, tell me which one; otherwise share the file from Batcomputer Explorer.");
+  const ranked=rows.filter(x=>Number.isFinite(Date.parse(x.created))).sort((a,b)=>Date.parse(b.created)-Date.parse(a.created));
+  if(!ranked.length)return reply("I can see shared files, but cannot verify which was sent most recently. Specify a filename: "+rows.map(x=>x.name).join("; "));
+  if(ranked.length>1&&ranked[0].created===ranked[1].created)return reply("Several files share the latest upload time. Specify which to review: "+ranked.filter(x=>x.created===ranked[0].created).map(x=>x.name).join("; "));
+  const latest=ranked[0];
+  return readDocuments(env,{mode:"analyze",query:latest.name,fileId:latest.id});
+ }
  if(intent.mode==="list"){
   const files=rows.filter(x=>{const k=fileKind(x.name,x.type);return q==="images"?k?.startsWith("image/"):q==="pdfs"?k==="application/pdf":k==="text"||k==="docx"||k==="application/pdf";});
   return reply(files.length?"Shared "+q+": "+files.map(x=>x.name).join("; "):"No matching shared "+q+". Share existing files from Batcomputer Explorer first.");
@@ -124,7 +145,7 @@ export async function readDocuments(env,intent){
   return reply((matches.length?"Matches:\n"+matches.slice(0,20).join("\n"):"No matches in the checked files.")+"\nSearched "+checked+" document contents. "+(skipped.length?"Contents not searched (PDF/image/unsupported/unreadable): "+skipped.join(", ")+". ":"")+(rows.length>20?"Only the first 20 shared files were checked. ":"")+"Desktop-only files are excluded.");
  }
  const exact=rows.filter(x=>normalize(x.name)===q);
- const candidates=exact.length?exact:rows.filter(x=>normalize(x.name).includes(q));
+ const candidates=intent.fileId?rows.filter(x=>x.id===intent.fileId):exact.length?exact:rows.filter(x=>normalize(x.name).includes(q));
  if(!candidates.length)return reply("No shared document matches \""+intent.query+"\". Share the file from Batcomputer Explorer or Shared File Library first.");
  if(candidates.length!==1)return reply("More than one shared document matches. Specify an exact filename: "+candidates.map(x=>x.name).join("; "));
  const file=candidates[0],kind=fileKind(file.name,file.type);

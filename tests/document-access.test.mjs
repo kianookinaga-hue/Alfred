@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {documentIntent,readDocuments,docxText} from "../document-access.js";
 import {sharedLibrary} from "../shared-library.js";
+import {isWebQuery} from "../conversation-model.js";
 const id="11111111-1111-4111-8111-111111111111";
 const enc=new TextEncoder();
 function storage(files){const m=new Map(files.map(([name,text],i)=>{const bytes=typeof text==="string"?enc.encode(text):text;const key=id.slice(0,-1)+i;return ["shared-library:file:"+key,{metadata:{id:key,name,size:bytes.length},value:bytes}]}));return {list:async()=>({keys:[...m.values()].map(x=>({metadata:x.metadata}))}),getWithMetadata:async k=>m.get(k)||{},put:async(k,v,o)=>m.set(k,{value:v,metadata:o.metadata})};}
@@ -38,4 +39,24 @@ test("identical file uploads are idempotent",async()=>{
  const upload=()=>sharedLibrary(new Request("https://test.invalid/api/shared-library",{method:"POST",headers:{"X-Batcomputer-Filename":"test.txt"},body:"same contents"}),memory);
  const first=await (await upload()).json(),second=await (await upload()).json();
  assert.equal(first.file.id,second.file.id);assert.equal(second.duplicate,true);
+});
+
+test("personal recent work reviews do not become live web searches",()=>{
+ for(const q of ["Review the recent work I just sent you","Alfred, review my recent work","Analyze the file I just uploaded","Could you review the document I sent you?","Review what I just shared"]){
+  assert.equal(documentIntent(q)?.mode,"latest-shared",q);
+  assert.equal(isWebQuery(q),false,q);
+ }
+ assert.equal(isWebQuery("Search the web for recent news"),true);
+ assert.equal(isWebQuery("Review recent research about astronomy"),true);
+ assert.equal(documentIntent("Review recent research about astronomy"),null);
+});
+test("recent shared review uses newest upload and not public search",async()=>{
+ const memory=storage([["Old.txt","old content"],["New.txt","new content"]]);
+ const originalList=memory.list;
+ memory.list=async()=>{const r=await originalList();r.keys[0].metadata.created="2026-12-08T00:00:00Z";r.keys[1].metadata.created="2026-12-09T00:00:00Z";return r;};
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>{assert.match(String(url),/generativelanguage/);const body=JSON.parse(opts.body);assert.match(body.contents[0].parts[0].text,/new content/);assert.doesNotMatch(body.contents[0].parts[0].text,/old content/);return Response.json({candidates:[{content:{parts:[{text:"New work reviewed"}]}}]});};
+ try{assert.match((await readDocuments({MEMORY:memory,GEMINI_API_KEY:"test"},documentIntent("Review the recent work I just sent you"))).reply,/Summary of New.txt:\nNew work reviewed/);}
+ finally{globalThis.fetch=originalFetch;}
+ assert.match((await readDocuments({MEMORY:storage([])},documentIntent("Review my recent work"))).reply,/not received any files/);
 });

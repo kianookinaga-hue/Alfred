@@ -1,7 +1,9 @@
 import { translateGeminiStream } from "./gemini-stream.js";
+import { recentSharedIntent } from "./document-access.js";
 import { screenPublicQuery, independentResearch } from "./public-research.js";
 export function isWebQuery(text) {
   const q=String(text||"").trim();
+  if(recentSharedIntent(q))return false;
   // Personal productivity and journal searches must remain local.
   if (/^(?:alfred[, ]+)?(?:please )?(?:search|look up|find|read|show|list|check|review)\s+(?:in\s+)?(?:my|our|your|the personal|the shared)\s+(?:journal|notes|files|calendar|schedule|tasks|to-do|memory|health|diagnostics)\b/i.test(q)) return false;
   if (!/\b(?:search (?:the )?(?:web|internet|online)|google|web search|online search)\b/i.test(q) && /\b(?:my|our|your)\s+(?:journal|notes|files|calendar|schedule|tasks|to-do list|memory|health|diagnostics|appointments|reminders)\b/i.test(q)) return false;

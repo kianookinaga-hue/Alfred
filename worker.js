@@ -668,7 +668,7 @@ const replica = {
       const docIntent=documentIntent(message);
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message);
-      const toolResult=editIntent?await editWorkspace(env,editIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const toolResult=editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
@@ -1038,7 +1038,7 @@ async function resolveIntent(request,env){
  const academyIntent=trainingIntent(b.text);
  if(academyIntent&&!naturalEdit)return json(await readTraining(env.MEMORY,academyIntent));
  const docIntent=documentIntent(b.text);
- if(!naturalCandidate&&docIntent)return json(await readDocuments(env,docIntent));
+ if(docIntent?.mode==="latest-shared"||(!naturalCandidate&&docIntent))return json(await readDocuments(env,docIntent));
  const noteIntent=noteReadIntent(b.text);
  if(!naturalCandidate&&noteIntent)return json(await readSavedNotes(env.MEMORY,noteIntent));
  const workspaceIntent=workspaceReadIntent(b.text);
