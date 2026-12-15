@@ -44,3 +44,13 @@ test("scheduled reflection uses shared conversation and avoids repeating model c
   assert.equal(second.skipped,true);
   assert.equal(calls,1);
 });
+
+
+test("proactive suggestions expire", async () => {
+  const {currentInitiative}=await import("../cognitive-core.js");
+  const now=Date.parse("2026-12-15T12:00:00Z");
+  const fresh={message:"Review your project notes",timestamp:"2026-12-15T11:00:00Z"};
+  assert.deepEqual(currentInitiative({initiative:fresh},now),fresh);
+  for(const timestamp of ["2026-12-14T12:00:00Z","invalid","2026-12-16T00:00:00Z"])assert.equal(currentInitiative({initiative:{...fresh,timestamp}},now),null);
+  assert.equal(currentInitiative(null,now),null);
+});

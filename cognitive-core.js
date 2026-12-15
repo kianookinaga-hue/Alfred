@@ -21,6 +21,13 @@ const DEFAULT_STATE = {
   lastCycle: null
 };
 
+// Keep expired suggestions for deduplication, but never display them as current.
+export function currentInitiative(state, now=Date.now()) {
+  const value=state?.initiative;
+  const time=Date.parse(value?.timestamp);
+  return typeof value?.message==="string" && value.message.trim() && Number.isFinite(time) && time<=now && now-time<24*60*60*1000 ? value : null;
+}
+
 function cognitiveDecision(result) {
   const response = result?.response;
   if (typeof response?.observation === "string") return response;

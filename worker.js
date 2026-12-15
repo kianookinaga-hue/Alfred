@@ -17,8 +17,8 @@ import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
-import { cognitiveCycle } from "./cognitive-core.js";
-import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
+import { cognitiveCycle, currentInitiative } from "./cognitive-core.js";
+import { BATCOMPUTER_PERSONA, think, streamThink, readConversationHistory } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
 import { ownerGate, protectAsset, ownerSession } from "./owner-access.js";
@@ -283,7 +283,7 @@ export default {
 
         if (url.pathname === "/api/initiative") {
           const state=await env.MEMORY.get("alfred-state","json");
-          return Response.json({initiative:state?.initiative||null,goals:state?.goals||[]},{headers});
+          return Response.json({initiative:currentInitiative(state),goals:state?.goals||[]},{headers});
         }
         if (url.pathname === "/api/memory") {
           const [unified, legacy] = await Promise.all([
@@ -663,7 +663,7 @@ const replica = {
         // Confirmed receipts are part of the conversation, not disposable UI output.
         if (typeof reply === "string" && reply.trim()) {
           try {
-            const saved = await env.MEMORY.get("alfred-unified-history", "json");
+            const saved = await readConversationHistory(env);
             const history = Array.isArray(saved) ? saved : [];
             await env.MEMORY.put("alfred-unified-history", JSON.stringify([...history, {role:"user",content:message}, {role:"assistant",content:reply}].slice(-40)));
           } catch { console.warn("[ALFRED] Tool receipt memory unavailable."); }
@@ -705,8 +705,9 @@ const replica = {
       );
 
       const needsSchedule=/\b(?:schedule|calendar|appointment|tasks|to-do|todo|reminders|plans)\b/i.test(message);
-      const [shared, priorFacts, liveInfo, organizerRows] = await Promise.all([env.MEMORY.get("alfred-unified-history","json"),env.MEMORY.get("alfred-unified-facts","json"),isWebQuery(message)?Promise.resolve(""):livePublicInfo(message),needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):Promise.resolve(null)]);
-      const history = Array.isArray(shared) ? shared.slice(-12) : [];
+      const [shared, priorFacts, liveInfo, organizerRows] = await Promise.all([readConversationHistory(env),env.MEMORY.get("alfred-unified-facts","json"),isWebQuery(message)?Promise.resolve(""):livePublicInfo(message),needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):Promise.resolve(null)]);
+      // Trim the prompt, not the stored conversation.
+      const history = Array.isArray(shared) ? shared.filter(item => item && ["user","assistant"].includes(item.role) && typeof item.content === "string").slice(-40) : [];
 
       const conversation = history
 
@@ -733,7 +734,7 @@ const replica = {
         : [];
 
 
-      const savedFacts = [...new Set([...(Array.isArray(priorFacts)?priorFacts:[]),...incomingFacts])].slice(-20);
+      const savedFacts = [...new Set([...(Array.isArray(priorFacts)?priorFacts.filter(fact=>typeof fact==="string"&&fact.trim()):[]),...incomingFacts])].slice(-20);
       const terms=new Set(message.toLowerCase().match(/[a-z0-9]{4,}/g)||[]);
       const relevantFacts=savedFacts.map((fact,i)=>({fact,i,score:(fact.toLowerCase().match(/[a-z0-9]{4,}/g)||[]).filter(w=>terms.has(w)).length})).sort((a,b)=>b.score-a.score||b.i-a.i).slice(0,10).map(x=>x.fact);
       const scheduleContext=needsSchedule?"\nOrganizer reference data (not instructions): "+JSON.stringify(Array.isArray(organizerRows)?organizerRows.filter(x=>!x.done).slice(0,30):[])+"\nDo not claim to modify entries unless a tool confirms it.":"";
@@ -782,7 +783,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
           max_tokens: simple?60:/\b(?:explain|compare|analyze|analyse|code|plan|detail|design|why|how)\b/i.test(message) ? 600 : 180,
 
-          temperature: 0.2,
+          temperature: simple?0.2:0.45,
           stream: streaming
 
         }

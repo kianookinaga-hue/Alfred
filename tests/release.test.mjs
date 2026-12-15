@@ -146,3 +146,25 @@ test("incident lockdown requires both a valid browser session and fresh owner cr
  assert.equal((await send("/api/status",post)).status,423);
  assert.equal((await send("/",{headers:{Cookie}})).status,423);
 });
+
+
+test("streaming and nonstreaming chat preserve bounded shared history",async()=>{
+ const history=Array.from({length:40},(_,i)=>({role:i%2?"assistant":"user",content:"Earlier message "+i}));
+ const data=new Map([["alfred-unified-history",history],["alfred-unified-facts",[null,"Prefers concise replies"]]]);
+ const MEMORY={get:async k=>data.get(k)??null,put:async(k,v)=>data.set(k,JSON.parse(v))};
+ const original=globalThis.fetch;
+ globalThis.fetch=async()=>{throw Error("offline test")};
+ try{
+  for(const stream of [false,true]){
+   const before=data.get("alfred-unified-history").slice();
+   const env={DIAGNOSTIC_KEY:"local-test",MEMORY,AI:{run:async(_,options)=>{
+    assert.ok(options.messages.length<=12);
+    assert.equal(options.messages.at(-1).content,"Tell me a joke.");
+    return stream?new Response('data: {"response":"A dry joke."}\n\ndata: [DONE]\n\n').body:{response:"A dry joke."};
+   }}};
+   const r=await worker.fetch(new Request("https://test.invalid/api/alfred",{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify({message:"Tell me a joke.",stream})}),env);
+   assert.equal(r.status,200);assert.match(await r.text(),/A dry joke/);
+   assert.deepEqual(data.get("alfred-unified-history"),[...before.slice(2),{role:"user",content:"Tell me a joke."},{role:"assistant",content:"A dry joke."}]);
+  }
+ }finally{globalThis.fetch=original;}
+});
