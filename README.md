@@ -114,3 +114,16 @@ It binds only to 127.0.0.1:8788, authenticates every request, accepts only the c
 The default provider configuration remains unchanged until dedicated mode is explicitly selected. Dedicated mode uses the configured server for ordinary conversation and scheduled model reflection, without automatically switching to another provider if it fails. It sends conversation context to your configured server over HTTPS. Replies use the existing stream format but are delivered after full inference, not token-by-token. The gateway caps output through the local console adapter. Existing public web research, Gemini Live, transcription, voice, and certain tool-selection routes retain their own provider requirements. This is not a global offline or privacy mode. Do not enable dedicated mode until the local model, TLS endpoint and authentication have been tested. Keep the current provider mode for rollback.
 
 The dedicated endpoint, gateway and configuration are implemented, but provisioning the host, downloading model weights, configuring secrets and performing live inference are separate owner-controlled steps. No model has been trained or installed by this release.
+
+## Planned natural voice and noisy-room upgrade
+
+Status: planned; implementation and real-device verification outstanding.
+
+Preserve Alfred's existing personality, voice, UI, memory, provider configuration, authorization, and Batcomputer tools.
+
+- Implement natural barge-in during playback, cancelling superseded generation and queued audio while preserving conversation context. Distinguish echo and brief acknowledgements from genuine interruptions.
+- Retain echo cancellation and noise suppression; evaluate target-speaker separation and stronger background filtering.
+- Add opt-in owner voice enrollment and speaker verification with protected biometric templates, deletion and re-enrollment. Avoid storing raw enrollment audio by default. Never enroll bystanders. Do not treat voice verification as sufficient authorization for sensitive actions.
+- In noisy rooms, prioritize verified owner speech; ask for repetition when confidence is low. Do not promise perfect isolation.
+- Measure end-of-turn to first audible reply and interruption-to-silence latency, false accepts, missed owner speech and echo-triggered interrupts on both phones and the Batcomputer, including Bluetooth and overlapping speech. Target 1–2 seconds to first audio and under 250 ms from reliable interruption detection to silence; these are targets, not measured results.
+- Keep changes on a review branch until automated and physical-device tests are complete; do not silently change providers or deploy.
