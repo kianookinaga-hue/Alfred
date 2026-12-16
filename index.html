@@ -1782,7 +1782,7 @@ function handleAlfredTranscript(id,text) {
  }
  if(holding){holding=false;heldSpeech="";}
  if(processing||speaking||fastSpeechQueue.running){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
- submitVoiceTurn(id,async()=>decision.text.replace(/^hey\s+alfred\b/i,"Alfred"));
+ submitVoiceTurn(id,async()=>decision.text);
 }
 async function submitVoiceTurn(id, readTranscript) {
   if (!active || processing || id !== session) return;
@@ -1803,7 +1803,7 @@ async function submitVoiceTurn(id, readTranscript) {
     latestSpeech="";
     notice("Heard: " + heard);
 
-    const direct=batCommand(heard);
+    const direct=batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
     if(!isCurrent())return;
     const early=new AlfredEarlySpeech((text,previous)=>{
       if(!isCurrent()||controller.signal.aborted)return false;
