@@ -1756,9 +1756,10 @@ let voiceFocusMode=false;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
  const now=performance.now();
- const protectedPlayback=speaking || fastSpeechQueue.running || now-lastPlaybackFrame<350;
+ const recentPlayback=now-lastPlaybackFrame<1200;
+ const protectedPlayback=processing || speaking || fastSpeechQueue.running || now-lastPlaybackFrame<350;
  const spoken=[latestSpeech,...fastSpeechQueue.items.map(item=>item.text)];
- const focus=classifyAlfredFocus(text,{focused:voiceFocusMode,spoken:protectedPlayback?spoken:[]});
+ const focus=classifyAlfredFocus(text,{focused:voiceFocusMode,spoken:(protectedPlayback||recentPlayback)?spoken:[]});
  if(focus.action==="ignore")return;
  if(focus.action==="focus-on"||focus.action==="focus-off"){
    const next=focus.action==="focus-on";
@@ -1769,7 +1770,7 @@ function handleAlfredTranscript(id,text) {
    notice(next?"Focus mode: say Alfred before each request.":"Normal conversation restored.");
    return;
  }
- const decision=classifyAlfredTurn(text,{protectedPlayback,holding,spoken,ownerVerified:arguments[2]===true});
+ const decision=classifyAlfredTurn(text,{protectedPlayback,recentPlayback,holding,spoken,ownerVerified:arguments[2]===true});
  if(decision.action==="ignore")return;
  const q=text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
  if(q===lastTranscript && now-lastTranscriptAt<1200)return;

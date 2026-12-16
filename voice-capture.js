@@ -89,12 +89,12 @@ function createUtteranceDetector(sampleRate) {
 }
 
 // Transcript-level barge-in guard; not biometric speaker verification.
-function classifyAlfredTurn(input,{protectedPlayback=false,holding=false,spoken=[],ownerVerified=false}={}){
+function classifyAlfredTurn(input,{protectedPlayback=false,recentPlayback=false,holding=false,spoken=[],ownerVerified=false}={}){
  const text=String(input||"").trim();
  const normalize=s=>String(s||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
  const q=normalize(text);
  if(!q)return {action:"ignore"};
- if(ownerVerified&&protectedPlayback&&spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
+ if((protectedPlayback||recentPlayback)&&spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
  if(/^(?:(?:hey )?alfred )?(?:hold on|wait|stop)(?: alfred)?$/.test(q))return {action:"pause"};
  if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?continue(?: alfred)?$/.test(q))return {action:"resume"};
  if(!protectedPlayback&&!holding)return {action:"submit",text};

@@ -157,3 +157,22 @@ test("focus mode rejects unrelated speech and preserves directed requests",async
  context.handleAlfredTranscript(1,"Alfred, normal conversation");
  assert.equal(context.voiceFocusMode,false);
 });
+
+
+test("unverified echoed pause instructions never interrupt playback",()=>{
+ const calls=setup();
+ context.latestSpeech="You can say hold on Alfred to pause.";
+ context.handleAlfredTranscript(1,"hold on Alfred");
+ assert.deepEqual(calls,[]);
+});
+test("background speech cannot restart a response while the model is thinking",()=>{
+ const calls=setup();
+ context.speaking=false;context.fastSpeechQueue.running=false;context.lastPlaybackFrame=-Infinity;
+ context.handleAlfredTranscript(1,"someone is talking");
+ assert.deepEqual(calls,[]);
+});
+test("late exact echoes are rejected but a natural follow-up remains allowed",()=>{
+ const options={recentPlayback:true,spoken:["An existing reply from Alfred."]};
+ assert.equal(context.classifyAlfredTurn("An existing reply from Alfred.",options).action,"ignore");
+ assert.equal(context.classifyAlfredTurn("What about tomorrow?",options).action,"submit");
+});
