@@ -23,7 +23,7 @@ export async function speakerRequest(request,env,fetcher=fetch){
   if(action!=="turn"){if(typeof data.enrolled!=="boolean")throw Error();return reply({configured:true,enrolled:data.enrolled})}
   if(data.matched===false)return reply({matched:false});
   if(data.matched!==true||!env.ELEVENLABS_API_KEY)throw Error();
-  const form=new FormData();form.append("file",audio,"utterance.wav");form.append("model_id","scribe_v2");form.append("language_code","en");form.append("tag_audio_events","false");form.append("diarize","true");form.append("no_verbatim","false");
+  const form=new FormData();form.append("file",audio,"utterance.wav");form.append("model_id","scribe_v2");form.append("language_code","en");form.append("tag_audio_events","false");form.append("diarize","true");form.append("no_verbatim","false");for(const term of ["Alfred","Batcomputer","BatVision","Honolulu Project"])form.append("keyterms",term);
   const stt=await fetcher("https://api.elevenlabs.io/v1/speech-to-text",{method:"POST",headers:{"xi-api-key":env.ELEVENLABS_API_KEY},body:form,redirect:"error",signal:AbortSignal.timeout(15000)});
   if(!stt.ok)throw Error();
   const result=await stt.json();
