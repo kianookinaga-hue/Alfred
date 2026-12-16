@@ -95,3 +95,22 @@ node scripts/alfred-local.mjs --import-organizer organizer.json
 ```
 
 The console is text-only, uses loopback HTTP exclusively for language inference, and never falls back to cloud models. Its decision commands work without a model. It stores explicit facts and the imported organizer separately in ~/.alfred-local/memory.json (local file permissions where supported, not encrypted). Model conversation history is in RAM for the session. Run one instance at a time. No automatic cloud sync, mobile offline mode, speech, model download, or server deployment is included. For private data, verify the local Ollama server is configured with cloud functionality disabled before use. The live hosted application remains unchanged until a reviewed release.
+
+### Dedicated inference for the hosted Alfred application
+
+On a computer you control, install Ollama, disable its cloud features, and download an appropriate local model. Set ALFRED_LOCAL_MODEL to that installed model and ALFRED_INFERENCE_TOKEN to a randomly generated secret of at least 32 characters. Start the gateway:
+
+```sh
+node scripts/alfred-inference-server.mjs
+```
+
+It binds only to 127.0.0.1:8788, authenticates every request, accepts only the configured model, and processes one inference request at a time. Place an authenticated TLS reverse proxy or tunnel in front of this gateway, not the raw Ollama port. Verify the gateway is not publicly accessible without authentication. Keep the token private; do not commit it. Configure the Worker with these server-side values:
+
+- ALFRED_INFERENCE_MODE=dedicated
+- ALFRED_INFERENCE_URL=https://YOUR-OWN-HOST/api/chat
+- ALFRED_INFERENCE_MODEL (same as ALFRED_LOCAL_MODEL)
+- ALFRED_INFERENCE_TOKEN (Worker secret, same as gateway)
+
+The default provider configuration remains unchanged until dedicated mode is explicitly selected. Dedicated mode uses the configured server for ordinary conversation and scheduled model reflection, without automatically switching to another provider if it fails. It sends conversation context to your configured server over HTTPS. Replies use the existing stream format but are delivered after full inference, not token-by-token. The gateway caps output through the local console adapter. Existing public web research, Gemini Live, transcription, voice, and certain tool-selection routes retain their own provider requirements. This is not a global offline or privacy mode. Do not enable dedicated mode until the local model, TLS endpoint and authentication have been tested. Keep the current provider mode for rollback.
+
+The dedicated endpoint, gateway and configuration are implemented, but provisioning the host, downloading model weights, configuring secrets and performing live inference are separate owner-controlled steps. No model has been trained or installed by this release.
