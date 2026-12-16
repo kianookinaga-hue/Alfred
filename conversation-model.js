@@ -32,7 +32,9 @@ function searchUnavailable(options,reason){
 
 export async function runConversation(env, workersModel, options) {
   const latest=options.messages.filter(m=>m.role==="user").at(-1)?.content||"";
-  const search=options.forceSearch === true || isWebQuery(latest);
+  const { privateWriting = false, ...providerOptions } = options;
+  options=providerOptions;
+  const search=!privateWriting && (options.forceSearch === true || isWebQuery(latest));
   if(search)return routePublicResearch(env,options,latest);
   if(dedicatedRequested(env)) {
     // No silent cloud fallback for ordinary conversation in dedicated mode.
