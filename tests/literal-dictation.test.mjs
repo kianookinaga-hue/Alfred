@@ -1,21 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {realtimeEndpoint} from "../realtime-transcription.js";
-test("live recognition preserves verbatim speech and uses project vocabulary",()=>{
- const p=new URL(realtimeEndpoint()).searchParams;
- assert.equal(p.get("no_verbatim"),"false");
- assert.equal(p.get("model_id"),"scribe_v2_realtime");
- assert.equal(p.get("vad_silence_threshold_secs"),"0.9");
- assert.deepEqual(p.getAll("keyterms"),["Alfred","Batcomputer","BatVision","Honolulu Project"]);
+const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
+test("existing Scribe provider and speaker guard retained without paid vocabulary",()=>{
+ const live=read("realtime-transcription.js"),speaker=read("speaker-verification.js");
+ assert.match(live,/scribe_v2_realtime/);
+ assert.match(speaker,/scribe_v2/);
+ assert.doesNotMatch(live+speaker,/keyterms/);
+ assert.match(speaker,/if\(data.matched===false\)/);
+ assert.match(speaker,/speakers.size!==1/);
 });
-test("verified owner transcription preserves words and speaker protection",()=>{
- const s=readFileSync(new URL("../speaker-verification.js",import.meta.url),"utf8");
- assert.match(s,/form.append\("no_verbatim","false"\)/);
- assert.match(s,/form.append\("keyterms",term\)/);
- assert.match(s,/if\(data.matched===false\)/);
- assert.match(s,/speakers.size!==1/);
- assert.match(s,/text:result.text.trim\(\)/);
+test("interpretation uses context rather than rewriting raw words",()=>{
+ const worker=read("worker.js"),html=read("index.html");
+ assert.match(worker,/Spoken-input understanding/);
+ assert.match(worker,/Do not turn uncertain speech into a tool action/);
+ assert.match(worker,/Ask a brief clarification before any ambiguous operation/);
+ assert.match(html,/submitVoiceTurn\(id,async\(\)=>decision.text\)/);
+ assert.match(html,/brain.respond\(heard,true/);
 });
 test("capture retains quiet onset and longer pauses",()=>{
  const s=readFileSync(new URL("../voice-capture.js",import.meta.url),"utf8");
