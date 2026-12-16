@@ -1,4 +1,10 @@
 const MODEL = "scribe_v2_realtime";
+export function realtimeEndpoint(){
+ const url=new URL("https://api.elevenlabs.io/v1/speech-to-text/realtime");
+ const options={model_id:MODEL,audio_format:"pcm_16000",commit_strategy:"vad",language_code:"en",vad_silence_threshold_secs:"0.9",no_verbatim:"false"};
+ for(const [k,v] of Object.entries(options))url.searchParams.set(k,v);
+ return url.toString();
+}
 export function transcriptionFailure(type) {
  const permanent={
    auth_error:"ElevenLabs rejected the transcription API key.",
@@ -69,7 +75,7 @@ export function realtimeTranscription(request, env, url) {
     clearTimeout(authTimer);
 
     try {
-      const endpoint="https://api.elevenlabs.io/v1/speech-to-text/realtime?model_id="+MODEL+"&audio_format=pcm_16000&commit_strategy=vad&language_code=en&vad_silence_threshold_secs=0.6";
+      const endpoint=realtimeEndpoint();
       const response=await fetch(endpoint,{headers:{Upgrade:"websocket","xi-api-key":env.ELEVENLABS_API_KEY}});
       upstream = response.webSocket;
       if (!upstream) {
