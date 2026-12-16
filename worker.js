@@ -2,6 +2,7 @@ import { dedicatedRequested } from "./dedicated-model.js";
 import {transcribeRecording} from "./recording-transcription.js";
 import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
+import { noteCreateIntent, dictateNote, createSavedNote } from "./note-create.mjs";
 import { workspaceEditIntent, editWorkspace } from "./workspace-edit.js";
 import { naturalWorkspaceCandidate, explicitWorkspaceMutation, naturalWorkspaceDeclaration, naturalWorkspaceContext, executeNaturalWorkspace } from "./natural-workspace.js";
 import { workspaceReadIntent, readWorkspace } from "./workspace-access.js";
@@ -671,7 +672,8 @@ const replica = {
       const docIntent=documentIntent(message);
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message);
-      const toolResult=localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const createIntent=noteCreateIntent(message);
+      const toolResult=createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
@@ -933,11 +935,8 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     return json({entry});
   }
   if(action==="note-create") {
-    if(typeof body.content!=="string"||!body.content.trim()||body.content.length>10000)return json({error:"Invalid note"},400);
-    const key="alfred-cloud-notes-v1";const rows=await env.MEMORY.get(key,"json")||[];
-    if(rows.length>=100)return json({error:"Cloud notes full"},409);
-    const note={id:crypto.randomUUID(),title:body.content.trim().slice(0,80),content:body.content.trim(),modified:now};
-    await env.MEMORY.put(key,JSON.stringify([...rows,note]));return json({note});
+    const {status,...result}=await createSavedNote(env.MEMORY,body.content);
+    return json(result,status);
   }
   if(action==="notes") {
     const rows=await env.MEMORY.get(BAT_KEYS.notes,"json");
@@ -1034,6 +1033,8 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ const createIntent=noteCreateIntent(b.text);
+ if(createIntent)return json(await dictateNote(env.MEMORY,createIntent));
  const editIntent=workspaceEditIntent(b.text);
  if(editIntent)return json(await editWorkspace(env,editIntent));
  const naturalCandidate=naturalWorkspaceCandidate(b.text);
