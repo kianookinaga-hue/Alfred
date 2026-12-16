@@ -1,0 +1,24 @@
+name: Alfred offline iOS build
+on:
+  push:
+    branches: [feature/ios-offline-alfred]
+    paths:
+      - 'ios-offline/**'
+      - '.github/workflows/ios-offline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unsigned-build:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Generate and compile native app
+        working-directory: ios-offline
+        run: |
+          xcodebuild -version
+          xcodegen generate
+          xcodebuild -project AlfredOffline.xcodeproj -scheme AlfredOffline -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
