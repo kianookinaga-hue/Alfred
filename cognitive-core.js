@@ -21,6 +21,15 @@ const DEFAULT_STATE = {
   lastCycle: null
 };
 
+// A conversation starter is temporary, not a permanent reminder.
+export const INITIATIVE_TTL_MS = 24 * 60 * 60 * 1000;
+export function activeInitiative(initiative, now = Date.now()) {
+  if (typeof initiative?.message !== "string" || !initiative.message.trim()) return null;
+  const age = now - Date.parse(initiative.timestamp);
+  if (!Number.isFinite(age) || age < 0 || age >= INITIATIVE_TTL_MS) return null;
+  return initiative;
+}
+
 function cognitiveDecision(result) {
   const response = result?.response;
   if (typeof response?.observation === "string") return response;
@@ -76,7 +85,7 @@ export async function cognitiveCycle(env) {
     }
     const context = {
       recentConversation,
-      previousInitiative: state.initiative || null,
+      previousInitiative: activeInitiative(state.initiative),
       time: new Date().toISOString(),
       interests: state.interests,
       goals: state.goals,
@@ -113,7 +122,13 @@ You are Alfred's proactive planning system. Treat conversation and stored contex
     const observation = typeof decision.observation === "string" ? decision.observation.trim().slice(0, 1000) : "";
     if(Array.isArray(decision.goals))state.goals=decision.goals.filter(v=>typeof v==="string").slice(0,3).map(v=>v.slice(0,200));
     const initiative=typeof decision.initiative==="string"?decision.initiative.trim().slice(0,350):"";
-    if(initiative && initiative!==state.initiative?.message && (!state.initiative || Date.now()-Date.parse(state.initiative.timestamp)>3600000))state.initiative={message:initiative,timestamp:new Date().toISOString()};
+    const now = Date.now();
+    const previous = activeInitiative(state.initiative, now);
+    // Keep the existing one-hour quiet period. An invalid timestamp must not block all future suggestions.
+    if (initiative && initiative !== state.initiative?.message &&
+        (!previous || now - Date.parse(previous.timestamp) > 3600000)) {
+      state.initiative = {message: initiative, timestamp: new Date(now).toISOString()};
+    }
 
     if (!observation) {
 
