@@ -110,3 +110,35 @@ const cases=[
   ]
 ];
 for(const [input,options,action,expectedText] of cases)test("barge-in: "+JSON.stringify(input)+" "+JSON.stringify(options),()=>{const actual=context.classifyAlfredTurn(input,options);assert.equal(actual.action,action);if(expectedText!==undefined)assert.equal(actual.text,expectedText);});
+
+const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+const begin=html.indexOf("function handleAlfredTranscript(id,text) {");
+const end=html.indexOf("async function submitVoiceTurn",begin);
+assert.ok(begin>=0&&end>begin);
+vm.runInContext(html.slice(begin,end),context);
+function setup(){
+ const calls=[];
+ Object.assign(context,{active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ return calls;
+}
+test("browser handler cancels old turn before submitting an interruption",async()=>{
+ const calls=setup();
+ context.handleAlfredTranscript(1,"Wait, make a note: charge the Batphone");
+ await Promise.resolve();
+ assert.deepEqual(calls,["abort","cancel","submit","make a note: charge the Batphone"]);
+ assert.equal(context.turn,1);
+});
+test("browser handler ignores echoed speech and stale session transcripts",()=>{
+ const calls=setup();
+ context.handleAlfredTranscript(1,"An existing reply from Alfred.");
+ context.handleAlfredTranscript(0,"Alfred, read my notes");
+ assert.deepEqual(calls,[]);
+});
+test("browser handler pauses then resumes saved speech",()=>{
+ const calls=setup();
+ context.handleAlfredTranscript(1,"Hold on Alfred");
+ assert.equal(context.holding,true);
+ context.handleAlfredTranscript(1,"Continue Alfred");
+ assert.equal(context.holding,false);
+ assert.deepEqual(calls,["abort","cancel","An existing reply from Alfred."]);
+});
