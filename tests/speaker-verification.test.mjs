@@ -54,7 +54,8 @@ test("enrollment does not send recording to transcription",async()=>{
 });
 const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
 test("browser selects recognition automatically and cannot fall through to live socket after enrollment",()=>{
- assert.match(html,/if\(speaker\.configured!==true\)throw Error/);
+ assert.match(html,/speaker\.configured!==true&&localStorage\.getItem\("alfred-owner-enrolled"\)==="1"/);
+ assert.match(html,/manualVoiceArmed=speaker\.configured===false/);
  assert.doesNotMatch(html,/if\(!verifiedMode\)connect\(\)/);
  assert.match(html,/handleAlfredTranscript\(id,result\.text,true\)/);
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
@@ -78,7 +79,8 @@ test("hands-free voice rejects unverified transcripts and playback; noisy mode i
  assert.equal(context.classifyAlfredFocus("jingle bells jingle bells",{focused:true}).action,"ignore");
  assert.equal(context.classifyAlfredFocus("Alfred read my notes",{focused:true}).action,"pass");
  assert.equal(context.classifyAlfredFocus("Alfred read my notes",{focused:true,spoken:["Alfred read my notes"]}).action,"ignore");
- assert.match(html,/if\(!ownerVoiceAllowed\(arguments\[2\]===true,protectedPlayback\)\)return/);
+ assert.match(html,/const verified=ownerVoiceAllowed\(arguments\[2\]===true,protectedPlayback\)/);
+ assert.match(html,/if\(!verified&&\(!manualVoiceArmed\|\|manualVoicePending\|\|protectedPlayback\)\)return/);
  assert.match(html,/playbackGate\.accepts\(captureEpoch/);
  assert.match(html,/if\(blocked\)\{detector\.reset\(\)/);
  assert.match(html,/let voiceFocusMode=true/);
