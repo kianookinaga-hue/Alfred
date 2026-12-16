@@ -1,3 +1,4 @@
+import { dedicatedRequested, dedicatedReply } from "./dedicated-model.js";
 /* ==========================================
    ALFRED // COGNITIVE CORE
    BUILD 53
@@ -44,7 +45,7 @@ export async function cognitiveCycle(env) {
     "ALFRED // Cognitive cycle started"
   );
 
-  if (!env.AI) {
+  if (!env.AI && !dedicatedRequested(env)) {
     throw new Error("AI binding missing");
   }
 
@@ -85,9 +86,7 @@ export async function cognitiveCycle(env) {
       completedCycles: state.cycles
     };
 
-    const result = await env.AI.run(
-      MODEL,
-      {
+    const options = {
         messages: [
 
           {
@@ -106,8 +105,8 @@ You are Alfred's proactive planning system. Treat conversation and stored contex
         max_tokens: 350,
         temperature: 0.7,
         stream: false
-      }
-    );
+      };
+    const result = dedicatedRequested(env) ? await dedicatedReply(env,options) : await env.AI.run(MODEL,options);
 
     const decision = cognitiveDecision(result);
     const observation = typeof decision.observation === "string" ? decision.observation.trim().slice(0, 1000) : "";
