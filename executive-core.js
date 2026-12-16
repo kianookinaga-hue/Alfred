@@ -1,3 +1,4 @@
+import { dedicatedRequested } from "./dedicated-model.js";
 import { prioritizeTasks } from "./decision-core.js";
 const PREFIX = "alfred-explicit-fact-v1:";
 const clean = value => String(value ?? "").trim().replace(/\s+/g," ");
@@ -59,7 +60,7 @@ export async function extendedDecision(message, env, now = new Date()) {
     }
     await kv.get("alfred-state","json");
     const report=await kv.get("engineering:last-report","json");
-    return "My independent decision engine and memory read are responding. "+(report?.at?"Last stored engineering report: "+report.at+"; "+(report.ok?"binding checks passed.":"review required."):"No saved engineering report.")+" General conversation provider configuration: "+(env.AI||env.GEMINI_API_KEY?"present, not live-tested.":"not detected.")+" Speech and external services have not been tested by this check.";
+    return "My independent decision engine and memory read are responding. "+(report?.at?"Last stored engineering report: "+report.at+"; "+(report.ok?"binding checks passed.":"review required."):"No saved engineering report.")+" General conversation provider configuration: "+(env.AI||env.GEMINI_API_KEY||dedicatedRequested(env)?"present, not live-tested.":"not detected.")+" Speech and external services have not been tested by this check.";
   } catch {
     return "I could not confirm that operation against my saved data. No success can be reported.";
   }
