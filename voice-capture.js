@@ -61,7 +61,7 @@ function createUtteranceDetector(sampleRate) {
       if (!frames.length) {
         if (!loud) noiseFloor = 0.93 * noiseFloor + 0.07 * level;
         prefix.push(frame);
-        if (prefix.length > Math.ceil(0.24 / seconds)) prefix.shift();
+        if (prefix.length > Math.ceil(0.45 / seconds)) prefix.shift();
         if (!loud) return null;
         frames = prefix;
         prefix = [];
@@ -79,9 +79,9 @@ function createUtteranceDetector(sampleRate) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.42 : 0.35) && elapsed < 20) return null;
-      const excessSilence = Math.floor(Math.max(0, quiet - 0.12) / seconds);
-      const utterance = voiced >= 0.22 ? frames.slice(0, frames.length - excessSilence) : null;
+      if (quiet < (voiced > 1.3 ? 0.85 : 0.70) && elapsed < 20) return null;
+      const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
+      const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
       reset();
       return utterance;
     },
