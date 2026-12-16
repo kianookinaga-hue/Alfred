@@ -118,7 +118,7 @@ assert.ok(begin>=0&&end>begin);
 vm.runInContext(html.slice(begin,end),context);
 function setup(){
  const calls=[];
- Object.assign(context,{active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  return calls;
 }
 test("browser handler cancels old turn before submitting an interruption",async()=>{
@@ -141,4 +141,19 @@ test("browser handler pauses then resumes saved speech",()=>{
  context.handleAlfredTranscript(1,"Continue Alfred");
  assert.equal(context.holding,false);
  assert.deepEqual(calls,["abort","cancel","An existing reply from Alfred."]);
+});
+
+test("focus mode rejects unrelated speech and preserves directed requests",async()=>{
+ const calls=setup();
+ context.handleAlfredTranscript(1,"Alfred, focus mode");
+ assert.equal(context.voiceFocusMode,true);
+ assert.deepEqual(calls,["abort","cancel"]);
+ calls.length=0;
+ context.handleAlfredTranscript(1,"read my notes");
+ assert.deepEqual(calls,[]);
+ context.handleAlfredTranscript(1,"Alfred, read my notes");
+ await Promise.resolve();
+ assert.deepEqual(calls,["submit","Alfred, read my notes"]);
+ context.handleAlfredTranscript(1,"Alfred, normal conversation");
+ assert.equal(context.voiceFocusMode,false);
 });
