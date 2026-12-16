@@ -18,6 +18,11 @@ export function naturalWorkspaceCandidate(text){
 export function explicitWorkspaceMutation(text){
  const q=clean(text).replace(/^(?:(?:hey )?alfred[,. ]+)?/i,"").replace(/^(?:please |actually[, ]+|now )*/i,"");
  if(/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|what would happen|what happens|hypothetically|do not|don't|never|without (?:editing|changing|saving))\b/i.test(q))return false;
+ // A calendar request can be embedded in a normal sentence, without a wake phrase.
+ const calendar=/\b(?:calendar|schedule|appointment|event|reminder)\b/i;
+ const calendarRequest=calendar.test(q)&&/\b(?:can|could|would|will) you(?: please)? (?:add|put|schedule|save|set|record|create|remind)\b|\b(?:i (?:want|need|would like) you to|i(?:'d|’d) like you to|let's|let’s) (?:add|put|schedule|save|set|record|create|remind)\b|\b(?:please (?:add|put|schedule|save|set|record|create|remind))\b/i.test(q);
+ if(calendarRequest)return true;
+ if(/^(?:schedule|remind me)\b/i.test(q)&&calendar.test(q))return true;
  return edit.test(q)&&(/^(?:can|could|would|will) you\b/i.test(q)||/^(?:i (?:want|need|would like) you to|i(?:'d|’d) like you to|i (?:want|need) (?:my|the))\b/i.test(q)||/^(?:create|edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|complete|mark|open|launch|record|log)\b/i.test(q));
 }
 const str={type:"STRING"},num={type:"INTEGER"};
