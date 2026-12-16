@@ -89,13 +89,17 @@ globalThis.AlfredEarlySpeech = class {
     const text=full.trimStart();
     if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(text))return;
     // Require a following whitespace character to avoid treating a partial token as a boundary.
-    const boundary=text.match(/^([\s\S]{18,220}?[.!?])\s+/);
-    if(!boundary)return;
-    const first=boundary[1].trim();
-    // Avoid common honorific/abbreviation and numeric boundaries.
-    if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e)\.$/i.test(first)||/\d\.$/.test(first))return;
-    this.first=first;
-    this.pending.push(Promise.resolve(this.enqueue(first,"")));
+    // Scan past abbreviations rather than getting stuck on the first false boundary.
+    // Short, complete conversational sentences can start TTS immediately.
+    for(const boundary of text.slice(0,221).matchAll(/[.!?]\s+/g)) {
+      const end=boundary.index+1;
+      if(end<10||end>220)continue;
+      const first=text.slice(0,end).trim();
+      if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
+      this.first=first;
+      this.pending.push(Promise.resolve(this.enqueue(first,"")));
+      return;
+    }
   }
   async finish(full) {
     if(this.finished)return false;
