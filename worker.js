@@ -360,7 +360,15 @@ export default {
     // EXISTING APPLICATION
 
     if (!url.pathname.startsWith("/models/")) {
-      return protectAsset(await env.ASSETS.fetch(request));
+      const asset=protectAsset(await env.ASSETS.fetch(request));
+      if(url.pathname==="/whisper-trial-worker.js" || url.pathname==="/whisper-trial.html"){
+        const h=new Headers(asset.headers);
+        h.set("Content-Security-Policy",url.pathname.endsWith(".html")
+          ?"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; worker-src 'self'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+          :"default-src 'none'; script-src https://cdn.jsdelivr.net 'wasm-unsafe-eval'; connect-src https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co; worker-src blob:; base-uri 'none'");
+        return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers:h});
+      }
+      return asset;
     }
 
     // VOICE MODEL GATEWAY
