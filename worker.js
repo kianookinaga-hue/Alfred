@@ -1,3 +1,4 @@
+import { dedicatedRequested } from "./dedicated-model.js";
 import {transcribeRecording} from "./recording-transcription.js";
 import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
@@ -286,7 +287,7 @@ export default {
           const report = await engineeringCheck(env);
           return Response.json({
             status: report.ok ? "binding-checks-passed" : "review-required",
-            intelligence: env.AI || env.GEMINI_API_KEY ? "configured-not-functionally-tested" : "unconfigured",
+            intelligence: env.AI || env.GEMINI_API_KEY || dedicatedRequested(env) ? "configured-not-functionally-tested" : "unconfigured",
             memory: report.checks.some(c=>c.name==="memory-read"&&c.ok) ? "read-verified" : "unverified",
             lastActive: report.at,
             checks: report.checks
@@ -320,7 +321,7 @@ export default {
             assistant: "Alfred",
             server: "online",
             aiBinding: Boolean(env.AI),
-            conversationProvider: env.GEMINI_API_KEY ? "Gemini preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
+            conversationProvider: dedicatedRequested(env) ? "Dedicated inference selected; live connection not verified" : env.GEMINI_API_KEY ? "Gemini preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
             lastActive: state?.lastCycle || null
@@ -684,7 +685,7 @@ const replica = {
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:localReply!==null?"ALFRED DECISION CORE":"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
-    if (!env.AI && !env.GEMINI_API_KEY) {
+    if (!env.AI && !env.GEMINI_API_KEY && !dedicatedRequested(env)) {
 
       return json({
 
