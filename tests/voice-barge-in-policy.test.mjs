@@ -118,7 +118,7 @@ assert.ok(begin>=0&&end>begin);
 vm.runInContext(html.slice(begin,end),context);
 function setup({playing=false,focused=true}={}){
  const calls=[];
- Object.assign(context,{playbackGate:context.createPlaybackGate(),voiceFocusMode:focused,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:playing,processing:playing,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:playing?990:-Infinity,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:playing,items:[]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{manualVoiceArmed:false,manualVoicePending:false,stopBarge:()=>calls.push("mic-off"),playbackGate:context.createPlaybackGate(),voiceFocusMode:focused,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:playing,processing:playing,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:playing?990:-Infinity,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:playing,items:[]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  return calls;
 }
 test("browser handler blocks even verified speech during playback and acoustic tail",()=>{
@@ -162,4 +162,18 @@ test("focus mode rejects music and unrelated speech; verified owner can explicit
  assert.deepEqual(calls,["submit","Alfred, read my notes"]);
  context.handleAlfredTranscript(1,"Alfred, normal conversation",true);
  assert.equal(context.voiceFocusMode,false);
+});
+
+test("manual tap-to-speak accepts only one addressed request and closes mic before speaking",async()=>{
+ const calls=setup();
+ context.manualVoiceArmed=true;
+ context.handleAlfredTranscript(1,"Jingle bells",false);
+ context.handleAlfredTranscript(1,"Alfred, normal conversation",false);
+ assert.deepEqual(calls,[]);
+ context.handleAlfredTranscript(1,"Alfred, read my notes",false);
+ context.handleAlfredTranscript(1,"Alfred, read my schedule",false);
+ await Promise.resolve();
+ assert.deepEqual(calls,["mic-off","submit","Alfred, read my notes"]);
+ assert.equal(context.manualVoicePending,true);
+ assert.equal(context.manualVoiceArmed,false);
 });
