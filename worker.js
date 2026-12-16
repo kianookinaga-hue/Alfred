@@ -17,7 +17,7 @@ import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
-import { cognitiveCycle } from "./cognitive-core.js";
+import { cognitiveCycle, activeInitiative } from "./cognitive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -283,7 +283,7 @@ export default {
 
         if (url.pathname === "/api/initiative") {
           const state=await env.MEMORY.get("alfred-state","json");
-          return Response.json({initiative:state?.initiative||null,goals:state?.goals||[]},{headers});
+          return Response.json({initiative:activeInitiative(state?.initiative),goals:state?.goals||[]},{headers});
         }
         if (url.pathname === "/api/memory") {
           const [unified, legacy] = await Promise.all([
