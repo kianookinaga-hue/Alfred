@@ -1,3 +1,4 @@
+import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
 import { speakerRequest } from "./speaker-verification.js";
 import { dedicatedRequested } from "./dedicated-model.js";
 import {transcribeRecording} from "./recording-transcription.js";
@@ -667,6 +668,8 @@ const replica = {
 
       }
 
+      const honoluluIntent=honoluluReadIntent(message);
+      if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
       const localReply = (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
@@ -1012,7 +1015,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;return path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
@@ -1050,6 +1053,8 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ const honoluluIntent=honoluluReadIntent(b.text);
+ if(honoluluIntent)return json(await readHonolulu(env,honoluluIntent));
  const createIntent=noteCreateIntent(b.text);
  if(createIntent)return json(await dictateNote(env.MEMORY,createIntent));
  const editIntent=workspaceEditIntent(b.text);
