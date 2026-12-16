@@ -116,64 +116,44 @@ const begin=html.indexOf("function handleAlfredTranscript(id,text) {");
 const end=html.indexOf("async function submitVoiceTurn",begin);
 assert.ok(begin>=0&&end>begin);
 vm.runInContext(html.slice(begin,end),context);
-function setup({playing=false,focused=true}={}){
+function setup(){
  const calls=[];
- Object.assign(context,{manualVoiceArmed:false,manualVoicePending:false,stopBarge:()=>calls.push("mic-off"),playbackGate:context.createPlaybackGate(),voiceFocusMode:focused,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:playing,processing:playing,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:playing?990:-Infinity,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:playing,items:[]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  return calls;
 }
-test("browser handler blocks even verified speech during playback and acoustic tail",()=>{
- const calls=setup({playing:true});
- context.handleAlfredTranscript(1,"Alfred, make a note",true);
- context.handleAlfredTranscript(1,"Hold on Alfred",true);
- assert.deepEqual(calls,[]);
- context.speaking=false;context.fastSpeechQueue.running=false;context.processing=false;
- context.performance.now=()=>1100;
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
- context.performance.now=()=>1799;
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
- assert.deepEqual(calls,[]);
-});
-test("browser handler rejects unverified and stale session transcripts",()=>{
+test("browser handler cancels old turn before submitting an interruption",async()=>{
  const calls=setup();
- context.handleAlfredTranscript(1,"Alfred, read my notes",false);
- context.handleAlfredTranscript(0,"Alfred, read my notes",true);
- assert.deepEqual(calls,[]);
-});
-test("verified owner can submit an addressed request once playback tail is clear",async()=>{
- const calls=setup({playing:true});
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
- context.speaking=false;context.fastSpeechQueue.running=false;context.processing=false;
- context.performance.now=()=>1100;
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
- context.performance.now=()=>1800;
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
+ context.handleAlfredTranscript(1,"Wait, make a note: charge the Batphone");
  await Promise.resolve();
- assert.deepEqual(calls,["submit","Alfred, read my notes"]);
+ assert.deepEqual(calls,["abort","cancel","submit","make a note: charge the Batphone"]);
+ assert.equal(context.turn,1);
 });
-test("focus mode rejects music and unrelated speech; verified owner can explicitly change modes",async()=>{
+test("browser handler ignores echoed speech and stale session transcripts",()=>{
  const calls=setup();
- context.handleAlfredTranscript(1,"Jingle bells",true);
- context.handleAlfredTranscript(1,"read my notes",true);
- context.handleAlfredTranscript(1,"Alfred, normal conversation",false);
- assert.equal(context.voiceFocusMode,true);
+ context.handleAlfredTranscript(1,"An existing reply from Alfred.");
+ context.handleAlfredTranscript(0,"Alfred, read my notes");
  assert.deepEqual(calls,[]);
- context.handleAlfredTranscript(1,"Alfred, read my notes",true);
- await Promise.resolve();
- assert.deepEqual(calls,["submit","Alfred, read my notes"]);
- context.handleAlfredTranscript(1,"Alfred, normal conversation",true);
- assert.equal(context.voiceFocusMode,false);
+});
+test("browser handler pauses then resumes saved speech",()=>{
+ const calls=setup();
+ context.handleAlfredTranscript(1,"Hold on Alfred");
+ assert.equal(context.holding,true);
+ context.handleAlfredTranscript(1,"Continue Alfred");
+ assert.equal(context.holding,false);
+ assert.deepEqual(calls,["abort","cancel","An existing reply from Alfred."]);
 });
 
-test("manual tap-to-speak accepts only one addressed request and closes mic before speaking",async()=>{
+test("focus mode rejects unrelated speech and preserves directed requests",async()=>{
  const calls=setup();
- context.manualVoiceArmed=true;
- context.handleAlfredTranscript(1,"Jingle bells",false);
- context.handleAlfredTranscript(1,"Alfred, normal conversation",false);
+ context.handleAlfredTranscript(1,"Alfred, focus mode");
+ assert.equal(context.voiceFocusMode,true);
+ assert.deepEqual(calls,["abort","cancel"]);
+ calls.length=0;
+ context.handleAlfredTranscript(1,"read my notes");
  assert.deepEqual(calls,[]);
- context.handleAlfredTranscript(1,"Alfred, read my notes",false);
- context.handleAlfredTranscript(1,"Alfred, read my schedule",false);
+ context.handleAlfredTranscript(1,"Alfred, read my notes");
  await Promise.resolve();
- assert.deepEqual(calls,["mic-off","submit","Alfred, read my notes"]);
- assert.equal(context.manualVoicePending,true);
- assert.equal(context.manualVoiceArmed,false);
+ assert.deepEqual(calls,["submit","Alfred, read my notes"]);
+ context.handleAlfredTranscript(1,"Alfred, normal conversation");
+ assert.equal(context.voiceFocusMode,false);
 });
