@@ -130,3 +130,38 @@ async function ownerSpeakerRequest(action,key,audio,signal){
  if(!response.ok)throw Error(data.error||"Speaker recognition unavailable");
  return data;
 }
+
+
+// Bounded in-memory queue; each utterance is independently verified before use.
+function createVerifiedUtteranceQueue({verify,onResult,onError=()=>{},onOverflow=()=>{},isActive=()=>true,maxPending=3}) {
+  const pending=[];
+  let running=false;
+  async function drain(){
+    if(running)return;
+    running=true;
+    try {
+      while(pending.length&&isActive()){
+        const utterance=pending.shift();
+        try {
+          const result=await verify(utterance);
+          if(isActive())onResult(result);
+        } catch(error) {
+          if(isActive())onError(error);
+        }
+      }
+    } finally {
+      running=false;
+      if(!isActive())pending.length=0;
+    }
+  }
+  return {
+    push(utterance){
+      if(!isActive())return false;
+      if(pending.length>=maxPending){onOverflow();return false;}
+      pending.push(utterance);
+      void drain();
+      return true;
+    },
+    clear(){pending.length=0;}
+  };
+}
