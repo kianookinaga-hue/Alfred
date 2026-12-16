@@ -105,3 +105,19 @@ function classifyAlfredTurn(input,{protectedPlayback=false,holding=false,spoken=
  if(!normalize(candidate)||/^(?:yes|yeah|okay|ok|mhm|uh huh|thanks|thank you|right|sure|please|alfred)$/.test(normalize(candidate)))return {action:"ignore"};
  return {action:"submit",text:addressed?text:candidate};
 }
+
+// Optional addressed-speech gate, not owner authentication or acoustic isolation.
+function classifyAlfredFocus(input,{focused=false,spoken=[]}={}){
+ const text=String(input??"").trim();
+ const norm=s=>String(s??"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+ const q=norm(text);
+ if(!q)return {action:"ignore"};
+ const addressed=/^(?:hey\s+)?alfred\b(?:[\s,.:!?-]+|$)/iu.exec(text);
+ const command=addressed?norm(text.slice(addressed[0].length)):"";
+ // Screen mode-switch echoes even when no playback flag is set.
+ const echo=spoken.some(s=>{const n=norm(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));});
+ if(addressed&&/^(?:focus mode|(?:enable|enter|start|turn on) focus mode|only listen when i say your name)$/.test(command))return echo?{action:"ignore"}:{action:"focus-on"};
+ if(addressed&&/^(?:normal conversation|(?:disable|exit|stop|turn off) focus mode|resume normal conversation)$/.test(command))return echo?{action:"ignore"}:{action:"focus-off"};
+ if(focused&&(!addressed||!command||echo))return {action:"ignore"};
+ return {action:"pass"};
+}
