@@ -62,3 +62,36 @@ Legacy voice tooling uses the Kyutai pocket-tts model and KevinAHM pocket-tts-on
 Ordinary conversation bypasses personal tool selection. Personal commands are routed once and return confirmed execution receipts without an unused second generation. Speech keeps the configured Alfred voice ID and uses Eleven Flash v2.5. The next sentence is prepared during playback, with ordered audio and cancellation of pending requests.
 
 Tests cover interrupted speech, provider errors, truncated stream framing, and microphone stop/restart in a browser with synthetic audio. Provider response time and physical iPhone playback were not measured.
+
+## Alfred-owned executive core (development branch)
+
+The authenticated chat endpoints recognize these exact commands without Gemini or Workers AI:
+
+- Prioritize my tasks
+- Plan my day / Give me my daily briefing
+- Remember fact project: Alfred
+- Correct fact project: Batcomputer
+- Recall fact project
+- Search my saved facts for Alfred
+- Forget fact project
+- Check your brain
+
+Planning reads existing organizer deadlines in Honolulu time and flags appointments with identical start times (not duration-based conflicts). It does not reschedule or execute tasks. Explicit facts are stored separately in KV under labeled keys. Search covers at most 50 entries and reports truncation; exact label lookup is not limited to those entries. Corrections replace a labeled entry, not model weights. Removing an explicit fact does not erase earlier chat history. KV is eventually consistent.
+
+### Offline desktop text console
+
+Requires Node.js 22+ and, for general conversation, a local Ollama installation with a downloaded model. Choose a model that fits the computer's RAM and verify the model's license. Disable Ollama cloud features (OLLAMA_NO_CLOUD=1) in the Ollama server environment before starting the server. Set ALFRED_LOCAL_MODEL to the name of an installed local model in the console environment.
+
+Run from this repository:
+
+```sh
+node scripts/alfred-local.mjs
+```
+
+Optionally import a user-provided organizer JSON array:
+
+```sh
+node scripts/alfred-local.mjs --import-organizer organizer.json
+```
+
+The console is text-only, uses loopback HTTP exclusively for language inference, and never falls back to cloud models. Its decision commands work without a model. It stores explicit facts and the imported organizer separately in ~/.alfred-local/memory.json (local file permissions where supported, not encrypted). Model conversation history is in RAM for the session. Run one instance at a time. No automatic cloud sync, mobile offline mode, speech, model download, or server deployment is included. For private data, verify the local Ollama server is configured with cloud functionality disabled before use. The live hosted application remains unchanged until a reviewed release.
