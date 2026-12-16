@@ -55,7 +55,33 @@ test("enrollment does not send recording to transcription",async()=>{
 const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
 test("browser selects recognition automatically and cannot fall through to live socket after enrollment",()=>{
  assert.match(html,/speaker\.configured!==true&&localStorage\.getItem\("alfred-owner-enrolled"\)==="1"/);
- assert.match(html,/if\(!verifiedMode\)connect\(\)/);
+ assert.match(html,/manualVoiceArmed=speaker\.configured===false/);
+ assert.doesNotMatch(html,/if\(!verifiedMode\)connect\(\)/);
  assert.match(html,/handleAlfredTranscript\(id,result\.text,true\)/);
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
+});
+
+test("playback gate blocks speaker echo and invalidates delayed results",()=>{
+ const g=context.createPlaybackGate();
+ assert.equal(g.update(0,false),false);
+ const token=g.epoch;
+ assert.equal(g.update(100,true),true);
+ assert.equal(g.update(300,true),true);
+ assert.equal(g.update(350,false),true);
+ assert.equal(g.update(1049,false),true);
+ assert.equal(g.accepts(token,1050,false),false);
+ assert.equal(g.accepts(g.epoch,1050,false),true);
+});
+test("hands-free voice rejects unverified transcripts and playback; noisy mode ignores unrelated lyrics",()=>{
+ assert.equal(context.ownerVoiceAllowed(false,false),false);
+ assert.equal(context.ownerVoiceAllowed(true,true),false);
+ assert.equal(context.ownerVoiceAllowed(true,false),true);
+ assert.equal(context.classifyAlfredFocus("jingle bells jingle bells",{focused:true}).action,"ignore");
+ assert.equal(context.classifyAlfredFocus("Alfred read my notes",{focused:true}).action,"pass");
+ assert.equal(context.classifyAlfredFocus("Alfred read my notes",{focused:true,spoken:["Alfred read my notes"]}).action,"ignore");
+ assert.match(html,/const verified=ownerVoiceAllowed\(arguments\[2\]===true,protectedPlayback\)/);
+ assert.match(html,/if\(!verified&&\(!manualVoiceArmed\|\|manualVoicePending\|\|protectedPlayback\)\)return/);
+ assert.match(html,/playbackGate\.accepts\(captureEpoch/);
+ assert.match(html,/if\(blocked\)\{detector\.reset\(\)/);
+ assert.match(html,/let voiceFocusMode=true/);
 });

@@ -130,3 +130,21 @@ async function ownerSpeakerRequest(action,key,audio,signal){
  if(!response.ok)throw Error(data.error||"Speaker recognition unavailable");
  return data;
 }
+
+// Half-duplex capture gate. Every playback interval invalidates pending recognition.
+function createPlaybackGate(tailMs=700){
+ let until=-Infinity,epoch=0,playing=false;
+ return {
+  update(now,busy){
+   if(busy){
+    if(!playing)epoch++;
+    playing=true;until=now+tailMs;return true;
+   }
+   if(playing){playing=false;until=Math.max(until,now+tailMs);}
+   return now<until;
+  },
+  get epoch(){return epoch;},
+  accepts(token,now,busy){return !this.update(now,busy)&&token===epoch;}
+ };
+}
+function ownerVoiceAllowed(ownerVerified,blocked){return ownerVerified===true&&!blocked;}
