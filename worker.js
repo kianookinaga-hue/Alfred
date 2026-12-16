@@ -18,6 +18,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
+import { localDecision } from "./decision-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -257,6 +258,16 @@ export default {
             });
           }
 
+          const localReply = await localDecision(body.message.trim(), env);
+          if (localReply !== null) {
+            try {
+              const saved = await env.MEMORY.get("alfred-unified-history", "json");
+              const history = Array.isArray(saved) ? saved : [];
+              await env.MEMORY.put("alfred-unified-history", JSON.stringify([...history, {role:"user",content:body.message.trim()}, {role:"assistant",content:localReply}].slice(-40)));
+            } catch { console.warn("[ALFRED] Local decision history unavailable."); }
+            if(url.pathname === "/api/chat-stream") return new Response(JSON.stringify({delta:localReply})+"\n"+JSON.stringify({done:true})+"\n",{headers:{...headers,"Content-Type":"application/x-ndjson"}});
+            return Response.json({assistant:"Alfred",response:localReply,engine:"ALFRED DECISION CORE",timestamp:new Date().toISOString()},{headers});
+          }
           if(url.pathname === "/api/chat-stream") return new Response(await streamThink(body.message.trim(),env),{headers:{...headers,"Content-Type":"application/x-ndjson"}});
           const result = await think(
             body.message,
@@ -651,13 +662,14 @@ const replica = {
 
       }
 
+      const localReply = await localDecision(message, env);
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
       const workspaceIntent=workspaceReadIntent(message);
       const docIntent=documentIntent(message);
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message);
-      const toolResult=editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const toolResult=localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
@@ -669,7 +681,7 @@ const replica = {
           } catch { console.warn("[ALFRED] Tool receipt memory unavailable."); }
         }
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
-        return json({reply,engine:"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
+        return json({reply,engine:localReply!==null?"ALFRED DECISION CORE":"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
     if (!env.AI && !env.GEMINI_API_KEY) {
 
