@@ -7,7 +7,7 @@ const row=x=>Array.isArray(x)?x:[];
 const clean=x=>typeof x==="string"?x.trim():"";
 const reply=text=>({handled:true,reply:text});
 const object=/\b(?:notes?|documents?|pdfs?|word|files?|photos?|pictures?|images?|calendar|schedule|appointments?|events?|tasks?|journal|screen|desktop|batcomputer|reminders?|notepad|organizer|equipment|diagnostics)\b/i;
-const edit=/\b(?:edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|remove|delete|complete|mark|cancel|open|launch|record|log)\b/i;
+const edit=/\b(?:create|edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|remove|delete|complete|mark|cancel|open|launch|record|log)\b/i;
 const read=/\b(?:read|view|see|look|show|tell|check|review|summari[sz]e|describe|analy[sz]e|find|search|list|inspect|what|which|when)\b/i;
 const reference=/\b(?:it|that|this|those|them|the same one|the previous one)\b/i;
 export function naturalWorkspaceCandidate(text){
@@ -18,7 +18,7 @@ export function naturalWorkspaceCandidate(text){
 export function explicitWorkspaceMutation(text){
  const q=clean(text).replace(/^(?:(?:hey )?alfred[,. ]+)?/i,"").replace(/^(?:please |actually[, ]+|now )*/i,"");
  if(/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|what would happen|what happens|hypothetically|do not|don't|never|without (?:editing|changing|saving))\b/i.test(q))return false;
- return edit.test(q)&&(/^(?:can|could|would|will) you\b/i.test(q)||/^(?:i (?:want|need|would like) you to|i(?:'d|’d) like you to|i (?:want|need) (?:my|the))\b/i.test(q)||/^(?:edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|complete|mark|open|launch|record|log)\b/i.test(q));
+ return edit.test(q)&&(/^(?:can|could|would|will) you\b/i.test(q)||/^(?:i (?:want|need|would like) you to|i(?:'d|’d) like you to|i (?:want|need) (?:my|the))\b/i.test(q)||/^(?:create|edit|change|update|replace|append|add|put|write|save|rename|retitle|reschedule|move|push|bring|shift|rotate|turn|flip|crop|resize|make|share|apply|fix|correct|adjust|revise|set|complete|mark|open|launch|record|log)\b/i.test(q));
 }
 const str={type:"STRING"},num={type:"INTEGER"};
 export const naturalWorkspaceDeclaration={
