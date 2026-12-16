@@ -127,3 +127,7 @@ Preserve Alfred's existing personality, voice, UI, memory, provider configuratio
 - In noisy rooms, prioritize verified owner speech; ask for repetition when confidence is low. Do not promise perfect isolation.
 - Measure end-of-turn to first audible reply and interruption-to-silence latency, false accepts, missed owner speech and echo-triggered interrupts on both phones and the Batcomputer, including Bluetooth and overlapping speech. Target 1–2 seconds to first audio and under 250 ms from reliable interruption detection to silence; these are targets, not measured results.
 - Keep changes on a review branch until automated and physical-device tests are complete; do not silently change providers or deploy.
+
+### Optional voice focus mode
+
+During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed final transcripts before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name. The microphone continues transmitting audio to the configured live transcription service while the session is active; stop the microphone for privacy. No new biometric data, raw audio retention, provider, or interface is added. Real crowded-room and iPhone tests remain outstanding.
