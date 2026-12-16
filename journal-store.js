@@ -1,3 +1,4 @@
+import {honoluluArchive} from "./honolulu-archive.js";
 import { equipmentRequest } from "./workspace-equipment.js";
 export function validateJournalBatch(entries) {
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > 10) return false;
@@ -37,6 +38,7 @@ export class JournalStore {
 
   async fetch(request) {
     const body = await request.json();
+    if(typeof body?.action==="string"&&body.action.startsWith("honolulu-"))return honoluluArchive(this.storage,body);
     if (["equipment-list","equipment-save","equipment-remove"].includes(body.action)) {
       const { status = 200, ...data } = await equipmentRequest(this.storage, body);
       return json(data, status);
