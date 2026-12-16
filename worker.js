@@ -1,3 +1,4 @@
+import { speakerRequest } from "./speaker-verification.js";
 import { dedicatedRequested } from "./dedicated-model.js";
 import {transcribeRecording} from "./recording-transcription.js";
 import { containmentPage } from "./vengeance-screen.js";
@@ -181,6 +182,7 @@ export default {
       }
 
       try {
+        if (url.pathname.startsWith("/api/speaker/")) return speakerRequest(request,env);
         if (url.pathname === "/api/transcribe") return transcribeRecording(request,env);
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/intent") return resolveIntent(request,env);
