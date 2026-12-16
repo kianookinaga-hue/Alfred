@@ -19,6 +19,7 @@ import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { localDecision } from "./decision-core.js";
+import { extendedDecision } from "./executive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -258,7 +259,7 @@ export default {
             });
           }
 
-          const localReply = await localDecision(body.message.trim(), env);
+          const localReply = (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
           if (localReply !== null) {
             try {
               const saved = await env.MEMORY.get("alfred-unified-history", "json");
@@ -662,7 +663,7 @@ const replica = {
 
       }
 
-      const localReply = await localDecision(message, env);
+      const localReply = (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
       const workspaceIntent=workspaceReadIntent(message);
