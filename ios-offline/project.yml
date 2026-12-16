@@ -1,0 +1,28 @@
+name: AlfredOffline
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  AlfredOffline:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kianookinaga.alfredoffline
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Alfred
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Alfred records your voice locally when you press the microphone.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Alfred converts your speech to text on this iPhone.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  AlfredOffline:
+    build:
+      targets:
+        AlfredOffline: all
