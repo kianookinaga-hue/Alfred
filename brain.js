@@ -1,3 +1,4 @@
+import { dedicatedRequested } from "./dedicated-model.js";
 import { runConversation } from "./conversation-model.js";
 
 async function publicContext(message){
@@ -157,7 +158,7 @@ function replyBudget(message) {
 
 export async function think(message, env) {
 
-  if (!env.AI && !env.GEMINI_API_KEY) {
+  if (!env.AI && !env.GEMINI_API_KEY && !dedicatedRequested(env)) {
     throw new Error("AI binding missing");
   }
 
