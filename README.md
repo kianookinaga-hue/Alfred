@@ -117,7 +117,7 @@ The dedicated endpoint, gateway and configuration are implemented, but provision
 
 ## Planned natural voice and noisy-room upgrade
 
-Status: planned; implementation and real-device verification outstanding.
+Status: first transcript-level barge-in upgrade implemented on the development branch; full workflow and real-device verification outstanding. The existing microphone echo cancellation and noise suppression stay enabled. During playback or its immediate echo tail, use a directed interruption such as `Alfred, read my notes`, `Wait, make a note: charge the Batphone`, or `Actually, tell me the time`. Bare acknowledgements and unrelated speech are ignored during that interval; matching spoken text is screened as likely echo. `Hold on Alfred` pauses and `Continue Alfred` resumes queued text. New directed requests replace held speech. The policy is a text heuristic, not speaker verification, and cannot identify the owner or reliably distinguish overlapping voices. It waits for a finalized transcript, so sub-250 ms barge-in is not established. No raw audio or biometric templates are added by this change.
 
 Preserve Alfred's existing personality, voice, UI, memory, provider configuration, authorization, and Batcomputer tools.
 
