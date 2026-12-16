@@ -1,6 +1,9 @@
+import { speakerRequest } from "./speaker-verification.js";
+import { dedicatedRequested } from "./dedicated-model.js";
 import {transcribeRecording} from "./recording-transcription.js";
 import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
+import { noteCreateIntent, dictateNote, createSavedNote } from "./note-create.mjs";
 import { workspaceEditIntent, editWorkspace } from "./workspace-edit.js";
 import { naturalWorkspaceCandidate, explicitWorkspaceMutation, naturalWorkspaceDeclaration, naturalWorkspaceContext, executeNaturalWorkspace } from "./natural-workspace.js";
 import { workspaceReadIntent, readWorkspace } from "./workspace-access.js";
@@ -18,6 +21,8 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
 import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
+import { localDecision } from "./decision-core.js";
+import { extendedDecision } from "./executive-core.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -177,6 +182,7 @@ export default {
       }
 
       try {
+        if (url.pathname.startsWith("/api/speaker/")) return speakerRequest(request,env);
         if (url.pathname === "/api/transcribe") return transcribeRecording(request,env);
         if(url.pathname === "/api/organizer") return organizer(request,env);
         if(url.pathname === "/api/intent") return resolveIntent(request,env);
@@ -257,6 +263,16 @@ export default {
             });
           }
 
+          const localReply = (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
+          if (localReply !== null) {
+            try {
+              const saved = await env.MEMORY.get("alfred-unified-history", "json");
+              const history = Array.isArray(saved) ? saved : [];
+              await env.MEMORY.put("alfred-unified-history", JSON.stringify([...history, {role:"user",content:body.message.trim()}, {role:"assistant",content:localReply}].slice(-40)));
+            } catch { console.warn("[ALFRED] Local decision history unavailable."); }
+            if(url.pathname === "/api/chat-stream") return new Response(JSON.stringify({delta:localReply})+"\n"+JSON.stringify({done:true})+"\n",{headers:{...headers,"Content-Type":"application/x-ndjson"}});
+            return Response.json({assistant:"Alfred",response:localReply,engine:"ALFRED DECISION CORE",timestamp:new Date().toISOString()},{headers});
+          }
           if(url.pathname === "/api/chat-stream") return new Response(await streamThink(body.message.trim(),env),{headers:{...headers,"Content-Type":"application/x-ndjson"}});
           const result = await think(
             body.message,
@@ -274,7 +290,7 @@ export default {
           const report = await engineeringCheck(env);
           return Response.json({
             status: report.ok ? "binding-checks-passed" : "review-required",
-            intelligence: env.AI || env.GEMINI_API_KEY ? "configured-not-functionally-tested" : "unconfigured",
+            intelligence: env.AI || env.GEMINI_API_KEY || dedicatedRequested(env) ? "configured-not-functionally-tested" : "unconfigured",
             memory: report.checks.some(c=>c.name==="memory-read"&&c.ok) ? "read-verified" : "unverified",
             lastActive: report.at,
             checks: report.checks
@@ -308,7 +324,7 @@ export default {
             assistant: "Alfred",
             server: "online",
             aiBinding: Boolean(env.AI),
-            conversationProvider: env.GEMINI_API_KEY ? "Gemini preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
+            conversationProvider: dedicatedRequested(env) ? "Dedicated inference selected; live connection not verified" : env.GEMINI_API_KEY ? "Gemini preferred, Cloudflare Workers AI fallback" : "Cloudflare Workers AI",
             memoryBinding: Boolean(env.MEMORY),
             cycles: state?.cycles || 0,
             lastActive: state?.lastCycle || null
@@ -651,13 +667,15 @@ const replica = {
 
       }
 
+      const localReply = (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
       const workspaceIntent=workspaceReadIntent(message);
       const docIntent=documentIntent(message);
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message);
-      const toolResult=editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      const createIntent=noteCreateIntent(message);
+      const toolResult=createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
@@ -669,9 +687,9 @@ const replica = {
           } catch { console.warn("[ALFRED] Tool receipt memory unavailable."); }
         }
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
-        return json({reply,engine:"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
+        return json({reply,engine:localReply!==null?"ALFRED DECISION CORE":"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
-    if (!env.AI && !env.GEMINI_API_KEY) {
+    if (!env.AI && !env.GEMINI_API_KEY && !dedicatedRequested(env)) {
 
       return json({
 
@@ -919,11 +937,8 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     return json({entry});
   }
   if(action==="note-create") {
-    if(typeof body.content!=="string"||!body.content.trim()||body.content.length>10000)return json({error:"Invalid note"},400);
-    const key="alfred-cloud-notes-v1";const rows=await env.MEMORY.get(key,"json")||[];
-    if(rows.length>=100)return json({error:"Cloud notes full"},409);
-    const note={id:crypto.randomUUID(),title:body.content.trim().slice(0,80),content:body.content.trim(),modified:now};
-    await env.MEMORY.put(key,JSON.stringify([...rows,note]));return json({note});
+    const {status,...result}=await createSavedNote(env.MEMORY,body.content);
+    return json(result,status);
   }
   if(action==="notes") {
     const rows=await env.MEMORY.get(BAT_KEYS.notes,"json");
@@ -1020,6 +1035,8 @@ async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
+ const createIntent=noteCreateIntent(b.text);
+ if(createIntent)return json(await dictateNote(env.MEMORY,createIntent));
  const editIntent=workspaceEditIntent(b.text);
  if(editIntent)return json(await editWorkspace(env,editIntent));
  const naturalCandidate=naturalWorkspaceCandidate(b.text);

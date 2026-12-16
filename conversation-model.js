@@ -1,3 +1,4 @@
+import { dedicatedRequested, dedicatedReply } from "./dedicated-model.js";
 import { translateGeminiStream } from "./gemini-stream.js";
 import { recentSharedIntent } from "./document-access.js";
 import { screenPublicQuery, independentResearch } from "./public-research.js";
@@ -32,6 +33,11 @@ export async function runConversation(env, workersModel, options) {
   const latest=options.messages.filter(m=>m.role==="user").at(-1)?.content||"";
   const search=options.forceSearch === true || isWebQuery(latest);
   if(search)return routePublicResearch(env,options,latest);
+  if(dedicatedRequested(env)) {
+    // No silent cloud fallback for ordinary conversation in dedicated mode.
+    const result=await dedicatedReply(env,options);
+    return publicReply(result,options.stream);
+  }
   try {
     if(Date.now()<catalogCooldownUntil||Date.now()<(search?searchCooldownUntil:conversationCooldownUntil)) {
       if(search)return searchUnavailable(options,"Gemini is in a quota cooldown.");

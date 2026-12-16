@@ -665,7 +665,7 @@ style="display:none">
 
 <script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=4"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1575,6 +1575,17 @@ async function startBarge() {
       }
     }));
 
+    const speakerAbort=new AbortController();
+    captureSpeakerAbort=speakerAbort;
+    const speakerKey=getAccessKey();
+    const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
+    if(!active||id!==session)return;
+    if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
+    let enrolling=speaker.configured===true&&speaker.enrolled!==true;
+    const verifiedMode=speaker.configured===true;
+    if(enrolling&&!window.confirm("Set up automatic voice recognition? In a quiet room, Alfred will collect 12 seconds of your speech for a private voice profile on your own speaker server. Raw audio is not retained by that server. Future matched speech is sent to ElevenLabs for transcription. Continue?")){stop();notice("Voice enrollment canceled.");return;}
+    if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
+    let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     let liveReady = false;
     const preReady=[];
     const detector = createUtteranceDetector(context.sampleRate);
@@ -1606,12 +1617,35 @@ async function startBarge() {
       socket.send(bytes);
     });
 
-    connect();
+    if(!verifiedMode)connect();
     let batchPending=false;
     function capture(frame) {
       if (!active || id !== session) return;
       const blocked = false;
       if(speaking)lastPlaybackFrame=performance.now();
+      if(verifiedMode){
+        if(checking)return;
+        if(enrolling){
+          enrollmentFrames.push(frame.slice());enrollmentSamples+=frame.length;
+          if(enrollmentSamples<12*context.sampleRate)return;
+          checking=true;
+          const audio=wav(enrollmentFrames,context.sampleRate);enrollmentFrames=[];enrollmentSamples=0;
+          ownerSpeakerRequest("enroll",speakerKey,audio,speakerAbort.signal).then(result=>{
+            if(!active||id!==session)return;
+            if(result.enrolled!==true)throw Error("Enrollment not confirmed");
+            localStorage.setItem("alfred-owner-enrolled","1");enrolling=false;detector.reset();notice("Voice recognized automatically. Listening…");
+          }).catch(error=>{if(active&&id===session){stop();notice(error.message+". Restart in a quiet room.");}}).finally(()=>{checking=false;});
+          return;
+        }
+        const utterance=detector.push(frame.slice());
+        if(!utterance)return;
+        const audio=wav(utterance,context.sampleRate);checking=true;
+        ownerSpeakerRequest("turn",speakerKey,audio,speakerAbort.signal).then(result=>{
+          if(!active||id!==session)return;
+          if(result.matched===true&&typeof result.text==="string"&&result.text.trim())handleAlfredTranscript(id,result.text,true);
+        }).catch(error=>{if(active&&id===session)notice(error.message);}).finally(()=>{checking=false;detector.reset();});
+        return;
+      }
       if (liveReady) {
         detector.reset();
         encode(frame, frame.length);
@@ -1660,7 +1694,7 @@ async function startBarge() {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(liveReady ? "Listening live…" : "Microphone ready. Listening…");
+    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):(liveReady?"Listening live…":"Microphone ready. Listening…"));
   } catch (error) {
     if (active && id === session) {
       stop();
@@ -1669,7 +1703,9 @@ async function startBarge() {
   }
 }
 
+let captureSpeakerAbort;
 function stopBarge() {
+  captureSpeakerAbort?.abort();captureSpeakerAbort=null;
   clearTimeout(transcriptionReconnect);
   if (transcriptionSocket?.readyState < WebSocket.CLOSING) transcriptionSocket.close();
   transcriptionSocket = null;
@@ -1715,24 +1751,37 @@ async function transcribeBatch(audio, signal) {
 let heldSpeech = "", latestSpeech = "", holding = false;
 let lastTranscript = "", lastTranscriptAt = 0;
 let lastPlaybackFrame=-Infinity;
+let voiceFocusMode=false;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
- const q=text.toLowerCase().replace(/[^a-z ]/g,"").trim();
- if(!q && !text.trim())return;
- if(q===lastTranscript && performance.now()-lastTranscriptAt<1200)return;
- lastTranscript=q;lastTranscriptAt=performance.now();
- if(!q)return;
- if((speaking || fastSpeechQueue.running) && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
- if(performance.now()-lastPlaybackFrame<350 && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
- if(/^(hold on|wait|stop)( alfred)?$/.test(q)){
+ const now=performance.now();
+ const protectedPlayback=speaking || fastSpeechQueue.running || now-lastPlaybackFrame<350;
+ const spoken=[latestSpeech,...fastSpeechQueue.items.map(item=>item.text)];
+ const focus=classifyAlfredFocus(text,{focused:voiceFocusMode,spoken:protectedPlayback?spoken:[]});
+ if(focus.action==="ignore")return;
+ if(focus.action==="focus-on"||focus.action==="focus-off"){
+   const next=focus.action==="focus-on";
+   if(voiceFocusMode===next)return;
+   voiceFocusMode=next;
+   holding=false;heldSpeech="";turn++;transcriptionAbort?.abort();cancelClone();processing=false;
+   el("waveform").classList.remove("speaking");
+   notice(next?"Focus mode: say Alfred before each request.":"Normal conversation restored.");
+   return;
+ }
+ const decision=classifyAlfredTurn(text,{protectedPlayback,holding,spoken,ownerVerified:arguments[2]===true});
+ if(decision.action==="ignore")return;
+ const q=text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+ if(q===lastTranscript && now-lastTranscriptAt<1200)return;
+ lastTranscript=q;lastTranscriptAt=now;
+ if(decision.action==="pause"){
  heldSpeech=fastSpeechQueue.items.map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;notice("Waiting for you…");return;
  }
- if(holding){
- if(/^(okay|ok|please)?\s*continue( alfred)?$/.test(q)){holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");}
- return;
+ if(decision.action==="resume"){
+ holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");return;
  }
- if(processing||speaking){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
- submitVoiceTurn(id,async()=>text);
+ if(holding){holding=false;heldSpeech="";}
+ if(processing||speaking||fastSpeechQueue.running){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
+ submitVoiceTurn(id,async()=>decision.text.replace(/^hey\s+alfred\b/i,"Alfred"));
 }
 async function submitVoiceTurn(id, readTranscript) {
   if (!active || processing || id !== session) return;
@@ -1787,7 +1836,7 @@ document.getElementById('owner-lock')?.addEventListener('submit',()=>{try{stop()
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
-function stop(){setVoiceAudioSession("auto");holding=false;heldSpeech="";latestSpeech="";lastTranscript="";transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
+function stop(){setVoiceAudioSession("auto");voiceFocusMode=false;holding=false;heldSpeech="";latestSpeech="";lastTranscript="";lastPlaybackFrame=-Infinity;transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
 el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');setVoiceAudioSession('play-and-record');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
