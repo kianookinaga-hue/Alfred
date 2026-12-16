@@ -89,16 +89,18 @@ function createUtteranceDetector(sampleRate) {
 }
 
 // Transcript-level barge-in guard; not biometric speaker verification.
-function classifyAlfredTurn(input,{protectedPlayback=false,holding=false,spoken=[]}={}){
+function classifyAlfredTurn(input,{protectedPlayback=false,holding=false,spoken=[],ownerVerified=false}={}){
  const text=String(input||"").trim();
  const normalize=s=>String(s||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
  const q=normalize(text);
  if(!q)return {action:"ignore"};
+ if(ownerVerified&&protectedPlayback&&spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
  if(/^(?:(?:hey )?alfred )?(?:hold on|wait|stop)(?: alfred)?$/.test(q))return {action:"pause"};
  if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?continue(?: alfred)?$/.test(q))return {action:"resume"};
  if(!protectedPlayback&&!holding)return {action:"submit",text};
  if(spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
- // Until owner verification exists, require a clear interruption cue during playback.
+ if(ownerVerified&&!/^(?:yes|yeah|okay|ok|mhm|uh huh|thanks|thank you|right|sure|please|alfred)$/.test(q))return {action:"submit",text};
+ // Require a clear interruption cue when the speaker is not verified.
  const addressed=/^(?:hey\s+)?alfred\b[\s,.:!?-]*(.+)$/iu.exec(text);
  const correction=/^(?:hold\s+on|wait|stop|actually)\b[\s,.:!?-]+(.+)$/iu.exec(text);
  const candidate=(addressed?.[1]||correction?.[1]||"").trim();
@@ -120,4 +122,11 @@ function classifyAlfredFocus(input,{focused=false,spoken=[]}={}){
  if(addressed&&/^(?:normal conversation|(?:disable|exit|stop|turn off) focus mode|resume normal conversation)$/.test(command))return echo?{action:"ignore"}:{action:"focus-off"};
  if(focused&&(!addressed||!command||echo))return {action:"ignore"};
  return {action:"pass"};
+}
+
+async function ownerSpeakerRequest(action,key,audio,signal){
+ const response=await fetch("/api/speaker/"+action,{method:"POST",headers:{Authorization:"Bearer "+key,...(audio?{"Content-Type":"audio/wav"}:{})},body:audio,signal,cache:"no-store"});
+ const data=await response.json();
+ if(!response.ok)throw Error(data.error||"Speaker recognition unavailable");
+ return data;
 }
