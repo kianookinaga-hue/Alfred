@@ -12,7 +12,11 @@ export function isWebQuery(text) {
   if (/\b(?:search (?:the )?(?:web|internet|online)|look (?:it|that|this) up|look up|web search|online search|google|headlines|weather forecast|latest news|breaking news)\b/i.test(q)) return true;
   const conversational = q.replace(/^(?:(?:hey )?alfred[,.! ]+)?/i, "");
   if (/^(?:i(?:'m|’m| am) (?:feeling|sad|upset|angry|tired|happy|excited|worried|stressed|frustrated|lonely|doing|having)|i (?:feel|had|have had|miss|love|hate|need (?:your |some )?help)|my day|today (?:i|was|has been|is my)|how (?:are you|was your day|much (?:do you (?:care|remember|know about me)|do i matter))|what should i do (?:today|tonight)|what are we doing (?:today|tonight))\b/i.test(conversational)) return false;
-  return /\b(?:search (?:the )?(?:web|internet|online)|look (?:it|that|this) up|look up|research|latest|current(?:ly)?|news|today|tonight|weather|forecast|online|internet|web|recent|verify|find out|what happened|how much|who won|headlines|updates|happening|right now|this week|search for|google)\b/i.test(q);
+  // Time words alone describe ordinary life and personal scheduling, not public research.
+  if (/\b(?:calendar|schedule|appointment|reminder|organizer|batcomputer|to-do|task)\b/i.test(q)) return false;
+  if (/^(?:i|we|my|our)\b/i.test(conversational) && !/^(?:i (?:want|need|would like)(?: you)? to (?:research|look up|find out|verify|search))\b/i.test(conversational)) return false;
+  if (/\b(?:research|look up|find out|verify|search for)\b/i.test(conversational) && /^(?:please |could you |can you |would you |i (?:want|need|would like)(?: you)? to )?(?:research|look up|find out|verify|search for)\b/i.test(conversational)) return true;
+  return /^(?:please |can you tell me |could you tell me |tell me )?(?:what|who|when|where|why|how|is|are|did|has|have|will)\b.*\b(?:latest|current(?:ly)?|news|weather|forecast|headlines|today|tonight|recent|right now|this week|happening|updates|price|cost|won)\b/i.test(conversational) || /^(?:the )?(?:latest |current |today's )?(?:news|weather|forecast|headlines)\b/i.test(conversational);
 }
 
 let cachedModel="",searchModel="",searchModels=[],expires=0;
@@ -25,7 +29,7 @@ function quotaDelay(response){
 }
 function searchUnavailable(options,reason){
  console.warn("Alfred public research unavailable:", reason);
- const reply="I couldn’t verify that at the moment.";
+ const reply="I couldn’t confirm the public information you asked for. My research sources are unavailable or did not return usable results.";
  if(!options.stream)return {response:reply,model:searchModel||null,grounding:null};
  return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});
 }
@@ -118,13 +122,13 @@ async function runGemini(env, options, search){
    }
    if(!r?.ok){
      console.warn("Alfred public research failed:", searchFailure||"provider unavailable");
-     const reply="I couldn’t verify that at the moment.";
+     const reply="I couldn’t confirm the public information you asked for. My research sources are unavailable or did not return usable results.";
      if(!stream)return {response:reply,model:searchModel,grounding:null};
      return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});
    }
  }else r=await request(false);
  if(!r.ok){if(r.status===404)expires=0;if(r.status===429)conversationCooldownUntil=Date.now()+quotaDelay(r);throw Error("Gemini HTTP "+r.status);}
  const extract=x=>(x.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
- if(!stream||search){const x=await r.json();const grounding=x.candidates?.[0]?.groundingMetadata||null;const chunks=(grounding?.groundingChunks||[]).filter(c=>{try{const u=new URL(c.web?.uri);return u.protocol==="https:"&&!u.username&&!u.password&&typeof c.web?.title==="string"&&c.web.title.trim();}catch{return false;}});let reply=extract(x);if(search){if(chunks.length&&reply.trim()){const names=[...new Set(chunks.map(c=>c.web.title))].slice(0,4);if(names.length)reply+="\nSources: "+names.join(", ")+ ".";}else reply="I couldn’t verify that at the moment."}if(!stream)return {response:reply,model:search?searchModel:cachedModel,grounding:search?(chunks.length&&extract(x).trim()?{...grounding,groundingChunks:chunks}:null):grounding};return new ReadableStream({start(c){const e=new TextEncoder();c.enqueue(e.encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});}
+ if(!stream||search){const x=await r.json();const grounding=x.candidates?.[0]?.groundingMetadata||null;const chunks=(grounding?.groundingChunks||[]).filter(c=>{try{const u=new URL(c.web?.uri);return u.protocol==="https:"&&!u.username&&!u.password&&typeof c.web?.title==="string"&&c.web.title.trim();}catch{return false;}});let reply=extract(x);if(search){if(chunks.length&&reply.trim()){const names=[...new Set(chunks.map(c=>c.web.title))].slice(0,4);if(names.length)reply+="\nSources: "+names.join(", ")+ ".";}else reply="I couldn’t confirm the public information you asked for. My research sources are unavailable or did not return usable results."}if(!stream)return {response:reply,model:search?searchModel:cachedModel,grounding:search?(chunks.length&&extract(x).trim()?{...grounding,groundingChunks:chunks}:null):grounding};return new ReadableStream({start(c){const e=new TextEncoder();c.enqueue(e.encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});}
  return translateGeminiStream(r.body);
 }
