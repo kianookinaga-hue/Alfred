@@ -3,6 +3,7 @@ export function realtimeEndpoint(){
  const url=new URL("https://api.elevenlabs.io/v1/speech-to-text/realtime");
  const options={model_id:MODEL,audio_format:"pcm_16000",commit_strategy:"vad",language_code:"en",vad_silence_threshold_secs:"0.9",no_verbatim:"false"};
  for(const [k,v] of Object.entries(options))url.searchParams.set(k,v);
+ for(const term of ["Alfred","Batcomputer","BatVision","Honolulu Project"])url.searchParams.append("keyterms",term);
  return url.toString();
 }
 export function transcriptionFailure(type) {
