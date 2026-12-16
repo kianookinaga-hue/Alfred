@@ -665,7 +665,7 @@ style="display:none">
 
 <script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=2"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1717,22 +1717,22 @@ let lastTranscript = "", lastTranscriptAt = 0;
 let lastPlaybackFrame=-Infinity;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
- const q=text.toLowerCase().replace(/[^a-z ]/g,"").trim();
- if(!q && !text.trim())return;
- if(q===lastTranscript && performance.now()-lastTranscriptAt<1200)return;
- lastTranscript=q;lastTranscriptAt=performance.now();
- if(!q)return;
- if((speaking || fastSpeechQueue.running) && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
- if(performance.now()-lastPlaybackFrame<350 && !/^(hold on|wait|stop)( alfred)?$/.test(q))return;
- if(/^(hold on|wait|stop)( alfred)?$/.test(q)){
+ const now=performance.now();
+ const protectedPlayback=speaking || fastSpeechQueue.running || now-lastPlaybackFrame<350;
+ const decision=classifyAlfredTurn(text,{protectedPlayback,holding,spoken:[latestSpeech,...fastSpeechQueue.items.map(item=>item.text)]});
+ if(decision.action==="ignore")return;
+ const q=text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+ if(q===lastTranscript && now-lastTranscriptAt<1200)return;
+ lastTranscript=q;lastTranscriptAt=now;
+ if(decision.action==="pause"){
  heldSpeech=fastSpeechQueue.items.map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;notice("Waiting for you…");return;
  }
- if(holding){
- if(/^(okay|ok|please)?\s*continue( alfred)?$/.test(q)){holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");}
- return;
+ if(decision.action==="resume"){
+ holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");return;
  }
- if(processing||speaking){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
- submitVoiceTurn(id,async()=>text);
+ if(holding){holding=false;heldSpeech="";}
+ if(processing||speaking||fastSpeechQueue.running){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
+ submitVoiceTurn(id,async()=>decision.text.replace(/^hey\s+alfred\b/i,"Alfred"));
 }
 async function submitVoiceTurn(id, readTranscript) {
   if (!active || processing || id !== session) return;
@@ -1787,7 +1787,7 @@ document.getElementById('owner-lock')?.addEventListener('submit',()=>{try{stop()
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
 for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
-function stop(){setVoiceAudioSession("auto");holding=false;heldSpeech="";latestSpeech="";lastTranscript="";transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
+function stop(){setVoiceAudioSession("auto");holding=false;heldSpeech="";latestSpeech="";lastTranscript="";lastPlaybackFrame=-Infinity;transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');el('voice-session-label').textContent='Start voice conversation';notice('')}
 el('mic').onclick=()=>{if(active){stop();return}try{getAccessKey()}catch(e){notice(e.message);return}active=true;session++;localStorage.removeItem('alfred-muted');setVoiceAudioSession('play-and-record');warmVoice();el('mic').setAttribute('aria-pressed','true');el('voice-session-label').textContent='End voice conversation';startBarge()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});window.addEventListener('offline',()=>{stop();notice('Network offline. Reconnect to resume Alfred.')});window.addEventListener('online',()=>notice('Network restored. Start voice conversation.'));
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
