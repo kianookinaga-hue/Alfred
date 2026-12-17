@@ -41,6 +41,10 @@
       {
         "name": "INCIDENT_CONTROL",
         "class_name": "IncidentControl"
+      },
+      {
+        "name": "PUSH_CENTER",
+        "class_name": "PushCenter"
       }
     ]
   },
@@ -61,6 +65,12 @@
       "tag": "incident-control-v1",
       "new_sqlite_classes": [
         "IncidentControl"
+      ]
+    },
+    {
+      "tag": "web-push-v1",
+      "new_sqlite_classes": [
+        "PushCenter"
       ]
     }
   ],
