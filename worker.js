@@ -1,4 +1,4 @@
-import { calendarPublic, calendarRoute } from "./calendar-app.js";
+import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js";
 import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
 import { speakerRequest } from "./speaker-verification.js";
 import { dedicatedRequested } from "./dedicated-model.js";
@@ -1047,6 +1047,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
+ const calendarResult=await calendarVoice(b.text,env);if(calendarResult)return json(calendarResult);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
  const honoluluIntent=honoluluReadIntent(b.text);
  if(honoluluIntent)return json(await readHonolulu(env,honoluluIntent));
