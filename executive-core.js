@@ -1,4 +1,5 @@
 import { fieldDecision } from "./field-assistance.js";
+import { liveDecision } from "./live-awareness.js";
 import { dedicatedRequested } from "./dedicated-model.js";
 import { prioritizeTasks } from "./decision-core.js";
 const PREFIX = "alfred-explicit-fact-v1:";
@@ -23,6 +24,8 @@ export function searchFacts(records, query) {
   return records.filter(r=>r && typeof r.label==="string" && typeof r.value==="string").map(r=>({r,score:words.filter(w=>labelOf(r.label+" "+r.value).includes(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.r.label.localeCompare(b.r.label)).slice(0,5).map(x=>x.r);
 }
 export async function extendedDecision(message, env, now = new Date()) {
+  const liveReply = await liveDecision(message, env, now.getTime());
+  if (liveReply !== null) return liveReply;
   const fieldReply = await fieldDecision(message, env);
   if (fieldReply !== null) return fieldReply;
   const q = clean(message).replace(/^(?:hey )?alfred[,! ]+/i,"");
