@@ -1703,6 +1703,7 @@ async function startBarge() {
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
     notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):(liveReady?"Listening live…":"Microphone ready. Listening…"));
+    if(!enrolling) showLiveHint(id,turn,speakerAbort.signal);
   } catch (error) {
     if (active && id === session) {
       stop();
@@ -1711,6 +1712,15 @@ async function startBarge() {
   }
 }
 
+async function showLiveHint(id,startedTurn,signal){
+  const initial=el("notice").textContent;
+  try{
+    const r=await fetch("/api/live-hint",{method:"POST",headers:{Authorization:"Bearer "+getAccessKey()},signal,cache:"no-store"});
+    if(!r.ok)return;
+    const data=await r.json();
+    if(active&&session===id&&turn===startedTurn&&!signal.aborted&&!processing&&!speaking&&typeof data.hint==="string"&&data.hint.length<=160&&el("notice").textContent===initial) notice(data.hint+" Listening…");
+  }catch{/* Existing conversation continues if hint is unavailable. */}
+}
 let captureSpeakerAbort;
 function stopBarge() {
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;

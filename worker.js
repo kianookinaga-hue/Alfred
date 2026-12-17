@@ -28,6 +28,7 @@ import { realtimeTranscription } from "./realtime-transcription.js";
 import { cognitiveCycle } from "./cognitive-core.js";
 import { localDecision } from "./decision-core.js";
 import { extendedDecision } from "./executive-core.js";
+import { readLiveHint } from "./live-awareness.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -202,6 +203,10 @@ export default {
       }
 
       try {
+        if (url.pathname === "/api/live-hint") {
+          if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
+          return json({hint:await readLiveHint(env)});
+        }
         if (url.pathname.startsWith("/api/speaker/")) return speakerRequest(request,env);
         if (url.pathname === "/api/transcribe") return transcribeRecording(request,env);
         if(url.pathname === "/api/organizer") return organizer(request,env);
