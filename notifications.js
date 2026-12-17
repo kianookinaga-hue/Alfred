@@ -1,3 +1,4 @@
+import {executiveCycle,executiveStatus} from "./autonomous-executive.js";
 import { runConversation } from "./conversation-model.js";
 import { incidentCall, incidentDenied } from "./incident-control.js";
 // Owner-only Web Push transport. Keys and subscriptions live in a private Durable Object.
@@ -93,7 +94,12 @@ export class PushCenter {
   try{
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
    const b=await request.json(),app=b.app;
-   if(b.action==="scheduled"){await this.run(b.now,b.reportCount,b.epoch);return json({ok:true})}
+   if(b.action==="scheduled"){
+    await this.run(b.now,b.reportCount,b.epoch);
+    try{await executiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Executive review failed",e?.name||"Error")}
+    return json({ok:true})
+   }
+   if(b.action==="executive-status"&&app==="alfred")return json(await executiveStatus(this.state.storage));
    if(!validApp(app))return json({error:"Invalid app"},400);
    if(b.action==="key")return json({publicKey:this.keys.publicKey});
    if(!validSubscription(b.subscription))return json({error:"Invalid subscription"},400);
@@ -190,7 +196,7 @@ export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:b?.action==="scheduled"?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["scheduled","executive-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});
