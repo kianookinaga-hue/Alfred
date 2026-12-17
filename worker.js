@@ -1,3 +1,4 @@
+import {executiveStatusIntent,summarizeExecutive} from "./autonomous-executive.js";
 import { pushAssets, pushApi, centerCall } from "./notifications.js";
 export { PushCenter } from "./notifications.js";
 import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js";
@@ -154,6 +155,11 @@ export default {
       if (!security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||"")) return json({error:"Owner sign-in required"},401);
       if(url.pathname==="/notifications") return request.method==="GET"?pushAssets(url.pathname,"alfred"):json({error:"Method not allowed"},405);
       return pushApi(request,env,"alfred",security.revokedBefore||0);
+    }
+    if(url.pathname==="/api/executive-status"){
+      if(!security||!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
+      if(request.method!=="GET")return json({error:"Method not allowed"},405);
+      return centerCall(env,{action:"executive-status",app:"alfred"});
     }
     // Calendar is a separate installable app, protected by the same owner session.
     if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
@@ -699,7 +705,7 @@ const replica = {
       }
       const honoluluIntent=honoluluReadIntent(message);
       if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
-      const localReply = (await extendedDecision(message, env)) ?? (await localDecision(message, env));
+      const localReply = executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
       const workspaceIntent=workspaceReadIntent(message);
