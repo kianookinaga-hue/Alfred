@@ -1,3 +1,5 @@
+import { pushAssets, pushApi, centerCall } from "./notifications.js";
+export { PushCenter } from "./notifications.js";
 import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js";
 import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
 import { speakerRequest } from "./speaker-verification.js";
@@ -129,6 +131,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (["GET","HEAD"].includes(request.method)) { const asset = calendarPublic(url.pathname); if (asset) return asset; }
+    if (url.pathname==="/notification-sw.js" && ["GET","HEAD"].includes(request.method)) return pushAssets(url.pathname,"alfred");
     // Installation assets contain only the public icon and app metadata.
     // No application HTML, scripts, data, or API access are made public.
     if (["GET","HEAD"].includes(request.method) && new Set(["/manifest.webmanifest","/alfred-touch-v2.png","/alfred-icon-192-v2.png","/alfred-icon-512-v2.png","/alfred-touch-v1.png","/alfred-icon-192-v1.png","/alfred-icon-512-v1.png"]).has(url.pathname)) {
@@ -147,6 +150,11 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    if (["/notifications","/api/notifications"].includes(url.pathname)) {
+      if (!security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||"")) return json({error:"Owner sign-in required"},401);
+      if(url.pathname==="/notifications") return request.method==="GET"?pushAssets(url.pathname,"alfred"):json({error:"Method not allowed"},405);
+      return pushApi(request,env,"alfred",security.revokedBefore||0);
+    }
     // Calendar is a separate installable app, protected by the same owner session.
     if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
 
@@ -446,8 +454,11 @@ export default {
   // BACKGROUND INTELLIGENCE
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runRecurringReports(env.MEMORY, event.scheduledTime, () => reviewDuties(env))
-      .catch(error => console.error("[ALFRED] Recurring reports failed:", error.message)));
+    ctx.waitUntil((async()=>{
+      const count=await runRecurringReports(env.MEMORY,event.scheduledTime,()=>reviewDuties(env)).catch(error=>{console.error("[ALFRED] Recurring reports failed:",error.message);return 0});
+      const security=await incidentCall(env,"status");if(!security||incidentDenied(security))return;
+      const response=await centerCall(env,{action:"scheduled",now:event.scheduledTime,reportCount:count,epoch:security.revokedBefore||0});if(!response.ok)console.error("[ALFRED] Notification cycle failed",response.status);
+    })().catch(error=>console.error("[ALFRED] Notification cycle failed",error.message)));
     ctx.waitUntil(engineeringCheck(env).catch(error => console.error("[ALFRED] Engineering check failed:", error.message)));
     ctx.waitUntil(
       (async () => {
@@ -1010,7 +1021,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:b?.action==="scheduled"?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
