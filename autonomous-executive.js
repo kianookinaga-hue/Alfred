@@ -36,7 +36,8 @@ export async function executiveCycle(env,store,now,epoch,choose=chooseExecutiveJ
  const [rows,engineering]=await Promise.all([env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get("engineering:last-report","json")]);
  const plan=dailyPlan(rows??[],new Date(now));
  const context={localSlot:slot,pendingDueTasks:plan.tasks.length,appointments:plan.appointments.length,conflicts:plan.conflicts.length,diagnostics:engineering?engineering.ok===true?"passed":"review-required":"unavailable",recentJobs:(prior.activity||[]).slice(0,4).map(x=>({job:x.job,outcome:x.outcome}))};
- const job=await choose(env,context);
+ const selected=await choose(env,context);
+ const job=JOBS.includes(selected)?selected:null;
  const security=await securityCheck();
  if(!security||incidentDenied(security)||(security.revokedBefore||0)!==(epoch||0)||executiveWindow(clock())!==slot)return null;
  const report=executiveReport(job,plan,engineering,now);
@@ -49,5 +50,6 @@ export function executiveStatusIntent(text){return /^(?:hey alfred[, ]+|alfred[,
 export function summarizeExecutive(state){
  if(!state?.lastCycle)return "I have not recorded an executive decision cycle yet, sir.";
  const last=state.activity?.[0];const report=state.lastResult;
- return "I have recorded "+state.cycles+" independent executive cycles. My latest cycle "+(last?.outcome==="model-unavailable"?"could not reach the decision model.":last?.outcome==="idle"?"chose not to initiate another task.":"completed a read-only review.")+(report?" Most recent completed work: "+report.summary:" No completed autonomous report yet.");
+ const details=report?.result;const useful=report?.job==="daily-plan"||report?.job==="task-review" ? (details?.tasks||[]).slice(0,3).map(x=>x.title+" ("+x.reason+")").join("; ") : report?.job==="system-review"?(details?.issues||[]).join(", "):"";
+ return "I have recorded "+state.cycles+" independent executive cycles. My latest cycle "+(last?.outcome==="model-unavailable"?"could not reach the decision model.":last?.outcome==="idle"?"chose not to initiate another task.":"completed a read-only review.")+(report?" Most recent completed work: "+report.summary+(useful?" Details: "+useful+".":""):" No completed autonomous report yet.");
 }
