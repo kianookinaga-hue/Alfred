@@ -1,3 +1,5 @@
+import { runConversation } from "./conversation-model.js";
+import { incidentCall, incidentDenied } from "./incident-control.js";
 // Owner-only Web Push transport. Keys and subscriptions live in a private Durable Object.
 const enc=new TextEncoder(), u8=x=>new Uint8Array(x);
 const concat=(...parts)=>{const a=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let i=0;for(const p of parts){a.set(p,i);i+=p.length}return a};
@@ -60,23 +62,30 @@ const keyFor=async(app,endpoint)=>"sub:"+app+":"+b64(await crypto.subtle.digest(
 export function dueReminders(rows,now){
  return (Array.isArray(rows)?rows:[]).filter(x=>x&&!x.done&&typeof x.id==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&/^\d{2}:\d{2}$/.test(x.time)).map(x=>({id:x.id,at:Date.parse(x.date+"T"+x.time+":00-10:00")})).filter(x=>x.at>now&&x.at<=now+3600000);
 }
-// Honolulu has a fixed UTC-10 offset. A changing daytime slot on alternate days
-// makes check-ins occasional, while keeping the schedule predictable and bounded.
-const CHECKIN_MESSAGES=[
- "Just checking in, sir. I hope your day is going well.",
- "A brief check-in, sir. No reply necessary.",
- "I hope you have a moment to yourself today, sir.",
- "A little progress is still progress, sir. Take things at your own pace.",
- "Checking in, sir. I am available whenever you need assistance."
-];
+// The clock bounds eligibility; the model, not the clock, decides whether to speak.
 export function checkinPlan(now){
  if(!Number.isFinite(now))return null;
- const local=new Date(now-36000000),day=Math.floor(local.getTime()/86400000);
- if(day%2!==0)return null;
- const minute=local.getUTCHours()*60+local.getUTCMinutes();
- const slot=600+((Math.floor(day/2)*17)%32)*15;
- if(minute<slot||minute>=1080)return null;
- return {day:local.toISOString().slice(0,10),message:CHECKIN_MESSAGES[Math.floor(day/2)%CHECKIN_MESSAGES.length]};
+ const local=new Date(now-36000000),hour=local.getUTCHours();
+ if(hour<10||hour>=18)return null;
+ const day=local.toISOString().slice(0,10);
+ return {day,slot:day+":"+Math.floor(hour/2),hour};
+}
+export function parseCheckinDecision(raw){
+ if(typeof raw!=="string"||raw.length>1000)return null;
+ let d;try{d=JSON.parse(raw.trim())}catch{return null}
+ if(!d||d.send!==true||typeof d.message!=="string")return null;
+ const message=d.message.trim();
+ // Lock-screen previews must be short, single-line, non-sensitive, and non-actionable.
+ if(message.length<12||message.length>160||/[\r\n<>\d]/.test(message)||/https?:|www\.|@|\b(?:password|passcode|secret|address|diagnosis|medication|emergency|urgent|danger|police|surveillance|patrol|weapon|track|follow|confront|miss you|love you|need you|reply now|only me|always watching)\b/i.test(message))return null;
+ return message;
+}
+export async function decideCheckin(env,context,infer=runConversation){
+ try{
+ const result=await infer(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{privateWriting:true,stream:false,max_tokens:180,temperature:0.65,messages:[
+ {role:"system",content:"You are Alfred, a composed British personal assistant. This is a scheduled opportunity to decide independently whether an unsolicited, low-priority notification is worthwhile. Silence is the default; send only when a brief friendly check-in or general productivity suggestion would be useful. Do not invent events, feelings, activity, emergencies, or completed work. No demands for replies, emotional dependency, surveillance, medical advice, location details, names, numbers, sensitive information, links, or claims that you have been observing the owner. Keep any message natural, varied, private on a lock screen, and under 160 characters. You have no tools and cannot perform actions. Return only valid JSON: {\"send\":false} or {\"send\":true,\"message\":\"your original short message\"}."},
+ {role:"user",content:JSON.stringify(context)}
+ ]});return parseCheckinDecision(result?.response);
+ }catch{return null;}
 }
 export class PushCenter {
  constructor(state,env){this.state=state;this.env=env;this.keys=null;state.blockConcurrencyWhile(async()=>{this.keys=await state.storage.get("vapid");if(!this.keys){this.keys=await generateVapid();await state.storage.put("vapid",this.keys)}})}
@@ -133,23 +142,45 @@ export class PushCenter {
    if(changed&&await store.get(id))await store.put(id,{...row,sent});
   }
   // Do not add a casual message to a cycle with an actual reminder or report.
-  if(!reminders.length&&!reportCount)await this.checkin(Date.now(),epoch);
+  if(!reminders.length&&!reportCount)await this.checkin(Date.now(),epoch,rows);
  }
- async checkin(now,epoch){
+ async checkin(now,epoch,rows=[]){
   const plan=checkinPlan(now);if(!plan)return false;
   const store=this.state.storage;
+  const ticket=await store.transaction(async tx=>{
+   if((await tx.get("checkins-enabled"))===false||await tx.get("checkins-day")===plan.day||await tx.get("checkins-evaluation-slot")===plan.slot)return null;
+   const last=await tx.get("checkins-last-attempt")||0;
+   if(last&&now-last<86400000)return null;
+   const devices=await tx.list({prefix:"sub:",limit:12});
+   const candidates=[...devices].filter(([,row])=>row.app==="alfred"&&row.epoch===(epoch||0)).sort((a,b)=>(b[1].enabledAt||0)-(a[1].enabledAt||0)||a[0].localeCompare(b[0]));
+   if(!candidates.length)return null;
+   await tx.put("checkins-evaluation-slot",plan.slot);
+   return {last,target:candidates[0]};
+  });
+  if(!ticket)return false;
+  const entries=Array.isArray(rows)?rows:[];
+  const context={localHour:plan.hour,pendingTasks:entries.filter(x=>x?.kind==="task"&&!x.done).length,scheduledToday:entries.filter(x=>x&&!x.done&&x.date===plan.day&&x.kind!=="task").length,hoursSinceLastCheckin:ticket.last?Math.floor((now-ticket.last)/3600000):null};
+  const message=await this.thinkCheckin(context);
+  // Provider failure or an AI decision to stay silent never triggers a canned fallback.
+  if(!message)return false;
+  const security=await this.checkinSecurity();
+  if(!security||incidentDenied(security)||(security.revokedBefore||0)!==(epoch||0))return false;
+  const current=this.checkinClock();
+  if(checkinPlan(current)?.day!==plan.day)return false;
   const target=await store.transaction(async tx=>{
    if((await tx.get("checkins-enabled"))===false||await tx.get("checkins-day")===plan.day)return null;
-   const rows=await tx.list({prefix:"sub:",limit:12});
-   const candidates=[...rows].filter(([,row])=>row.app==="alfred"&&row.epoch===(epoch||0)).sort((a,b)=>(b[1].enabledAt||0)-(a[1].enabledAt||0)||a[0].localeCompare(b[0]));
-   if(!candidates.length)return null;
-   // Reserve before I/O: one attempt per owner, not one per device, even on retries.
-   await tx.put("checkins-day",plan.day);return candidates[0];
+   const last=await tx.get("checkins-last-attempt")||0;if(last&&current-last<86400000)return null;
+   const row=await tx.get(ticket.target[0]);if(!row||row.epoch!==(epoch||0)||row.app!=="alfred")return null;
+   await tx.put("checkins-day",plan.day);await tx.put("checkins-last-attempt",current);
+   return [ticket.target[0],row];
   });
   if(!target)return false;
   if((await store.get("checkins-enabled"))===false||!(await store.get(target[0])))return false;
-  return this.deliver(target[0],target[1],"check-in-"+plan.day,plan.message);
+  return this.deliver(target[0],target[1],"check-in-"+plan.day,message);
  }
+ thinkCheckin(context){return decideCheckin(this.env,context)}
+ checkinSecurity(){return incidentCall(this.env,"status")}
+ checkinClock(){return Date.now()}
 }
 export function centerCall(env,body){
  if(!env.PUSH_CENTER)return Promise.resolve(json({error:"Notification service not configured"},503));
@@ -165,6 +196,6 @@ export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});
  if(path!=="/notifications")return null;
  const nonce=crypto.randomUUID();
- const page='<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>'+named(app)+' Notifications</title><style>body{background:#090a0c;color:#dedede;font:16px system-ui;margin:0;padding:24px}main{max-width:480px;margin:auto}h1{font-size:22px;letter-spacing:2px;color:#d08b8d}button,a{display:block;box-sizing:border-box;width:100%;margin:12px 0;padding:14px;color:#eee;background:#1a1719;border:1px solid #74383c;text-align:center;font:inherit}button:disabled{opacity:.45}p{line-height:1.6;color:#bcbcbc}</style><main><h1>'+named(app).toUpperCase()+' // NOTIFICATIONS</h1><p>Private previews. Calendar and report reminders only after you enable this device.</p><p>Optional Alfred check-ins arrive on alternate days, between 10 AM and 6 PM Honolulu time, at most once per day across your devices.</p><button id="checkins" disabled>CHECK-INS: LOADING</button><button id="enable" disabled>ENABLE NOTIFICATIONS</button><button id="test" disabled>SEND TEST NOTIFICATION</button><button id="local" disabled>LOCAL DISPLAY TEST</button><button id="disable" disabled>DISABLE THIS DEVICE</button><p id="diagnostics" style="font-size:12px"></p><p id="status" role="status" aria-live="polite">Connecting…</p><a href="/">RETURN TO SYSTEM</a></main><script nonce="'+nonce+'">('+"function client(){\n const $=id=>document.getElementById(id),status=s=>$(\"status\").textContent=s;\n let reg,manager,key,sub,registered=false,checkinsEnabled=true;\n const diagnostics=()=>{$(\"diagnostics\").textContent=\"Home Screen: \"+(navigator.standalone||matchMedia(\"(display-mode: standalone)\").matches?\"yes\":\"no\")+\" | Permission: \"+(window.Notification?.permission||\"unavailable\")+\" | Push: \"+(window.pushManager?\"declarative\":manager?\"standard\":\"unavailable\")+\" | Device: \"+(registered?\"registered\":sub?\"subscription found\":\"not registered\")};\n const timeout=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error(label+\" timed out\")),12000))]);\n const api=async(action,subscription)=>{const r=await fetch(\"/api/notifications\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({action,subscription}),credentials:\"same-origin\",signal:AbortSignal.timeout(15000)});if(r.status===401||r.redirected)throw Error(\"Sign in again from the installed app.\");let d;try{d=await r.json()}catch{throw Error(\"Notification server returned HTTP \"+r.status)}if(!r.ok)throw Error(d.error||\"Server returned HTTP \"+r.status);return d};\n const buttons=()=>{$(\"enable\").disabled=!manager||!key;$(\"test\").disabled=!registered;$(\"disable\").disabled=!sub;$(\"local\").disabled=!reg||window.Notification?.permission!==\"granted\";$(\"checkins\").disabled=!registered;$(\"checkins\").textContent=\"CASUAL CHECK-INS: \"+(checkinsEnabled?\"ON\":\"OFF\");$(\"checkins\").setAttribute(\"aria-pressed\",String(checkinsEnabled));diagnostics()};\n const guard=fn=>async()=>{for(const b of document.querySelectorAll(\"button\"))b.disabled=true;try{await fn()}catch(e){status((e.name&&e.name!==\"Error\"?e.name+\": \":\"\")+(e.message||\"Notification request failed\"))}finally{buttons()}};\n $(\"enable\").onclick=guard(async()=>{\n  if(window.Notification?.permission===\"denied\")throw Error(\"Notifications are denied. Open iPhone Settings > Notifications and allow this app.\");\n  status(\"Requesting permission and registering device…\");\n  if(!sub)sub=await manager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,\"+\").replace(/_/g,\"/\").padEnd(Math.ceil(key.length/4)*4,\"=\")),c=>c.charCodeAt(0))});\n  const prefs=await api(\"enable\",sub.toJSON());registered=true;checkinsEnabled=prefs.checkinsEnabled!==false;status(\"Device registered. Send a test notification, then lock your phone.\")\n });\n $(\"checkins\").onclick=guard(async()=>{const prefs=await api(checkinsEnabled?\"checkins-off\":\"checkins-on\",sub.toJSON());checkinsEnabled=prefs.checkinsEnabled;status(checkinsEnabled?\"Occasional Alfred check-ins enabled.\":\"Casual check-ins paused. Calendar and report notifications remain enabled.\")});\n $(\"test\").onclick=guard(async()=>{status(\"Sending encrypted push…\");await api(\"test\",sub.toJSON());status(\"Push provider accepted the test. Check Notification Center. If nothing appears, try the local display test.\")});\n $(\"local\").onclick=guard(async()=>{await reg.showNotification(document.title.replace(\" Notifications\",\"\"),{body:\"Local display test. This does not test the server connection.\",tag:\"local-test\"});status(\"Local display request succeeded. Check Notification Center.\")});\n $(\"disable\").onclick=guard(async()=>{await api(\"disable\",sub.toJSON());await sub.unsubscribe();sub=null;registered=false;status(\"Subscription removed. Tap Enable to register again.\")});\n (async()=>{try{\n  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform===\"MacIntel\"&&navigator.maxTouchPoints>1);\n  if(ios&&!navigator.standalone&&!matchMedia(\"(display-mode: standalone)\").matches)throw Error(\"Open the installed Home Screen app, not this Safari tab. If needed, use Share > Add to Home Screen.\");\n  manager=window.pushManager||null;\n  if(\"serviceWorker\" in navigator){try{await timeout(navigator.serviceWorker.register(\"/notification-sw.js\",{scope:\"/\"}),\"Service worker registration\");reg=await timeout(navigator.serviceWorker.ready,\"Service worker activation\");}catch(e){if(!manager)throw e;}}\n  manager=manager||reg?.pushManager;\n  if(!manager)throw Error(\"This browser does not expose Web Push.\");\n  key=(await api(\"key\")).publicKey;if(typeof key!==\"string\"||key.length!==87)throw Error(\"Invalid server public key.\");\n  sub=await timeout(manager.getSubscription(),\"Subscription lookup\");if(sub){const prefs=await api(\"checkins-status\",sub.toJSON());registered=prefs.registered;checkinsEnabled=prefs.checkinsEnabled;}status(registered?\"Device registered. Manage check-ins or send a test.\":sub?\"Existing subscription found. Tap Enable to reconnect.\":\"Ready. Tap Enable Notifications.\");\n }catch(e){status((e.name&&e.name!==\"Error\"?e.name+\": \":\"\")+(e.message||\"Setup failed\"))}finally{buttons()}})();\n}"+')()</script></html>';
+ const page='<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>'+named(app)+' Notifications</title><style>body{background:#090a0c;color:#dedede;font:16px system-ui;margin:0;padding:24px}main{max-width:480px;margin:auto}h1{font-size:22px;letter-spacing:2px;color:#d08b8d}button,a{display:block;box-sizing:border-box;width:100%;margin:12px 0;padding:14px;color:#eee;background:#1a1719;border:1px solid #74383c;text-align:center;font:inherit}button:disabled{opacity:.45}p{line-height:1.6;color:#bcbcbc}</style><main><h1>'+named(app).toUpperCase()+' // NOTIFICATIONS</h1><p>Private previews. Calendar and report reminders only after you enable this device.</p><p>Alfred independently decides whether to send an AI-written check-in between 10 AM and 6 PM Honolulu time. At most one per 24 hours across your devices. Silence is allowed.</p><button id="checkins" disabled>CHECK-INS: LOADING</button><button id="enable" disabled>ENABLE NOTIFICATIONS</button><button id="test" disabled>SEND TEST NOTIFICATION</button><button id="local" disabled>LOCAL DISPLAY TEST</button><button id="disable" disabled>DISABLE THIS DEVICE</button><p id="diagnostics" style="font-size:12px"></p><p id="status" role="status" aria-live="polite">Connecting…</p><a href="/">RETURN TO SYSTEM</a></main><script nonce="'+nonce+'">('+"function client(){\n const $=id=>document.getElementById(id),status=s=>$(\"status\").textContent=s;\n let reg,manager,key,sub,registered=false,checkinsEnabled=true;\n const diagnostics=()=>{$(\"diagnostics\").textContent=\"Home Screen: \"+(navigator.standalone||matchMedia(\"(display-mode: standalone)\").matches?\"yes\":\"no\")+\" | Permission: \"+(window.Notification?.permission||\"unavailable\")+\" | Push: \"+(window.pushManager?\"declarative\":manager?\"standard\":\"unavailable\")+\" | Device: \"+(registered?\"registered\":sub?\"subscription found\":\"not registered\")};\n const timeout=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error(label+\" timed out\")),12000))]);\n const api=async(action,subscription)=>{const r=await fetch(\"/api/notifications\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({action,subscription}),credentials:\"same-origin\",signal:AbortSignal.timeout(15000)});if(r.status===401||r.redirected)throw Error(\"Sign in again from the installed app.\");let d;try{d=await r.json()}catch{throw Error(\"Notification server returned HTTP \"+r.status)}if(!r.ok)throw Error(d.error||\"Server returned HTTP \"+r.status);return d};\n const buttons=()=>{$(\"enable\").disabled=!manager||!key;$(\"test\").disabled=!registered;$(\"disable\").disabled=!sub;$(\"local\").disabled=!reg||window.Notification?.permission!==\"granted\";$(\"checkins\").disabled=!registered;$(\"checkins\").textContent=\"CASUAL CHECK-INS: \"+(checkinsEnabled?\"ON\":\"OFF\");$(\"checkins\").setAttribute(\"aria-pressed\",String(checkinsEnabled));diagnostics()};\n const guard=fn=>async()=>{for(const b of document.querySelectorAll(\"button\"))b.disabled=true;try{await fn()}catch(e){status((e.name&&e.name!==\"Error\"?e.name+\": \":\"\")+(e.message||\"Notification request failed\"))}finally{buttons()}};\n $(\"enable\").onclick=guard(async()=>{\n  if(window.Notification?.permission===\"denied\")throw Error(\"Notifications are denied. Open iPhone Settings > Notifications and allow this app.\");\n  status(\"Requesting permission and registering device…\");\n  if(!sub)sub=await manager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(key.replace(/-/g,\"+\").replace(/_/g,\"/\").padEnd(Math.ceil(key.length/4)*4,\"=\")),c=>c.charCodeAt(0))});\n  const prefs=await api(\"enable\",sub.toJSON());registered=true;checkinsEnabled=prefs.checkinsEnabled!==false;status(\"Device registered. Send a test notification, then lock your phone.\")\n });\n $(\"checkins\").onclick=guard(async()=>{const prefs=await api(checkinsEnabled?\"checkins-off\":\"checkins-on\",sub.toJSON());checkinsEnabled=prefs.checkinsEnabled;status(checkinsEnabled?\"Occasional Alfred check-ins enabled.\":\"Casual check-ins paused. Calendar and report notifications remain enabled.\")});\n $(\"test\").onclick=guard(async()=>{status(\"Sending encrypted push…\");await api(\"test\",sub.toJSON());status(\"Push provider accepted the test. Check Notification Center. If nothing appears, try the local display test.\")});\n $(\"local\").onclick=guard(async()=>{await reg.showNotification(document.title.replace(\" Notifications\",\"\"),{body:\"Local display test. This does not test the server connection.\",tag:\"local-test\"});status(\"Local display request succeeded. Check Notification Center.\")});\n $(\"disable\").onclick=guard(async()=>{await api(\"disable\",sub.toJSON());await sub.unsubscribe();sub=null;registered=false;status(\"Subscription removed. Tap Enable to register again.\")});\n (async()=>{try{\n  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform===\"MacIntel\"&&navigator.maxTouchPoints>1);\n  if(ios&&!navigator.standalone&&!matchMedia(\"(display-mode: standalone)\").matches)throw Error(\"Open the installed Home Screen app, not this Safari tab. If needed, use Share > Add to Home Screen.\");\n  manager=window.pushManager||null;\n  if(\"serviceWorker\" in navigator){try{await timeout(navigator.serviceWorker.register(\"/notification-sw.js\",{scope:\"/\"}),\"Service worker registration\");reg=await timeout(navigator.serviceWorker.ready,\"Service worker activation\");}catch(e){if(!manager)throw e;}}\n  manager=manager||reg?.pushManager;\n  if(!manager)throw Error(\"This browser does not expose Web Push.\");\n  key=(await api(\"key\")).publicKey;if(typeof key!==\"string\"||key.length!==87)throw Error(\"Invalid server public key.\");\n  sub=await timeout(manager.getSubscription(),\"Subscription lookup\");if(sub){const prefs=await api(\"checkins-status\",sub.toJSON());registered=prefs.registered;checkinsEnabled=prefs.checkinsEnabled;}status(registered?\"Device registered. Manage check-ins or send a test.\":sub?\"Existing subscription found. Tap Enable to reconnect.\":\"Ready. Tap Enable Notifications.\");\n }catch(e){status((e.name&&e.name!==\"Error\"?e.name+\": \":\"\")+(e.message||\"Setup failed\"))}finally{buttons()}})();\n}"+')()</script></html>';
  return new Response(page,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
 }
