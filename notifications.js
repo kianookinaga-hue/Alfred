@@ -166,6 +166,9 @@ export class PushCenter {
   if(!ticket)return false;
   const entries=Array.isArray(rows)?rows:[];
   const context={localHour:plan.hour,pendingTasks:entries.filter(x=>x?.kind==="task"&&!x.done).length,scheduledToday:entries.filter(x=>x&&!x.done&&x.date===plan.day&&x.kind!=="task").length,hoursSinceLastCheckin:ticket.last?Math.floor((now-ticket.last)/3600000):null};
+  const activity=await executiveStatus(store);
+  const completed=activity.lastResult;
+  if(completed&&Date.parse(completed.at)<=now&&now-Date.parse(completed.at)<86400000)context.recentCompletedReview=completed.job;
   const message=await this.thinkCheckin(context);
   // Provider failure or an AI decision to stay silent never triggers a canned fallback.
   if(!message)return false;
