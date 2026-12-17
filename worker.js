@@ -1,3 +1,4 @@
+import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js";
 import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
 import { speakerRequest } from "./speaker-verification.js";
 import { dedicatedRequested } from "./dedicated-model.js";
@@ -127,6 +128,7 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (["GET","HEAD"].includes(request.method)) { const asset = calendarPublic(url.pathname); if (asset) return asset; }
     // Installation assets contain only the public icon and app metadata.
     // No application HTML, scripts, data, or API access are made public.
     if (["GET","HEAD"].includes(request.method) && new Set(["/manifest.webmanifest","/alfred-touch-v2.png","/alfred-icon-192-v2.png","/alfred-icon-512-v2.png","/alfred-touch-v1.png","/alfred-icon-192-v1.png","/alfred-icon-512-v1.png"]).has(url.pathname)) {
@@ -145,6 +147,8 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    // Calendar is a separate installable app, protected by the same owner session.
+    if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
 
     if (url.pathname === "/api/live-transcribe") {
       return realtimeTranscription(request, env, url);
@@ -1043,6 +1047,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
+ const calendarResult=await calendarVoice(b.text,env);if(calendarResult)return json(calendarResult);
  if(/^(hi|hello|hey|thanks|thank you|good morning|good evening|good night|how are you)[.!? ]*$/i.test(b.text.trim()))return json({handled:false});
  const honoluluIntent=honoluluReadIntent(b.text);
  if(honoluluIntent)return json(await readHonolulu(env,honoluluIntent));

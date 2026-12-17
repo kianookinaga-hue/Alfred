@@ -53,7 +53,7 @@ test("personal tools execute once and return receipts without an unused second g
  generations++;return Response.json({candidates:[{content:{role:"model",parts:[{functionCall:{name:"list_organizer",args:{}}}]}}]});
  };
  try {
- const r=await worker.fetch(new Request("https://test.invalid/api/intent",{method:"POST",headers:{Authorization:"Bearer local-test"},body:JSON.stringify({text:"Read my schedule"})}),{DIAGNOSTIC_KEY:"local-test",GEMINI_API_KEY:"fake-key",MEMORY:{get:async()=>[]}});
+ const r=await worker.fetch(new Request("https://test.invalid/api/intent",{method:"POST",headers:{Authorization:"Bearer local-test"},body:JSON.stringify({text:"Read my schedule and tell me what is coming up"})}),{DIAGNOSTIC_KEY:"local-test",GEMINI_API_KEY:"fake-key",MEMORY:{get:async()=>[]}});
  assert.equal((await r.json()).handled,true);assert.equal(generations,1);
  }finally{globalThis.fetch=original}
 });
@@ -145,4 +145,13 @@ test("incident lockdown requires both a valid browser session and fresh owner cr
  assert.equal((await send("/api/security",{...post,headers:{...post.headers,Cookie}})).status,200);
  assert.equal((await send("/api/status",post)).status,423);
  assert.equal((await send("/",{headers:{Cookie}})).status,423);
+});
+
+test("BatCalendar handles simple schedule reads directly without Gemini",async()=>{
+ const original=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;throw Error("unnecessary provider lookup")};
+ try {
+ const r=await worker.fetch(new Request("https://test.invalid/api/intent",{method:"POST",headers:{Authorization:"Bearer local-test"},body:JSON.stringify({text:"Read my schedule"})}),{DIAGNOSTIC_KEY:"local-test",MEMORY:{get:async()=>[{id:"a",title:"Calendar check",kind:"task",date:"",time:"",done:false}]}});
+ const result=await r.json();assert.equal(result.handled,true);assert.match(result.reply,/Calendar check/);assert.equal(calls,0);
+ }finally{globalThis.fetch=original}
 });
