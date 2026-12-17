@@ -57,7 +57,7 @@ export async function calendarVoice(text,env){
  if(!Array.isArray(rows))return reply("BatCalendar data is unavailable.");
  if(direct){
   const action=direct[1].toLowerCase(),title=direct[2].trim();
-  const matches=rows.filter(x=>String(x.title).trim().toLowerCase()===title.toLowerCase());
+  const isTask=/\btask\s+/i.test(q); const matches=rows.filter(x=>(isTask?x.kind==="task":x.kind!=="task")&&String(x.title).trim().toLowerCase()===title.toLowerCase());
   if(matches.length!==1)return reply("I need the exact, unique entry title. Nothing was changed.");
   const item=matches[0],complete=action==="complete"||action==="mark complete";
   await env.MEMORY.put("alfred-organizer-v1",JSON.stringify(complete?rows.map(x=>x.id===item.id?{...x,done:true}:x):rows.filter(x=>x.id!==item.id)));
