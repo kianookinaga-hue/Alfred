@@ -39,13 +39,22 @@ export async function generateVapid(){
  const p=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
  return {privateJwk:await crypto.subtle.exportKey("jwk",p.privateKey),publicKey:b64(await crypto.subtle.exportKey("raw",p.publicKey))};
 }
-async function send(s,payload,keys){
+export async function send(s,payload,keys,transport=fetch){
+ let stage="VAPID signing";
+ try{
  const key=await crypto.subtle.importKey("jwk",keys.privateJwk,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
  const aud=new URL(s.endpoint).origin;
  const message=b64(enc.encode(JSON.stringify({typ:"JWT",alg:"ES256"})))+"."+b64(enc.encode(JSON.stringify({aud,exp:Math.floor(Date.now()/1000)+3600,sub:"https://alfred.kianookinaga.workers.dev"})));
  const sig=b64(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,enc.encode(message)));
+ stage="Payload encryption";
  const body=await encryptPush(s,payload);
- return fetch(s.endpoint,{method:"POST",redirect:"error",headers:{"Authorization":"vapid t="+message+"."+sig+", k="+keys.publicKey,"TTL":"900","Urgency":"normal","Content-Type":"application/octet-stream","Content-Encoding":"aes128gcm"},body,signal:AbortSignal.timeout(8000)});
+ stage="Apple/push network request";
+ // Workers with older compatibility dates do not support redirect:"error".
+ // Manual mode never forwards credentials or the encrypted payload to a redirect.
+ const response=await transport(s.endpoint,{method:"POST",redirect:"manual",headers:{"Authorization":"vapid t="+message+"."+sig+", k="+keys.publicKey,"TTL":"900","Urgency":"normal","Content-Type":"application/octet-stream","Content-Encoding":"aes128gcm"},body,signal:AbortSignal.timeout(8000)});
+ if([301,302,303,307,308].includes(response.status))throw Error("Redirect rejected");
+ return response;
+ }catch(e){const error=new Error(stage+" ("+(e?.name||"Error")+")");error.pushStage=stage;error.pushError=e?.name||"Error";throw error}
 }
 const keyFor=async(app,endpoint)=>"sub:"+app+":"+b64(await crypto.subtle.digest("SHA-256",enc.encode(endpoint)));
 export function dueReminders(rows,now){
@@ -81,7 +90,7 @@ export class PushCenter {
   let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const notification={title:named(row.app),body,tag,icon:origin+icon(row.app),navigate:origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body,tag},this.keys);
    if(response.status===404||response.status===410){await this.state.storage.delete(id);result={ok:false,error:"Subscription expired. Disable this device, then enable again."};}
    else if(response.ok)result={ok:true};else{let reason="";try{const d=await response.json();if(typeof d.reason==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(d.reason))reason=" ("+d.reason+")"}catch{}result={ok:false,error:"Push provider rejected request: HTTP "+response.status+reason};}
-  }catch(e){result={ok:false,error:"Push transport failed ("+(e?.name||"Error")+")."};}
+  }catch(e){result={ok:false,error:"Push transport failed: "+(e?.pushStage||"delivery")+" ("+(e?.pushError||e?.name||"Error")+")."};}
   return diagnostic?result:result.ok;
  }
  async run(now,reportCount,epoch){
