@@ -666,7 +666,7 @@ style="display:none">
 
 <script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=6"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=7"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1449,6 +1449,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
       addHistory("user",input);
       addHistory("assistant",reply);
     },
+    recordInitiative(text){addHistory("assistant",text);},
 
     greeting,
 
@@ -1499,6 +1500,26 @@ let captureSource = null;
 let captureMute = null;
 let transcriptionSocket = null;
 let transcriptionReconnect;
+let voiceInitiative=null;
+const INITIATIVE_SEEN="alfred-voice-initiative-seen-v1";
+async function voiceInitiativeRequest(path,signal,body){
+  const r=await fetch(path,{method:"POST",headers:{Authorization:"Bearer "+getAccessKey(),"Content-Type":"application/json"},body:JSON.stringify(body||{}),signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),cache:"no-store"});
+  if(!r.ok)throw Error("Awareness unavailable");
+  return r.json();
+}
+async function speakInitiative(id,text){
+  if(!active||id!==session||document.hidden||holding||voiceFocusMode||processing||speaking||fastSpeechQueue.running)return false;
+  const currentTurn=++turn;
+  processing=true;el("waveform").classList.add("speaking");
+  notice(text);
+  try{
+    const played=await speak(text);
+    if(played&&active&&id===session&&turn===currentTurn){brain.recordInitiative(text);notice("Listening…");return true;}
+    return false;
+  }finally{
+    if(active&&id===session&&turn===currentTurn){processing=false;el("waveform").classList.remove("speaking");}
+  }
+}
 
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
 
@@ -1596,7 +1617,7 @@ async function startBarge() {
     let liveReady = false;
     const preReady=[];
     const detector = createUtteranceDetector(context.sampleRate);
-    const {createDuplexEngine}=await import("./duplex-engine.mjs");
+    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
     const localMode=voiceParams.get("auditory")==="local";
     let recognizer=null,to16k=null;
@@ -1614,6 +1635,7 @@ async function startBarge() {
       let offset=0;for(const f of frames){pcm.set(f,offset);offset+=f.length;}
       return to16k(pcm,context.sampleRate).slice(0,320000);
     }
+    let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
       // The owner endpoint returns the verified, single-speaker transcript.
       // Reuse it in normal conversation instead of a second STT request.
@@ -1622,12 +1644,25 @@ async function startBarge() {
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
-      onPartial:text=>notice("Hearing: "+text.slice(-240)),
+      onPartial:text=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running)voiceInitiative?.sound();notice("Hearing: "+text.slice(-240));},
       onError:error=>notice(error.message),
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
-    speakerAbort.signal.addEventListener("abort",()=>duplex.stop(),{once:true});
+    const initiative=createVoiceInitiative({
+      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&(verifiedMode||localMode||liveReady)&&context.state==="running"&&!holding&&!voiceFocusMode&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
+      speak:text=>speakInitiative(id,text),
+      greet:()=>brain.greeting(),
+      readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
+      decideFollowup:async(history,signal)=>(await voiceInitiativeRequest("/api/voice-followup",signal,{history})).text,
+      loadSeen:()=>JSON.parse(localStorage.getItem(INITIATIVE_SEEN)||"[]"),
+      saveSeen:items=>localStorage.setItem(INITIATIVE_SEEN,JSON.stringify(items))
+    });
+    voiceInitiative=initiative;
+    speakerAbort.signal.addEventListener("abort",()=>{duplex.stop();initiative.stop();if(voiceInitiative===initiative)voiceInitiative=null;},{once:true});
+    function startInitiative(){
+      if(micGraphReady&&!enrolling&&(verifiedMode||localMode||liveReady)&&active&&id===session)initiative.start();
+    }
     let reconnects = 0;
     let socket;
     function connect() {
@@ -1636,6 +1671,7 @@ async function startBarge() {
         liveReady = ready;
         reconnects = 0;
         for(const frame of preReady.splice(0))encode(frame,frame.length);
+        startInitiative();initiative.wake();
       }, code => {
         liveReady = false;
         if (!processing) notice("Reconnecting live transcription…");
@@ -1670,18 +1706,19 @@ async function startBarge() {
           ownerSpeakerRequest("enroll",speakerKey,audio,speakerAbort.signal).then(result=>{
             if(!active||id!==session)return;
             if(result.enrolled!==true)throw Error("Enrollment not confirmed");
-            localStorage.setItem("alfred-owner-enrolled","1");enrolling=false;detector.reset();notice("Voice recognized automatically. Listening…");
+            localStorage.setItem("alfred-owner-enrolled","1");enrolling=false;detector.reset();lastInputAt=performance.now();notice("Voice recognized automatically. Listening…");startInitiative();
           }).catch(error=>{if(active&&id===session){stop();notice(error.message+". Restart in a quiet room.");}}).finally(()=>{checking=false;});
           return;
         }
-        const utterance=detector.push(frame.slice());
-        if(!utterance)return;
-        void duplex.submit(utterance);
-        return;
       }
-      if(localMode){const utterance=detector.push(frame.slice());if(utterance)void duplex.submit(utterance);return;}
+      // Detect local speech activity in every mode to avoid talking over the owner.
+      // This is a local silence veto only, never a second transcription path.
+      const wasHearing=detector.speaking;
+      const utterance=detector.push(frame.slice());
+      if(detector.speaking||utterance)lastInputAt=performance.now();
+      if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
+      if(verifiedMode||localMode){if(utterance)void duplex.submit(utterance);return;}
       if (liveReady) {
-        detector.reset();
         encode(frame, frame.length);
         return;
       }
@@ -1718,7 +1755,8 @@ async function startBarge() {
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
     notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):(liveReady?"Listening live…":"Microphone ready. Listening…"));
-    if(!enrolling) showLiveHint(id,turn,speakerAbort.signal);
+    micGraphReady=true;lastInputAt=performance.now();
+    startInitiative();
   } catch (error) {
     if (active && id === session) {
       stop();
@@ -1727,15 +1765,6 @@ async function startBarge() {
   }
 }
 
-async function showLiveHint(id,startedTurn,signal){
-  const initial=el("notice").textContent;
-  try{
-    const r=await fetch("/api/live-hint",{method:"POST",headers:{Authorization:"Bearer "+getAccessKey()},signal,cache:"no-store"});
-    if(!r.ok)return;
-    const data=await r.json();
-    if(active&&session===id&&turn===startedTurn&&!signal.aborted&&!processing&&!speaking&&typeof data.hint==="string"&&data.hint.length<=160&&el("notice").textContent===initial) notice(data.hint+" Listening…");
-  }catch{/* Existing conversation continues if hint is unavailable. */}
-}
 let captureSpeakerAbort;
 function stopBarge() {
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;
@@ -1796,6 +1825,7 @@ function handleAlfredTranscript(id,text) {
  if(focus.action==="focus-on"||focus.action==="focus-off"){
    const next=focus.action==="focus-on";
    if(voiceFocusMode===next)return;
+   voiceInitiative?.activity();
    voiceFocusMode=next;
    holding=false;heldSpeech="";turn++;transcriptionAbort?.abort();cancelClone();processing=false;
    el("waveform").classList.remove("speaking");
@@ -1807,6 +1837,7 @@ function handleAlfredTranscript(id,text) {
  const q=text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
  if(q===lastTranscript && now-lastTranscriptAt<1200)return;
  lastTranscript=q;lastTranscriptAt=now;
+ voiceInitiative?.activity();
  if(decision.action==="pause"){
  heldSpeech=fastSpeechQueue.items.map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;el("waveform").classList.remove("speaking");notice("Waiting for you…");return;
  }
@@ -1865,7 +1896,10 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
 
     el("waveform").classList.add("speaking");
     const played = await early.finish(reply);
-    if (!played && isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
+    if (played && isCurrent()){
+      voiceInitiative?.replied(brain.getHistory());
+      voiceInitiative?.refresh();
+    }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
     if (isCurrent()) {cancelClone();notice(error.message);}
   } finally {

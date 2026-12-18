@@ -1,0 +1,123 @@
+// Awake only during the owner's active voice session. Data sampling discovers
+// changes; it is not a schedule of things to say. Each turn can create at most
+// one optional idle decision; silence is a valid outcome.
+export function createVoiceInitiative({
+ ready,speak,greet,readEvents,decideFollowup,
+ loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
+ setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
+}){
+ let running=false,opening=false,events=[],desktop=null,desktopEvent=null;
+ let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
+ let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
+ const seen=new Map();
+ try{for(const entry of loadSeen()||[])if(Array.isArray(entry)&&typeof entry[0]==="string"&&Number.isFinite(entry[1])&&entry[1]>now()-86400000)seen.set(entry[0],entry[1]);}catch{}
+ const remember=id=>{
+  seen.set(id,now());while(seen.size>64)seen.delete(seen.keys().next().value);
+  try{saveSeen([...seen]);}catch{}
+ };
+ const valid=e=>e&&typeof e.id==="string"&&e.id.length<=100&&typeof e.text==="string"&&e.text.trim()&&e.text.length<=220&&Number.isFinite(e.expiresAt)&&e.expiresAt>now()&&!seen.has(e.id);
+ function wake(delay=0){
+  if(!running||wakeTimer!==null)return;
+  wakeTimer=setTimer(()=>{wakeTimer=null;void step();},delay);
+ }
+ function cancelDecision(){
+  revision++;pending=null;decisionAbort?.abort();decisionAbort=null;
+ }
+ async function say(text){
+  lastSpoke=now();
+  try{return await speak(text)===true;}catch{return false;}
+  finally{lastSpoke=now();}
+ }
+ async function step(){
+  if(!running||working)return;
+  events=events.filter(valid);
+  if(!valid(desktopEvent))desktopEvent=null;
+  const nextEvent=events[0]||desktopEvent;
+  if(!opening&&!nextEvent&&!pending)return;
+  if(!ready()){wake(400);return;}
+  const wait=opening?0:Math.max(0,lastSpoke+8000-now());
+  if(wait){wake(wait);return;}
+  working=true;
+  try{
+   if(opening){
+    opening=false;
+    const event=nextEvent;
+    if(event)remember(event.id);
+    const prefix=greet();
+    const text=event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
+    await say(text);
+    return;
+   }
+   if(nextEvent){
+    remember(nextEvent.id);
+    // One genuine event, then leave room for the owner to respond.
+    await say(nextEvent.text);
+    return;
+   }
+   if(pending){
+    const due=pending;
+    if(now()<due.at){wake(due.at-now());return;}
+    pending=null;
+    if(now()-lastDecision<90000)return;
+    lastDecision=now();
+    const token=revision,controller=new AbortController();
+    decisionAbort=controller;
+    try{
+     const text=await decideFollowup(due.history,controller.signal);
+     if(running&&revision===token&&!controller.signal.aborted&&ready()&&typeof text==="string"&&text.trim()&&text.length<=160)await say(text.trim());
+    }catch{}finally{if(decisionAbort===controller)decisionAbort=null;}
+   }
+  }finally{
+   working=false;
+   if(running&&(opening||events.some(valid)||valid(desktopEvent)||pending))wake(0);
+  }
+ }
+ async function sample(){
+  if(!running||reading)return;
+  reading=true;
+  try{
+   const result=await readEvents(sessionAbort.signal);
+   if(!running||sessionAbort.signal.aborted)return;
+   events=(Array.isArray(result?.events)?result.events:[]).filter(valid).slice(0,6);
+   // Do not announce the initial offline state or claim that a missing
+   // workstation heartbeat means cloud data is inaccessible.
+   const current=result?.desktopState;
+   if(current==="connected"||current==="stale"){
+    if(desktop!==null&&desktop!==current){
+     const id="desktop:"+current+":"+Math.floor(now()/3600000);
+     const text=current==="connected"?"The Batcomputer display has synchronized again, sir.":"I haven't seen a recent Batcomputer display heartbeat, sir. It may simply be offline.";
+     desktopEvent={id,text,expiresAt:now()+60000};
+    }
+    desktop=current;
+   }else{desktop=null;desktopEvent=null;}
+   wake(0);
+  }catch{events=[];desktopEvent=null;}
+  finally{
+   reading=false;
+   if(running){if(pollTimer!==null)clearTimer(pollTimer);pollTimer=setTimer(()=>{pollTimer=null;void sample();},pollMs);}
+  }
+ }
+ return {
+  start(){
+   if(running)return;
+   running=true;opening=true;sessionAbort=new AbortController();
+   wake(400);void sample();
+  },
+  stop(){
+   running=false;opening=false;events=[];desktopEvent=null;cancelDecision();sessionAbort?.abort();
+   if(wakeTimer!==null)clearTimer(wakeTimer);if(pollTimer!==null)clearTimer(pollTimer);wakeTimer=pollTimer=null;
+  },
+  // Acoustic activity is just a local veto. No raw audio goes to this agent.
+  sound(){cancelDecision();},
+  activity(){opening=false;cancelDecision();},
+  // Only actual completed owner-initiated replies create a possible follow-up.
+  replied(history){
+   if(!running)return;
+   lastSpoke=now();cancelDecision();
+   if(Array.isArray(history)&&history.length>=2)pending={history:history.slice(-4),at:now()+quietMs};
+   wake(0);
+  },
+  refresh(){if(running)void sample();},
+  wake
+ };
+}

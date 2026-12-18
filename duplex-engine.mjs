@@ -44,6 +44,7 @@ export function createDuplexEngine({
   }finally{draining=false;}
  }
  return {
+  get recognitionPending(){return draining||queue.length>0;},
   start(){reset();active=true;},
   stop(){active=false;reset();},
   // Only the established live transcription socket may call this entry point.

@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createVoiceInitiative} from "../voice-initiative.mjs";
+const tick=()=>new Promise(r=>setImmediate(r));
+function fixture(options={}){
+ let t=100000,serial=0,ready=true,data={events:[],desktopState:"stale"};
+ const timers=new Map(),spoken=[],decisions=[],saved=[];
+ const engine=createVoiceInitiative({
+  now:()=>t,setTimer:(fn,ms)=>{const id=++serial;timers.set(id,{fn,at:t+ms});return id;},clearTimer:id=>timers.delete(id),
+  ready:()=>ready,greet:()=>"Good afternoon, sir. What's on your mind?",
+  speak:async text=>{spoken.push(text);return true;},readEvents:async()=>data,
+  decideFollowup:async(history,signal)=>{decisions.push({history,signal});return null;},saveSeen:x=>saved.push(x),
+  pollMs:20000,quietMs:12000,...options
+ });
+ async function advance(ms){
+  const end=t+ms;
+  for(let loops=0;loops<500;loops++){
+   await tick();
+   const next=[...timers].sort((a,b)=>a[1].at-b[1].at)[0];
+   if(!next||next[1].at>end){t=end;await tick();return;}
+   t=next[1].at;timers.delete(next[0]);next[1].fn();
+  }
+  throw Error("Timer loop");
+ }
+ return {engine,spoken,decisions,saved,advance,timers,clock:()=>t,setData:x=>{data=x;},setReady:x=>{ready=x;}};
+}
+const history=[{role:"user",content:"I'm planning a project"},{role:"assistant",content:"A sketch could help."}];
+test("Alfred initiates on ready without a user prompt and does not keep greeting on polls",async()=>{
+ const f=fixture();f.engine.start();await f.advance(500);assert.deepEqual(f.spoken,["Good afternoon, sir. What's on your mind?"]);await f.advance(90000);assert.equal(f.spoken.length,1);assert.equal(f.decisions.length,0);f.engine.stop();assert.equal(f.timers.size,0);
+});
+test("real new awareness is spoken once, but never while the owner is busy",async()=>{
+ const f=fixture();f.engine.start();await f.advance(500);
+ f.setReady(false);const event={id:"appointment:123",text:"An appointment is coming up, sir.",expiresAt:f.clock()+100000};
+ f.setData({events:[event],desktopState:"stale"});await f.advance(20000);
+ assert.equal(f.spoken.length,1);f.setReady(true);await f.advance(500);
+ assert.equal(f.spoken.at(-1),event.text);await f.advance(40000);assert.equal(f.spoken.length,2);assert.equal(f.saved.at(-1)[0][0],event.id);f.engine.stop();
+});
+test("an already announced event is not repeated on restart",async()=>{
+ const event={id:"tasks:today",text:"You have due tasks, sir.",expiresAt:999999};
+ const f=fixture({loadSeen:()=>[[event.id,99999]]});
+ f.setData({events:[event]});f.engine.start();await f.advance(500);await f.advance(30000);
+ assert.equal(f.spoken.length,1);assert.doesNotMatch(f.spoken[0],/due tasks/);f.engine.stop();
+});
+test("one natural idle decision follows an actual exchange, not a repeating speech schedule",async()=>{
+ const f=fixture();f.engine.start();await f.advance(500);f.engine.replied(history);
+ await f.advance(11999);assert.equal(f.decisions.length,0);await f.advance(2);assert.equal(f.decisions.length,1);
+ await f.advance(120000);assert.equal(f.decisions.length,1);assert.equal(f.spoken.length,1);f.engine.stop();
+});
+test("acoustic activity, accepted turns and stopping cancel delayed unsolicited speech",async()=>{
+ let resolve,signal;const f=fixture({decideFollowup:(_h,s)=>{signal=s;return new Promise(r=>resolve=r);}});
+ f.engine.start();await f.advance(500);f.engine.replied(history);await f.advance(12001);
+ assert.ok(signal);f.engine.sound();assert.equal(signal.aborted,true);
+ resolve("Would you like help planning it?");await f.advance(3000);assert.equal(f.spoken.length,1);
+ f.engine.stop();await f.advance(90000);assert.equal(f.spoken.length,1);assert.equal(f.timers.size,0);
+});
+test("owner who begins talking before the greeting is never interrupted",async()=>{
+ const f=fixture();f.engine.start();f.engine.activity();await f.advance(500);assert.equal(f.spoken.length,0);f.engine.stop();
+});
+test("a real changed desktop heartbeat is announced, initial offline state is not",async()=>{
+ const f=fixture();f.engine.start();await f.advance(500);assert.equal(f.spoken.length,1);
+ f.setData({events:[],desktopState:"connected"});await f.advance(20000);
+ assert.match(f.spoken[1],/synchronized again/);
+ await f.advance(20000);assert.equal(f.spoken.length,2);f.engine.stop();
+});

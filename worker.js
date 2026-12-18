@@ -31,6 +31,7 @@ import { cognitiveCycle } from "./cognitive-core.js";
 import { localDecision } from "./decision-core.js";
 import { extendedDecision } from "./executive-core.js";
 import { readLiveHint } from "./live-awareness.js";
+import { readVoiceAwareness, decideVoiceFollowup } from "./voice-initiative.js";
 import { BATCOMPUTER_PERSONA, think, streamThink } from "./brain.js";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -211,6 +212,17 @@ export default {
       }
 
       try {
+        if(url.pathname==="/api/voice-awareness"){
+          if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
+          return json(await readVoiceAwareness(env));
+        }
+        if(url.pathname==="/api/voice-followup"){
+          if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
+          const raw=await request.text();
+          if(raw.length>12000)return json({error:"Request too large"},413);
+          let body;try{body=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
+          return json({text:await decideVoiceFollowup(env,body?.history)});
+        }
         if (url.pathname === "/api/live-hint") {
           if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
           return json({hint:await readLiveHint(env)});

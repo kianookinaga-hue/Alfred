@@ -95,8 +95,8 @@ function classifyAlfredTurn(input,{protectedPlayback=false,recentPlayback=false,
  const q=normalize(text);
  if(!q)return {action:"ignore"};
  if((protectedPlayback||recentPlayback)&&spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
- if(/^(?:(?:hey )?alfred )?(?:hold on|wait|stop)(?: alfred)?$/.test(q))return {action:"pause"};
- if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?continue(?: alfred)?$/.test(q))return {action:"resume"};
+ if(/^(?:(?:hey )?alfred )?(?:hold on|wait|stop|stop talking|be quiet|stay quiet|give me a moment|give me a minute|not now)(?: alfred)?$/.test(q))return {action:"pause"};
+ if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?(?:continue|you can talk now|you can speak now)(?: alfred)?$/.test(q))return {action:"resume"};
  if(!protectedPlayback&&!holding)return {action:"submit",text};
  if(spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
  if(ownerVerified&&!/^(?:yes|yeah|okay|ok|mhm|uh huh|thanks|thank you|right|sure|please|alfred)$/.test(q))return {action:"submit",text};
