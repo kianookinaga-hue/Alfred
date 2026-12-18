@@ -131,3 +131,12 @@ Preserve Alfred's existing personality, voice, UI, memory, provider configuratio
 ### Optional voice focus mode
 
 During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed final transcripts before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name. The microphone continues transmitting audio to the configured live transcription service while the session is active; stop the microphone for privacy. No new biometric data, raw audio retention, provider, or interface is added. Real crowded-room and iPhone tests remain outstanding.
+
+### Metacognitive core research (review branch)
+
+See [the integration experiment](research/sapience/METACOGNITION-CORE.md)
+for the bounded correction-feedback loop, independent diagnostic predictions,
+evaluation results and release gates. After a reviewed release and recorded
+scheduled cycle, ask Alfred, “What have you learned from your mistakes?”
+for a grounded learning report. This changes no voice provider and adds no
+model calls or external actions.

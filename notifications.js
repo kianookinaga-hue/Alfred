@@ -1,3 +1,4 @@
+import { metacognitiveCycle } from "./metacognitive-core.js";
 import { awarenessCycle, awarenessAlertEligible } from "./self-awareness.js";
 import {executiveCycle,executiveStatus} from "./autonomous-executive.js";
 import { runConversation } from "./conversation-model.js";
@@ -103,6 +104,7 @@ export class PushCenter {
       const snapshot=await awarenessCycle(this.env,this.state.storage,Date.now(),b.epoch);
       if(snapshot){console.log("[ALFRED] Awareness review completed",snapshot.cycles,snapshot.system.diagnostics);await this.notifyAwareness(snapshot,b.epoch);}
     }catch(e){console.error("[ALFRED] Awareness review failed",e?.name||"Error")}
+    try{await metacognitiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Metacognitive review failed",e?.name||"Error")}
     return pushFailed?json({error:"Scheduled push review failed"},503):json({ok:true})
    }
    if(b.action==="executive-status"&&app==="alfred")return json(await executiveStatus(this.state.storage));
