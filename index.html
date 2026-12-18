@@ -1748,7 +1748,7 @@ function stopBarge() {
 }
 
 async function transcribeBatch(audio, signal) {
-  notice("Transcribing…");
+  notice("Listening…");
   const send = () => fetch("/api/transcribe", {
     method: "POST",
     headers: {
