@@ -2,7 +2,8 @@ import {runConversation} from "./conversation-model.js";
 import {dailyPlan} from "./executive-core.js";
 import {incidentCall,incidentDenied} from "./incident-control.js";
 const JOBS=["daily-plan","task-review","system-review","idle"];
-const KEY="alfred-executive-state-v1";
+export const EXECUTIVE_STATE_KEY="alfred-executive-state-v1";
+const KEY=EXECUTIVE_STATE_KEY;
 export function executiveWindow(now){
  if(!Number.isFinite(now))return null;
  const local=new Date(now-36000000),hour=local.getUTCHours();
@@ -50,6 +51,6 @@ export function executiveStatusIntent(text){return /^(?:hey alfred[, ]+|alfred[,
 export function summarizeExecutive(state){
  if(!state?.lastCycle)return "I have not recorded an executive decision cycle yet, sir.";
  const last=state.activity?.[0];const report=state.lastResult;
- const details=report?.result;const useful=report?.job==="daily-plan"||report?.job==="task-review" ? (details?.tasks||[]).slice(0,3).map(x=>x.title+" ("+x.reason+")").join("; ") : report?.job==="system-review"?(details?.issues||[]).join(", "):"";
- return "I have recorded "+state.cycles+" independent executive cycles. My latest cycle "+(last?.outcome==="model-unavailable"?"could not reach the decision model.":last?.outcome==="idle"?"chose not to initiate another task.":"completed a read-only review.")+(report?" Most recent completed work: "+report.summary+(useful?" Details: "+useful+".":""):" No completed autonomous report yet.");
+ const details=report?.result;const useful=report?.job==="daily-plan"||report?.job==="task-review" ? (details?.tasks||[]).slice(0,3).map(x=>x.title+" ("+x.reason+")").join("; ") : report?.job==="system-review"?(details?.issues||[]).join(", "):report?.job==="feedback-review"?(details?.priorities||[]).join(", "):"";
+ return "I have recorded "+state.cycles+" independent executive cycles."+(state.eventCycles?" "+state.eventCycles+" were triggered by new application activity, not a fixed review schedule.":"")+" My latest cycle "+(last?.outcome==="model-unavailable"?"could not reach the decision model.":last?.outcome==="idle"?"chose not to initiate another task.":last?.outcome==="insufficient-evidence"?"found insufficient evidence for the selected review.":"completed a read-only review.")+(report?" Most recent completed work: "+report.summary+(useful?" Details: "+useful+".":""):" No completed autonomous report yet.");
 }

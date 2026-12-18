@@ -1,7 +1,7 @@
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
 import { awarenessIntent, readAwareness, describeAwareness, awarenessContext } from "./self-awareness.js";
 import {executiveStatusIntent,summarizeExecutive} from "./autonomous-executive.js";
-import { pushAssets, pushApi, centerCall } from "./notifications.js";
+import { pushAssets, pushApi, centerCall, offerExecutiveReview } from "./notifications.js";
 export { PushCenter } from "./notifications.js";
 import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js";
 import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
@@ -132,7 +132,7 @@ async function synthesizeVoice(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (["GET","HEAD"].includes(request.method)) { const asset = calendarPublic(url.pathname); if (asset) return asset; }
     if (url.pathname==="/notification-sw.js" && ["GET","HEAD"].includes(request.method)) return pushAssets(url.pathname,"alfred");
@@ -154,6 +154,7 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    const offerReview=source=>{if(security)offerExecutiveReview(ctx,env,security.revokedBefore||0,source);};
     if (["/notifications","/api/notifications"].includes(url.pathname)) {
       if (!security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||"")) return json({error:"Owner sign-in required"},401);
       if(url.pathname==="/notifications") return request.method==="GET"?pushAssets(url.pathname,"alfred"):json({error:"Method not allowed"},405);
@@ -171,7 +172,7 @@ export default {
       return centerCall(env,{action:"executive-status",app:"alfred"});
     }
     // Calendar is a separate installable app, protected by the same owner session.
-    if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
+    if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer,()=>offerReview("calendar"));
 
     if (url.pathname === "/api/live-transcribe") {
       return realtimeTranscription(request, env, url);
@@ -217,8 +218,8 @@ export default {
         }
         if (url.pathname.startsWith("/api/speaker/")) return speakerRequest(request,env);
         if (url.pathname === "/api/transcribe") return transcribeRecording(request,env);
-        if(url.pathname === "/api/organizer") return organizer(request,env);
-        if(url.pathname === "/api/intent") return resolveIntent(request,env);
+        if(url.pathname === "/api/organizer") return organizer(request,env,()=>offerReview("calendar"));
+        if(url.pathname === "/api/intent"){const response=await resolveIntent(request,env);if(response.ok)offerReview("conversation");return response;}
         if(url.pathname === "/api/duties") return json(await reviewDuties(env));
         if (url.pathname === "/api/mobile-tools") {
           if (request.headers.get("Origin") !== url.origin) return json({error:"Origin rejected."},403);
@@ -251,7 +252,7 @@ export default {
           return json({error:"Unsupported mobile operation."},400);
         }
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
-        if(url.pathname === "/api/alfred") return replica.fetch(request,env);
+        if(url.pathname === "/api/alfred") return replica.fetch(request,env,()=>offerReview("conversation"));
 
         if (url.pathname === "/api/voice") {
           if (request.headers.get("Origin") !== url.origin) {
@@ -278,6 +279,7 @@ export default {
           if(typeof b.user!=="string"||typeof b.assistant!=="string"||b.user.length>4000||b.assistant.length>8000)return Response.json({error:"Invalid transcript"},{status:400,headers});
           const h=await env.MEMORY.get("alfred-conversations","json");
           await env.MEMORY.put("alfred-conversations",JSON.stringify([...(Array.isArray(h)?h:[]),{role:"user",content:b.user},{role:"assistant",content:b.assistant}].slice(-100)));
+          offerReview("conversation");
           return Response.json({ok:true},{headers});
         }
         // CONVERSATIONAL INTELLIGENCE
@@ -298,21 +300,23 @@ export default {
             });
           }
 
-          const localReply = metacognitionIntent(body.message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(body.message) ? describeAwareness(await readAwareness(env)) : (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
+          const localReply = metacognitionIntent(body.message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(body.message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(body.message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
           if (localReply !== null) {
             try {
               const saved = await env.MEMORY.get("alfred-unified-history", "json");
               const history = Array.isArray(saved) ? saved : [];
               await env.MEMORY.put("alfred-unified-history", JSON.stringify([...history, {role:"user",content:body.message.trim()}, {role:"assistant",content:localReply}].slice(-40)));
+              offerReview("conversation");
             } catch { console.warn("[ALFRED] Local decision history unavailable."); }
             if(url.pathname === "/api/chat-stream") return new Response(JSON.stringify({delta:localReply})+"\n"+JSON.stringify({done:true})+"\n",{headers:{...headers,"Content-Type":"application/x-ndjson"}});
             return Response.json({assistant:"Alfred",response:localReply,engine:"ALFRED DECISION CORE",timestamp:new Date().toISOString()},{headers});
           }
-          if(url.pathname === "/api/chat-stream") return new Response(await streamThink(body.message.trim(),env),{headers:{...headers,"Content-Type":"application/x-ndjson"}});
+          if(url.pathname === "/api/chat-stream") return new Response(await streamThink(body.message.trim(),env,()=>offerReview("conversation")),{headers:{...headers,"Content-Type":"application/x-ndjson"}});
           const result = await think(
             body.message,
             env
           );
+          offerReview("conversation");
 
           return Response.json(result, {
             headers
@@ -323,6 +327,7 @@ export default {
 
         if (url.pathname === "/api/diagnostic") {
           const report = await engineeringCheck(env);
+          offerReview("diagnostic");
           return Response.json({
             status: report.ok ? "binding-checks-passed" : "review-required",
             intelligence: env.AI || env.GEMINI_API_KEY || dedicatedRequested(env) ? "configured-not-functionally-tested" : "unconfigured",
@@ -480,7 +485,17 @@ export default {
       const security=await incidentCall(env,"status");if(!security||incidentDenied(security))return;
       const response=await centerCall(env,{action:"scheduled",now:event.scheduledTime,reportCount:count,epoch:security.revokedBefore||0});if(!response.ok)console.error("[ALFRED] Notification cycle failed",response.status);
     })().catch(error=>console.error("[ALFRED] Notification cycle failed",error.message)));
-    ctx.waitUntil(engineeringCheck(env).catch(error => console.error("[ALFRED] Engineering check failed:", error.message)));
+    ctx.waitUntil((async()=>{
+      const previous=await env.MEMORY?.get("engineering:last-report","json").catch(()=>null);
+      const security=await incidentCall(env,"status");
+      const report=await engineeringCheck(env);
+      // The maintenance heartbeat still measures health; it does not schedule executive
+      // reviews. Only a changed result creates an independent decision opportunity.
+      const signature=r=>typeof r?.ok==="boolean"&&Array.isArray(r.checks)?JSON.stringify([r.ok,r.checks.map(c=>[c.name,c.ok]).sort()]):null;
+      if(security&&!incidentDenied(security)&&signature(report)!==signature(previous)){
+        await centerCall(env,{action:"review-opportunity",app:"alfred",source:"diagnostic",epoch:security.revokedBefore||0});
+      }
+    })().catch(error=>console.error("[ALFRED] Engineering check failed:",error.message)));
     ctx.waitUntil(
       (async () => {
         try {
@@ -641,7 +656,7 @@ async function livePublicInfo(message) {
 
 const replica = {
 
-  async fetch(request, env) {
+  async fetch(request, env, onTurn=()=>{}) {
 
     const url = new URL(request.url);
 
@@ -714,12 +729,12 @@ const replica = {
       if(recallLastReply(message,[])!==null){
         const stored=await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
         const reply=recallLastReply(message,recentConversation(stored,body.history));
-        await saveTurn(env.MEMORY,message,reply);
+        await saveTurn(env.MEMORY,message,reply);onTurn();
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED CONVERSATION MEMORY",timestamp:new Date().toISOString()});
       }
       const honoluluIntent=honoluluReadIntent(message);
-      if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
+      if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);onTurn();if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
       const localReply = metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
@@ -732,7 +747,7 @@ const replica = {
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
-        await saveTurn(env.MEMORY,message,reply);
+        await saveTurn(env.MEMORY,message,reply);onTurn();
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:localReply!==null?"ALFRED DECISION CORE":"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
       }
@@ -837,7 +852,7 @@ Both interfaces share this intelligence. Only claim application actions when con
 
       );
 
-      if(streaming){const decoder=new TextDecoder();let pending="",reply="";const transform=new TransformStream({transform(chunk,controller){controller.enqueue(chunk);pending+=decoder.decode(chunk,{stream:true});let i;while((i=pending.indexOf("\n"))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(line.startsWith("data:"))try{reply+=JSON.parse(line.slice(5)).response||""}catch{}}},async flush(){if(reply.trim()){try{await Promise.all([saveTurn(env.MEMORY,message,reply),...(JSON.stringify(priorFacts||[])!==JSON.stringify(savedFacts)?[env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts))]:[])]);}catch{console.warn("[ALFRED] Conversation completed but memory persistence failed.");}}}});return new Response(result.pipeThrough(transform),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});}
+      if(streaming){const decoder=new TextDecoder();let pending="",reply="";const transform=new TransformStream({transform(chunk,controller){controller.enqueue(chunk);pending+=decoder.decode(chunk,{stream:true});let i;while((i=pending.indexOf("\n"))>=0){const line=pending.slice(0,i).trim();pending=pending.slice(i+1);if(line.startsWith("data:"))try{reply+=JSON.parse(line.slice(5)).response||""}catch{}}},async flush(){if(reply.trim()){try{await Promise.all([saveTurn(env.MEMORY,message,reply),...(JSON.stringify(priorFacts||[])!==JSON.stringify(savedFacts)?[env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts))]:[])]);onTurn();}catch{console.warn("[ALFRED] Conversation completed but memory persistence failed.");}}}});return new Response(result.pipeThrough(transform),{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});}
       const reply =
         typeof result.response === "string"
           ? result.response.trim()
@@ -852,6 +867,7 @@ Both interfaces share this intelligence. Only claim application actions when con
       }
 
       await Promise.all([saveTurn(env.MEMORY,message,reply), ...(JSON.stringify(priorFacts||[])!==JSON.stringify(savedFacts)?[env.MEMORY.put("alfred-unified-facts",JSON.stringify(savedFacts))]:[])]);
+      onTurn();
       return json({
 
         reply,
@@ -1026,7 +1042,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   return json({error:"Unsupported bridge operation."},400);
 }
 
-async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
+async function organizer(request,env,onChange=()=>{}){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};await env.MEMORY.put(key,JSON.stringify([...rows,entry]));onChange();return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);await env.MEMORY.put(key,JSON.stringify(rows.map(x=>x.id===b.id?{...x,done:true}:x)));onChange();return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
 async function reviewJournalDraft(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  if(!request.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
@@ -1042,7 +1058,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:b?.action==="scheduled"?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const initialSecurity=await incidentCall(this.env,"status");const paused=incidentDenied(initialSecurity);if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","review-opportunity","executive-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env,()=>{if(initialSecurity)offerExecutiveReview(this.ctx,this.env,initialSecurity.revokedBefore||0,"conversation");}); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {

@@ -1,6 +1,7 @@
 import { metacognitiveCycle } from "./metacognitive-core.js";
 import { awarenessCycle, awarenessAlertEligible } from "./self-awareness.js";
-import {executiveCycle,executiveStatus} from "./autonomous-executive.js";
+import {executiveStatus} from "./autonomous-executive.js";
+import {eventExecutiveCycle} from "./event-executive.js";
 import { runConversation } from "./conversation-model.js";
 import { incidentCall, incidentDenied } from "./incident-control.js";
 // Owner-only Web Push transport. Keys and subscriptions live in a private Durable Object.
@@ -99,13 +100,16 @@ export class PushCenter {
    if(b.action==="scheduled"){
     let pushFailed=false;
     try{await this.run(b.now,b.reportCount,b.epoch)}catch(e){pushFailed=true;console.error("[ALFRED] Scheduled push review failed",e?.name||"Error")}
-    try{await executiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Executive review failed",e?.name||"Error")}
     try{
       const snapshot=await awarenessCycle(this.env,this.state.storage,Date.now(),b.epoch);
       if(snapshot){console.log("[ALFRED] Awareness review completed",snapshot.cycles,snapshot.system.diagnostics);await this.notifyAwareness(snapshot,b.epoch);}
     }catch(e){console.error("[ALFRED] Awareness review failed",e?.name||"Error")}
     try{await metacognitiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Metacognitive review failed",e?.name||"Error")}
     return pushFailed?json({error:"Scheduled push review failed"},503):json({ok:true})
+   }
+   if(b.action==="review-opportunity"&&app==="alfred"){
+    await eventExecutiveCycle(this.env,this.state.storage,{source:b.source,epoch:b.epoch});
+    return json({ok:true});
    }
    if(b.action==="executive-status"&&app==="alfred")return json(await executiveStatus(this.state.storage));
    if(!validApp(app))return json({error:"Invalid app"},400);
@@ -260,11 +264,16 @@ export function centerCall(env,body){
  if(!env.PUSH_CENTER)return Promise.resolve(json({error:"Notification service not configured"},503));
  return env.PUSH_CENTER.get(env.PUSH_CENTER.idFromName("owner")).fetch("https://push.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
 }
+// Private server-side activity hook; response latency and speech buffering are unchanged.
+export function offerExecutiveReview(ctx,env,epoch,source){
+ if(!ctx?.waitUntil||!Number.isSafeInteger(epoch)||epoch<0)return;
+ try{ctx.waitUntil(Promise.resolve().then(()=>centerCall(env,{action:"review-opportunity",app:"alfred",source,epoch})).catch(()=>null));}catch{}
+}
 export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:["scheduled","executive-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["scheduled","executive-status","review-opportunity"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

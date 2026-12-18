@@ -14,7 +14,7 @@ export function calendarPublic(path){
  if(path==="/calendar/icon.svg")return new Response(icon,{headers:{...headers,"Content-Type":"image/svg+xml"}});
  return null;
 }
-export async function calendarRoute(request,env,organizer){
+export async function calendarRoute(request,env,organizer,onChange=()=>{}){
  const url=new URL(request.url),path=url.pathname;
  if(path==="/calendar/"&&request.method==="GET")return Response.redirect(new URL("/calendar/index.html",url),302);
  if(path==="/calendar/index.html"&&request.method==="GET"){
@@ -30,7 +30,7 @@ export async function calendarRoute(request,env,organizer){
   if(!b||typeof b!=="object")return json({error:"Invalid request"},400);
   if(["list","add","complete"].includes(b.action)){
    if(b.action==="add"&&!validEntry(b.entry))return json({error:"Invalid entry"},400);
-   return organizer(new Request(request.url,{method:"POST",body:JSON.stringify(b)}),env);
+   return organizer(new Request(request.url,{method:"POST",body:JSON.stringify(b)}),env,onChange);
   }
   if(!["edit","remove"].includes(b.action)||typeof b.id!=="string"||!b.expected)return json({error:"Invalid action"},400);
   if(b.action==="edit"&&!validEntry(b.entry))return json({error:"Invalid entry"},400);
@@ -38,9 +38,9 @@ export async function calendarRoute(request,env,organizer){
   if(!Array.isArray(rows))return json({error:"Invalid organizer storage"},503);
   const old=rows.find(x=>x.id===b.id);if(!old)return json({error:"Entry no longer exists. Sync and retry."},404);
   if(["id","title","kind","date","time","done"].some(k=>old[k]!==b.expected[k]))return json({error:"Entry changed in Alfred. Sync and retry."},409);
-  if(b.action==="remove"){await env.MEMORY.put(KEY,JSON.stringify(rows.filter(x=>x.id!==b.id)));return json({ok:true});}
+  if(b.action==="remove"){await env.MEMORY.put(KEY,JSON.stringify(rows.filter(x=>x.id!==b.id)));onChange();return json({ok:true});}
   const {kind,title,date,time}=b.entry,entry={...old,kind,title:title.trim(),date,time};
-  await env.MEMORY.put(KEY,JSON.stringify(rows.map(x=>x.id===b.id?entry:x)));return json({entry});
+  await env.MEMORY.put(KEY,JSON.stringify(rows.map(x=>x.id===b.id?entry:x)));onChange();return json({entry});
  }catch{return json({error:"Calendar unavailable"},503);}
 }
 
