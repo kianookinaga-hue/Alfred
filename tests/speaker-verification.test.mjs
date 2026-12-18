@@ -56,6 +56,6 @@ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
 test("browser selects recognition automatically and cannot fall through to live socket after enrollment",()=>{
  assert.match(html,/speaker\.configured!==true&&localStorage\.getItem\("alfred-owner-enrolled"\)==="1"/);
  assert.match(html,/if\(!verifiedMode\)connect\(\)/);
- assert.match(html,/handleAlfredTranscript\(id,result\.text,true\)/);
+ assert.match(html,/handleAlfredTranscript\(id,result\.text,true,utterance\.context\)/);
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
 });

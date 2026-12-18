@@ -144,7 +144,7 @@ function createVerifiedUtteranceQueue({verify,onResult,onError=()=>{},onOverflow
         const utterance=pending.shift();
         try {
           const result=await verify(utterance);
-          if(isActive())onResult(result);
+          if(isActive())onResult(result,utterance);
         } catch(error) {
           if(isActive())onError(error);
         }
@@ -163,5 +163,50 @@ function createVerifiedUtteranceQueue({verify,onResult,onError=()=>{},onOverflow
       return true;
     },
     clear(){pending.length=0;}
+  };
+}
+
+// Volatile, device-local measurements. No transcript, audio, identity or
+// telemetry request is stored. A scheduled PCM buffer is not proof that the
+// phone speaker actually played it (e.g. Bluetooth routing or mute).
+function createAlfredVoiceMetrics(now=()=>performance.now(),limit=30){
+  const samples=[];
+  let active=null;
+  const round=n=>Math.round(n);
+  const percentile=(values,p)=>{
+    if(!values.length)return null;
+    const sorted=[...values].sort((a,b)=>a-b);
+    return sorted[Math.ceil(sorted.length*p)-1];
+  };
+  function snapshot(){
+    const reply=samples.map(s=>s.reply);
+    const verification=samples.map(s=>s.verification).filter(Number.isFinite);
+    return {samples:reply.length,firstScheduledAudioMs:{median:percentile(reply,.5),p95:percentile(reply,.95)},
+      detectedEndToTranscriptMs:{samples:verification.length,median:percentile(verification,.5)}};
+  }
+  return {
+    start(endedAt){
+      const started=now();
+      active={started,verification:Number.isFinite(endedAt)&&endedAt<=started?round(started-endedAt):null,recorded:false};
+      return active;
+    },
+    current:()=>active,
+    firstAudio(turn){
+      if(!turn||turn!==active||turn.recorded)return;
+      turn.recorded=true;
+      samples.push({reply:round(Math.max(0,now()-turn.started)),verification:turn.verification});
+      if(samples.length>limit)samples.shift();
+    },
+    finish(turn){if(turn===active)active=null;},
+    snapshot,
+    describe(){
+      const data=snapshot();
+      if(!data.samples)return "I haven't measured a completed voice response in this session yet. Ask me a few questions first.";
+      const seconds=(data.firstScheduledAudioMs.median/1000).toFixed(1);
+      const verification=data.detectedEndToTranscriptMs.median;
+      return "Across my last "+data.samples+" measured "+(data.samples===1?"reply":"replies")+", I typically schedule my first audio "+seconds+" seconds after accepting your transcript."+
+        (verification===null?"":" Owner verification and transcription took about "+(verification/1000).toFixed(1)+" seconds after detecting the end of speech.")+
+        " These are local timings, not an audible playback test.";
+    }
   };
 }

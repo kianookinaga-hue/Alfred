@@ -666,7 +666,7 @@ style="display:none">
 
 <script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=6"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=7"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -683,6 +683,7 @@ let stopDeviceSpeech;
 
 function cancelClone() {
   cloneEpoch++;
+  voiceMetrics.finish(voiceMetrics.current());
   elevenRequest?.abort();
   fastSpeechQueue.cancel();
   speaking=false;
@@ -816,6 +817,8 @@ function resumeVoiceAudio(){
 document.addEventListener("visibilitychange",resumeVoiceAudio);
 window.addEventListener("pageshow",resumeVoiceAudio);
 document.addEventListener("pointerdown",resumeVoiceAudio);
+const voiceMetrics = createAlfredVoiceMetrics();
+window.alfredVoiceDiagnostics = () => voiceMetrics.snapshot();
 const fastSpeechQueue = new AlfredSpeechQueue({
   prepare:prepareElevenSpeech,
   play:async(response,signal)=>{
@@ -824,7 +827,8 @@ const fastSpeechQueue = new AlfredSpeechQueue({
     const epoch=cloneEpoch;
     speaking=true;
     try {
-      const played=await playStreamingSpeech(response,epoch,()=>{voiceStatus.textContent="Speaking with ElevenLabs";});
+      const measurement=voiceMetrics.current();
+      const played=await playStreamingSpeech(response,epoch,()=>{voiceMetrics.firstAudio(measurement);voiceStatus.textContent="Speaking with ElevenLabs";});
       if(played)voiceStatus.textContent="ElevenLabs voice ready";
       return played;
     } finally {if(epoch===cloneEpoch)speaking=false;}
@@ -935,7 +939,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
     history: []
   };
 
-  let busy = false;
+  let busy = null;
 
   try {
 
@@ -1369,13 +1373,12 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
     }
 
-    if (busy) {
-
-      return "One moment, sir.";
-
-    }
-
-    busy = true;
+    if (signal?.aborted) throw signal.reason || new DOMException("Turn canceled","AbortError");
+    // A canceled voice turn must not obstruct a new, authenticated request.
+    // The old request can still be unwinding when the new one begins.
+    if (busy && !busy.signal?.aborted) return "One moment, sir.";
+    const request = {signal};
+    busy = request;
 
     try {
 
@@ -1402,6 +1405,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
       const reply =
         await requestIntelligence(message,streamReply,signal,onProgress);
 
+      if (signal?.aborted || busy !== request) throw signal?.reason || new DOMException("Turn replaced","AbortError");
       addHistory("user", message);
 
       addHistory("assistant", reply);
@@ -1410,6 +1414,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
     } catch(error) {
 
+      if (signal?.aborted || busy !== request) throw error;
       console.error(
 
         "ALFRED INTELLIGENCE ERROR",
@@ -1430,7 +1435,7 @@ let speaking=false;function prewarmVoice(){if(useElevenLabs()){voiceStatus.textC
 
     } finally {
 
-      busy = false;
+      if (busy === request) busy = null;
 
     }
 
@@ -1621,9 +1626,9 @@ async function startBarge() {
 
     const verifiedQueue=createVerifiedUtteranceQueue({
       isActive:()=>active&&id===session&&!speakerAbort.signal.aborted,
-      verify:utterance=>ownerSpeakerRequest("turn",speakerKey,wav(utterance,context.sampleRate),speakerAbort.signal),
-      onResult:result=>{
-        if(result.matched===true&&typeof result.text==="string"&&result.text.trim()){notice("Heard: "+result.text.trim().slice(-240));handleAlfredTranscript(id,result.text,true);}
+      verify:utterance=>ownerSpeakerRequest("turn",speakerKey,wav(utterance.frames,context.sampleRate),speakerAbort.signal),
+      onResult:(result,utterance)=>{
+        if(result.matched===true&&typeof result.text==="string"&&result.text.trim()){notice("Heard: "+result.text.trim().slice(-240));handleAlfredTranscript(id,result.text,true,utterance.context);}
       },
       onError:error=>notice(error.message),
       onOverflow:()=>notice("Voice verification is busy. Please repeat the last sentence.")
@@ -1651,7 +1656,15 @@ async function startBarge() {
         }
         const utterance=detector.push(frame.slice());
         if(!utterance)return;
-        verifiedQueue.push(utterance);
+        // Keep the playback context from capture, not from when remote
+        // speaker verification and transcription eventually return.
+        const endedAt=performance.now();
+        const protectedAtCapture=processing||speaking||fastSpeechQueue.running||endedAt-lastPlaybackFrame<350;
+        verifiedQueue.push({frames:utterance,context:{
+          endedAt,
+          playback:protectedAtCapture||endedAt-lastPlaybackFrame<1200,
+          spoken:protectedAtCapture||endedAt-lastPlaybackFrame<1200?[latestSpeech,...fastSpeechQueue.items.map(item=>item.text)]:[]
+        }});
         return;
       }
       if (liveReady) {
@@ -1773,9 +1786,10 @@ let voiceFocusMode=false;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
  const now=performance.now();
- const recentPlayback=now-lastPlaybackFrame<1200;
+ const captured=arguments[3];
+ const recentPlayback=now-lastPlaybackFrame<1200||captured?.playback===true;
  const protectedPlayback=processing || speaking || fastSpeechQueue.running || now-lastPlaybackFrame<350;
- const spoken=[latestSpeech,...fastSpeechQueue.items.map(item=>item.text)];
+ const spoken=[latestSpeech,...fastSpeechQueue.items.map(item=>item.text),...(captured?.spoken||[])];
  const focus=classifyAlfredFocus(text,{focused:voiceFocusMode,spoken:(protectedPlayback||recentPlayback)?spoken:[]});
  if(focus.action==="ignore")return;
  if(focus.action==="focus-on"||focus.action==="focus-off"){
@@ -1800,12 +1814,13 @@ function handleAlfredTranscript(id,text) {
  }
  if(holding){holding=false;heldSpeech="";}
  if(processing||speaking||fastSpeechQueue.running){turn++;transcriptionAbort?.abort();cancelClone();processing=false;}
- submitVoiceTurn(id,async()=>decision.text);
+ submitVoiceTurn(id,async()=>decision.text,captured?.endedAt);
 }
-async function submitVoiceTurn(id, readTranscript) {
+async function submitVoiceTurn(id, readTranscript, endedAt) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
+  const measurement = voiceMetrics.start(endedAt);
   const controller = new AbortController();
   transcriptionAbort = controller;
   const timeout = setTimeout(() => controller.abort(), 75000);
@@ -1821,7 +1836,8 @@ async function submitVoiceTurn(id, readTranscript) {
     latestSpeech="";
     notice("Heard: " + heard);
 
-    const direct=batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
+    const diagnostics=/^(?:(?:hey )?alfred[, ]+)?(?:voice diagnostics|how fast are you responding)[?.! ]*$/i.test(heard);
+    const direct=diagnostics?voiceMetrics.describe():batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
     if(!isCurrent())return;
     const early=new AlfredEarlySpeech((text,previous)=>{
       if(!isCurrent()||controller.signal.aborted)return false;
@@ -1843,6 +1859,7 @@ async function submitVoiceTurn(id, readTranscript) {
     if (isCurrent()) {cancelClone();notice(error.message);}
   } finally {
     clearTimeout(timeout);
+    voiceMetrics.finish(measurement);
     if (transcriptionAbort === controller) transcriptionAbort = null;
     if (isCurrent()) {
       captureAfter = performance.now() + 120;
