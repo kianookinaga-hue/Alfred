@@ -5,4 +5,16 @@ import {to16k,wordError,hasSpeech} from "../whisper-local.js";
 test("48k PCM resamples to 16k with averaging",()=>{const a=to16k(new Float32Array([1,0,-1,0.3,0.3,0.3]),48000);assert.equal(a.length,2);assert.equal(a[0],0);assert.ok(Math.abs(a[1]-0.3)<1e-6);});
 test("empty and unsupported audio handling",()=>{assert.equal(to16k(new Float32Array(),44100).length,0);assert.throws(()=>to16k(new Float32Array(1),8000));assert.equal(hasSpeech(new Float32Array(160)),false);assert.equal(hasSpeech(new Float32Array(160).fill(0.04)),true);});
 test("word error counts substitutions, omissions and insertions",()=>{assert.equal(wordError("Alfred, read it.","alfred read it"),0);assert.equal(wordError("Alfred read it","outside read it"),1/3);assert.equal(wordError("a b","a"),0.5);assert.equal(wordError("a","a b"),1);assert.equal(wordError("","a"),null);});
-test("trial uses a local worker and no command submission",()=>{const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");const ui=read("whisper-trial.js"),worker=read("whisper-trial-worker.js");assert.match(ui,/audio.buffer/);assert.doesNotMatch(ui,/fetch\(|\/api\//);assert.match(worker,/automatic-speech-recognition/);assert.match(worker,/device:"wasm"/);assert.doesNotMatch(worker,/ElevenLabs|\/api\//);});
+test("trial uses a local worker and no command submission",()=>{
+ const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
+ const ui=read("whisper-trial.js"),core=read("listening-core.js"),worker=read("whisper-trial-worker.js");
+ assert.match(core,/audio.buffer/);
+ assert.doesNotMatch(ui+core,/fetch\(|\/api\//);
+ assert.match(worker,/automatic-speech-recognition/);
+ assert.match(worker,/device:"wasm"/);
+ assert.match(worker,/Xenova\/whisper-tiny.en/);
+ assert.match(worker,/Xenova\/whisper-base.en/);
+ assert.doesNotMatch(worker,/ElevenLabs|\/api\//);
+ assert.match(ui,/visibilitychange/);
+ assert.match(ui,/stream\?\.getTracks\(\).*stop/);
+});
