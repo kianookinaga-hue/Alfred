@@ -155,3 +155,10 @@ test("BatCalendar handles simple schedule reads directly without Gemini",async()
  const result=await r.json();assert.equal(result.handled,true);assert.match(result.reply,/Calendar check/);assert.equal(calls,0);
  }finally{globalThis.fetch=original}
 });
+
+test("foreground Whisper route requires bearer authorization and same origin",async()=>{
+ const req=(headers)=>new Request("https://test.invalid/api/voice-transcribe",{method:"POST",headers,body:new Uint8Array(32044)});
+ const env={DIAGNOSTIC_KEY:"local-test"};
+ assert.equal((await worker.fetch(req({Origin:"https://test.invalid","Content-Type":"audio/wav"}),env)).status,401);
+ assert.equal((await worker.fetch(req({Origin:"https://other.invalid",Authorization:"Bearer local-test","Content-Type":"audio/wav"}),env)).status,403);
+});

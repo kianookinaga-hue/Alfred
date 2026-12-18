@@ -176,3 +176,10 @@ test("late exact echoes are rejected but a natural follow-up remains allowed",()
  assert.equal(context.classifyAlfredTurn("An existing reply from Alfred.",options).action,"ignore");
  assert.equal(context.classifyAlfredTurn("What about tomorrow?",options).action,"submit");
 });
+test("a delayed Whisper transcript cannot treat captured playback as a new utterance",()=>{
+ const calls=setup();
+ context.speaking=false;context.processing=false;context.fastSpeechQueue.running=false;
+ context.fastSpeechQueue.items=[];context.latestSpeech="";context.lastPlaybackFrame=-Infinity;
+ context.handleAlfredTranscript(1,"An existing reply from Alfred.",false,{protectedPlayback:true,spoken:["An existing reply from Alfred."]});
+ assert.deepEqual(calls,[]);
+});

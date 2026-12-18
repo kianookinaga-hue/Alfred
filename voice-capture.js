@@ -56,7 +56,7 @@ function createUtteranceDetector(sampleRate) {
       let energy = 0;
       for (const value of frame) energy += value * value;
       const level = Math.sqrt(energy / frame.length);
-      const loud = level > Math.max(0.014, Math.min(0.045, noiseFloor * 2.7));
+      const loud = level > Math.max(0.010, Math.min(0.045, noiseFloor * 2.7));
 
       if (!frames.length) {
         if (!loud) noiseFloor = 0.93 * noiseFloor + 0.07 * level;
@@ -163,5 +163,43 @@ function createVerifiedUtteranceQueue({verify,onResult,onError=()=>{},onOverflow
       return true;
     },
     clear(){pending.length=0;}
+  };
+}
+
+// Resample by averaging input sample ranges, rather than dropping samples.
+function encodeUtteranceWav(parts, rate) {
+  const count=parts.reduce((n,p)=>n+p.length,0), len=Math.floor(count*16000/rate);
+  const all=new Float32Array(count);let at=0;
+  for(const p of parts){all.set(p,at);at+=p.length;}
+  const b=new ArrayBuffer(44+len*2),v=new DataView(b);
+  const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  str(0,"RIFF");v.setUint32(4,36+len*2,true);str(8,"WAVE");str(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  str(36,"data");v.setUint32(40,len*2,true);
+  for(let i=0;i<len;i++){
+    const start=Math.floor(i*rate/16000),end=Math.max(start+1,Math.floor((i+1)*rate/16000));
+    let sum=0;for(let j=start;j<Math.min(end,count);j++)sum+=all[j];
+    const x=Math.max(-1,Math.min(1,sum/Math.max(1,Math.min(end,count)-start)));
+    v.setInt16(44+i*2,x*(x<0?32768:32767),true);
+  }
+  return b;
+}
+async function conversationTranscriptionRequest(key,audio,signal){
+  const response=await fetch("/api/voice-transcribe",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"audio/wav"},body:audio,signal,cache:"no-store"});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||"Transcription failed.");
+  return result;
+}
+
+// Explicit mute persists; automatic suspension does not change that preference.
+function createHandsfreeLifecycle({canStart,isActive,isPaused,setPaused,start,stop}){
+  return {
+    resume(){if(canStart()&&!isActive()&&!isPaused())start(false);},
+    suspend(){if(isActive())stop();},
+    toggle(){
+      if(isActive()){setPaused(true);stop();return;}
+      setPaused(false);if(canStart(true))start(true);
+    }
   };
 }

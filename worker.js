@@ -8,6 +8,7 @@ import { calendarPublic, calendarRoute, calendarVoice } from "./calendar-app.js"
 import {honoluluRequest,honoluluReadIntent,readHonolulu} from "./honolulu-archive.js";
 import { speakerRequest } from "./speaker-verification.js";
 import { dedicatedRequested } from "./dedicated-model.js";
+import {transcribeConversation} from "./conversation-transcription.js";
 import {transcribeRecording} from "./recording-transcription.js";
 import { containmentPage } from "./vengeance-screen.js";
 import { noteReadIntent, readSavedNotes } from "./note-access.js";
@@ -223,6 +224,7 @@ export default {
           return json({hint:await readLiveHint(env)});
         }
         if (url.pathname.startsWith("/api/speaker/")) return speakerRequest(request,env);
+        if (url.pathname === "/api/voice-transcribe") return transcribeConversation(request,env);
         if (url.pathname === "/api/transcribe") return transcribeRecording(request,env);
         if(url.pathname === "/api/organizer") return organizer(request,env,()=>offerReview("calendar"));
         if(url.pathname === "/api/intent"){const response=await resolveIntent(request,env);if(response.ok)offerReview("conversation");return response;}
