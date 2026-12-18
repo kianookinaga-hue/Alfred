@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {transcribeConversation} from "../conversation-transcription.js";
 
 const source=await readFile(new URL("../voice-capture.js",import.meta.url),"utf8");
-const {encodeUtteranceWav,createHandsfreeLifecycle}=new Function(source+"\nreturn {encodeUtteranceWav,createHandsfreeLifecycle}")();
+const {encodeUtteranceWav,createHandsfreeLifecycle,createUtteranceDetector}=new Function(source+"\nreturn {encodeUtteranceWav,createHandsfreeLifecycle,createUtteranceDetector}")();
 const clip=(amplitude=.04,rate=48000)=>encodeUtteranceWav([new Float32Array(rate).fill(amplitude)],rate);
 const req=(body=clip(),headers={},method="POST")=>new Request("https://alfred.example/api/voice-transcribe",{
  method,headers:{Origin:"https://alfred.example","Content-Type":"audio/wav",...headers},...(method==="POST"?{body}:{})});
@@ -28,10 +28,13 @@ test("Cloudflare-hosted Whisper receives only bounded audio and contextual terms
    assert.equal(options.vad_filter,true);
    assert.match(options.initial_prompt,/Alfred, Batcomputer/);
    assert.equal(Buffer.from(options.audio,"base64").length,32044);
-   assert.equal(Object.keys(options).sort().join(","),"audio,initial_prompt,language,task,vad_filter");
+   assert.equal(options.beam_size,3);
+   assert.equal(options.condition_on_previous_text,false);
+   assert.equal(Object.keys(options).sort().join(","),"audio,beam_size,condition_on_previous_text,initial_prompt,language,task,vad_filter");
    return {text:"Alfred, take a note: charge the Batphone.",segments:[{text:"Alfred, take a note: charge the Batphone.",no_speech_prob:.03,avg_logprob:-.2}]};
  }));
  assert.equal(calls,1);
+ assert.match(response.headers.get("Server-Timing"),/^whisper;dur=\d+$/);
  assert.deepEqual(await response.json(),{text:"Alfred, take a note: charge the Batphone."});
 });
 test("silence, malformed audio, oversized clips, foreign origins, and speaker bypass are rejected locally",async()=>{
@@ -67,4 +70,40 @@ test("hands-free starts automatically, suspends in background, resumes online, r
  controller.resume();assert.equal(active,false);
  controller.toggle();assert.equal(paused,false);assert.equal(active,true);
  assert.deepEqual(events,["auto","stop","auto","stop","auto","stop","manual"]);
+});
+
+
+test("clear, short speech uses a faster two-beam decode without a second VAD; ambiguous and long clips retain VAD",async()=>{
+ const create=(duration,quietSeconds)=>{
+  const frames=new Float32Array(16000*duration);
+  for(let i=0;i<frames.length;i++)frames[i]=(i<quietSeconds*16000||i>(duration-.18)*16000)?0:.07*Math.sin(i*.1);
+  return encodeUtteranceWav([frames],16000);
+ };
+ for(const [audio,fast] of [[create(2,.3),true],[clip(.04),false],[create(10,.5),false]]){
+  const result=await transcribeConversation(req(audio),fakeEnv(async(_,options)=>{
+   assert.equal(options.vad_filter,!fast);
+   assert.equal(options.beam_size,fast?2:3);
+   return {text:"Hello Alfred",segments:[{text:"Hello Alfred",no_speech_prob:0,avg_logprob:-.2}]};
+  }));
+  assert.equal(result.status,200);
+ }
+});
+test("fast end detection saves time for brief replies but keeps a normal mid-sentence pause and preserves verified timing",()=>{
+ const frame=v=>new Float32Array(160).fill(v);
+ const tail=fast=>{
+  const detector=createUtteranceDetector(16000,{fast});
+  for(let i=0;i<30;i++)detector.push(frame(.001));
+  for(let i=0;i<23;i++)detector.push(frame(.06));
+  for(let n=1;n<=100;n++)if(detector.push(frame(.001)))return n;
+  throw Error("never finalized");
+ };
+ assert.ok(tail(true)<=50);
+ assert.ok(tail(false)>=70);
+ const detector=createUtteranceDetector(16000,{fast:true});
+ for(let i=0;i<45;i++)detector.push(frame(.06));
+ for(let i=0;i<55;i++)assert.equal(detector.push(frame(.001)),null);
+ for(let i=0;i<40;i++)assert.equal(detector.push(frame(.06)),null);
+ let result;
+ for(let i=0;i<75&&!result;i++)result=detector.push(frame(.001));
+ assert.ok(result,"combined sentence should finalize");
 });

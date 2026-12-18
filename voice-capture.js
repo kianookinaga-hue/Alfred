@@ -34,7 +34,7 @@ function createMicEncoder(sampleRate, send) {
   };
 }
 
-function createUtteranceDetector(sampleRate) {
+function createUtteranceDetector(sampleRate,{fast=false}={}) {
   let prefix = [];
   let frames = [];
   let voiced = 0;
@@ -79,8 +79,10 @@ function createUtteranceDetector(sampleRate) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.85 : 0.70) && elapsed < 20) return null;
-      const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
+      // Keep natural mid-sentence pauses, but detect a brief answer sooner.
+      const endPause=fast?(voiced>1.3?0.72:voiced<0.28?0.48:0.62):(voiced>1.3?0.85:0.70);
+      if (quiet < endPause && elapsed < 20) return null;
+      const excessSilence = Math.floor(Math.max(0, quiet - (fast?0.16:0.25)) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
       reset();
       return utterance;

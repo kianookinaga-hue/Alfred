@@ -666,7 +666,7 @@ style="display:none">
 
 <script src="speech-queue.js?v=5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=7"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1532,7 +1532,7 @@ async function startBarge() {
     if(enrolling&&!window.confirm("Set up automatic voice recognition? In a quiet room, Alfred will collect 12 seconds of your speech for a private voice profile on your own speaker server. Raw audio is not retained by that server. Future matched speech is sent to ElevenLabs for transcription. Continue?")){handsfreeBlocked=true;stop();notice("Voice enrollment canceled. Tap the microphone to set up later.");return;}
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
-    const detector=createUtteranceDetector(context.sampleRate);
+    const detector=createUtteranceDetector(context.sampleRate,{fast:!verifiedMode});
     let captureMetadata={protectedPlayback:false,spoken:[]};
     const queue=createVerifiedUtteranceQueue({
       maxPending:2,
