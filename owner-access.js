@@ -81,6 +81,11 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
    if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
    return response(null,303,{"Location":"/unlock","Set-Cookie":name+"=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
  }
+ // The notification UI authenticates with an owner session, not a bearer token.
+ // Only a verified, unexpired and non-revoked session bypasses the rejected-
+ // credential limiter here. Notification actions remain subject to their own
+ // origin checks, device limits and send-test cooldowns in the Worker.
+ if(path==="/api/notifications"&&await ownerSession(request,env,Date.now(),revokedBefore,version))return null;
  const websocket=path==="/api/live-transcribe"||path==="/api/speech-bridge";
  if(path.startsWith("/api/")&&!websocket){
    if(version&&!await ownerSession(request,env,Date.now(),revokedBefore,version))return response("Owner sign-in required",401);
@@ -97,3 +102,4 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
 }
 
 function loginContainment(request,until){return containmentPage(request,{locked:true,lockedUntil:until,loginOnly:true})||response("Temporary login containment. Try again shortly.",429,{"Retry-After":String(Math.max(1,Math.ceil((until-Date.now())/1000)))});}
+
