@@ -1,0 +1,84 @@
+{
+  "scope": "original randomly initialized small offline research models; synthetic datasets; no pretrained inference or production replacement",
+  "models": {
+    "language": {
+      "architecture": "8-token autoregressive neural language model",
+      "parameters": 18545,
+      "training_pairs": 252,
+      "heldout_pairs": 58,
+      "initial_perplexity": 138.356,
+      "heldout_perplexity": 1.492,
+      "samples": {
+        "good morning": "good morning. i am ready to help.",
+        "please help me with the calendar": "i can review the calendar when you ask.",
+        "would you help with the journal": "i can help organize your notes.",
+        "are you certain": "i should not claim certainty without evidence."
+      },
+      "training_seconds": 1.1
+    },
+    "hearing": {
+      "architecture": "neural keyword acoustic classifier",
+      "parameters": 28554,
+      "train_clips": 1176,
+      "heldout_clips": 210,
+      "heldout_voice": "slt",
+      "heldout_accuracy": 0.7143,
+      "per_label_accuracy": {
+        "alfred": 0.6,
+        "stop": 1.0,
+        "wait": 0.8,
+        "continue": 1.0,
+        "yes": 0.55,
+        "no": 0.6,
+        "calendar": 0.95,
+        "notes": 0.05,
+        "unknown": 0.633,
+        "silence": 1.0
+      },
+      "training_seconds": 10.38
+    },
+    "voice": {
+      "architecture": "neural phoneme acoustic parameter predictor plus original DSP vocoder",
+      "parameters": 1191,
+      "train_examples": 1215,
+      "heldout_examples": 324,
+      "initial_scaled_mse": 0.337312,
+      "heldout_scaled_mse": 0.000216,
+      "mean_formant_error_hz": 21.21,
+      "mean_duration_error_ms": 2.78,
+      "training_seconds": 0.42
+    },
+    "learning": {
+      "architecture": "neural review-priority scorer with validated supervised updates",
+      "parameters": 146,
+      "initial_train_examples": 1200,
+      "feedback_examples": 800,
+      "independent_validation_examples": 350,
+      "anchor_examples": 350,
+      "accepted": true,
+      "validation_before": {
+        "loss": 0.532123327255249,
+        "accuracy": 0.8257142857142857
+      },
+      "validation_candidate": {
+        "loss": 0.18913598358631134,
+        "accuracy": 0.9114285714285715
+      },
+      "anchor_before": {
+        "loss": 0.08159255236387253,
+        "accuracy": 0.9857142857142858
+      },
+      "anchor_candidate": {
+        "loss": 0.1570635288953781,
+        "accuracy": 0.9285714285714286
+      },
+      "training_seconds": 0.31
+    }
+  },
+  "voice_sample": {
+    "seconds": 2.63,
+    "peak": 0.4551,
+    "words": 5,
+    "note": "experimental synthetic voice; intelligibility not independently validated"
+  }
+}
