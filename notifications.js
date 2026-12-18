@@ -1,4 +1,5 @@
 import { metacognitiveCycle } from "./metacognitive-core.js";
+import {advanceRuntime,runtimeStatus,cleanRuntimeEvent} from "./persistent-runtime.js";
 import { awarenessCycle, awarenessAlertEligible } from "./self-awareness.js";
 import {executiveCycle,executiveStatus} from "./autonomous-executive.js";
 import { runConversation } from "./conversation-model.js";
@@ -96,6 +97,19 @@ export class PushCenter {
   try{
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
    const b=await request.json(),app=b.app;
+   if(b.action==="runtime-event"&&app==="alfred"){
+    const event=cleanRuntimeEvent(b.event);
+    if(!event)return json({error:"Invalid runtime event"},400);
+    const r=await advanceRuntime(this.env,this.state.storage,event,b.epoch);
+    if(!r)return json({error:"Runtime event not confirmed"},503);
+    if(r.researchCompleted)await this.notifyRuntimeResult(r.view,r.researchCompleted,b.epoch).catch(()=>false);
+    return json({ok:true,view:r.view,duplicate:r.duplicate===true});
+   }
+   if(b.action==="runtime-status"&&app==="alfred"){
+    const sec=await this.checkinSecurity();
+    if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(b.epoch||0))return json({error:"Runtime access unavailable"},403);
+    return json({view:await runtimeStatus(this.state.storage)});
+   }
    if(b.action==="scheduled"){
     let pushFailed=false;
     try{await this.run(b.now,b.reportCount,b.epoch)}catch(e){pushFailed=true;console.error("[ALFRED] Scheduled push review failed",e?.name||"Error")}
@@ -105,6 +119,11 @@ export class PushCenter {
       if(snapshot){console.log("[ALFRED] Awareness review completed",snapshot.cycles,snapshot.system.diagnostics);await this.notifyAwareness(snapshot,b.epoch);}
     }catch(e){console.error("[ALFRED] Awareness review failed",e?.name||"Error")}
     try{await metacognitiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Metacognitive review failed",e?.name||"Error")}
+    try{
+      const r=await advanceRuntime(this.env,this.state.storage,{kind:"observe",id:"scan:"+Math.floor(Date.now()/900000)},b.epoch);
+      const latest=r?.researchCompleted||r?.view?.research?.reports?.[0]?.id;
+      if(latest)await this.notifyRuntimeResult(r.view,latest,b.epoch);
+    }catch(e){console.error("[ALFRED] Unified runtime review failed",e?.name||"Error")}
     return pushFailed?json({error:"Scheduled push review failed"},503):json({ok:true})
    }
    if(b.action==="executive-status"&&app==="alfred")return json(await executiveStatus(this.state.storage));
@@ -174,6 +193,23 @@ export class PushCenter {
   });
   if(!target||!(await store.get(target[0]))||(await store.get("checkins-enabled"))===false)return false;
   return this.deliver(target[0],target[1],"awareness-review","Repeated system diagnostics need attention. Open Alfred to review.");
+ }
+ async notifyRuntimeResult(view,id,epoch,now=Date.now()){
+  const store=this.state.storage,report=view?.research?.reports?.find(r=>r.id===id);
+  if(!report||now-report.at<0||now-report.at>1800000||view.voice?.announced?.includes("runtime:"+String(id).slice(0,88))||Math.max(view.voice?.lastAt||0,view.voice?.lastSession||0)>now-180000)return false;
+  const sec=await this.checkinSecurity();if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(epoch||0))return false;
+  const target=await store.transaction(async tx=>{
+   if((await tx.get("checkins-enabled"))===false)return null;
+   const prior=await tx.get("runtime:last-alert");
+   if(prior&&(prior.id===id||now-prior.at<86400000))return null;
+   const subs=await tx.list({prefix:"sub:",limit:12});
+   const row=[...subs].filter(([,x])=>x.app==="alfred"&&x.epoch===(epoch||0)).sort((a,b)=>(b[1].enabledAt||0)-(a[1].enabledAt||0))[0];
+   if(!row)return null;
+   await tx.put("runtime:last-alert",{id,at:now});return row;
+  });
+  if(!target||!(await store.get(target[0]))||(await store.get("checkins-enabled"))===false)return false;
+  const active=await this.checkinSecurity();if(!active||incidentDenied(active)||(active.revokedBefore||0)!==(epoch||0))return false;
+  return this.deliver(target[0],target[1],"runtime-research","I've gathered public research references. Open Alfred to review them.");
  }
  async run(now,reportCount,epoch){
   const rows=await this.env.MEMORY.get("alfred-organizer-v1","json");
@@ -264,7 +300,7 @@ export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:["scheduled","executive-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["scheduled","executive-status","runtime-event","runtime-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

@@ -1507,14 +1507,22 @@ async function voiceInitiativeRequest(path,signal,body){
   if(!r.ok)throw Error("Awareness unavailable");
   return r.json();
 }
-async function speakInitiative(id,text){
+function reportRuntimeEvent(kind,data={}){
+  // A receipt is sent only after the app has completed playback. Never send raw
+  // microphone audio or block a new conversational turn on background work.
+  try{
+    const body=JSON.stringify({kind,id:crypto.randomUUID(),...data});
+    void fetch("/api/runtime-event",{method:"POST",headers:{Authorization:"Bearer "+getAccessKey(),"Content-Type":"application/json"},body,keepalive:true,signal:AbortSignal.timeout(30000)}).then(r=>{if(!r.ok)console.warn("Runtime receipt was not confirmed.");}).catch(()=>{});
+  }catch{}
+}
+async function speakInitiative(id,text,source){
   if(!active||id!==session||document.hidden||holding||voiceFocusMode||processing||speaking||fastSpeechQueue.running)return false;
   const currentTurn=++turn;
   processing=true;el("waveform").classList.add("speaking");
   notice(text);
   try{
     const played=await speak(text);
-    if(played&&active&&id===session&&turn===currentTurn){brain.recordInitiative(text);notice("Listening…");return true;}
+    if(played&&active&&id===session&&turn===currentTurn){brain.recordInitiative(text);reportRuntimeEvent("initiative",{assistant:text,source});notice("Listening…");return true;}
     return false;
   }finally{
     if(active&&id===session&&turn===currentTurn){processing=false;el("waveform").classList.remove("speaking");}
@@ -1651,7 +1659,7 @@ async function startBarge() {
     duplex.start();
     const initiative=createVoiceInitiative({
       ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&(verifiedMode||localMode||liveReady)&&context.state==="running"&&!holding&&!voiceFocusMode&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
-      speak:text=>speakInitiative(id,text),
+      speak:(text,source)=>speakInitiative(id,text,source),
       greet:()=>brain.greeting(),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
       decideFollowup:async(history,signal)=>(await voiceInitiativeRequest("/api/voice-followup",signal,{history})).text,
@@ -1660,8 +1668,12 @@ async function startBarge() {
     });
     voiceInitiative=initiative;
     speakerAbort.signal.addEventListener("abort",()=>{duplex.stop();initiative.stop();if(voiceInitiative===initiative)voiceInitiative=null;},{once:true});
+    let runtimeSessionReported=false;
     function startInitiative(){
-      if(micGraphReady&&!enrolling&&(verifiedMode||localMode||liveReady)&&active&&id===session)initiative.start();
+      if(micGraphReady&&!enrolling&&(verifiedMode||localMode||liveReady)&&active&&id===session){
+        initiative.start();
+        if(!runtimeSessionReported){runtimeSessionReported=true;reportRuntimeEvent("session");}
+      }
     }
     let reconnects = 0;
     let socket;
@@ -1857,6 +1869,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
+  const beganAt=performance.now();
   const controller = new AbortController();
   transcriptionAbort = controller;
   const cancelReply=()=>controller.abort(replySignal.reason);
@@ -1897,6 +1910,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     el("waveform").classList.add("speaking");
     const played = await early.finish(reply);
     if (played && isCurrent()){
+      reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       voiceInitiative?.replied(brain.getHistory());
       voiceInitiative?.refresh();
     }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");

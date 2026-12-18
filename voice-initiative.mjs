@@ -23,9 +23,9 @@ export function createVoiceInitiative({
  function cancelDecision(){
   revision++;pending=null;decisionAbort?.abort();decisionAbort=null;
  }
- async function say(text){
+ async function say(text,source){
   lastSpoke=now();
-  try{return await speak(text)===true;}catch{return false;}
+  try{return await speak(text,source)===true;}catch{return false;}
   finally{lastSpoke=now();}
  }
  async function step(){
@@ -45,13 +45,13 @@ export function createVoiceInitiative({
     if(event)remember(event.id);
     const prefix=greet();
     const text=event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
-    await say(text);
+    await say(text,event?.id);
     return;
    }
    if(nextEvent){
     remember(nextEvent.id);
     // One genuine event, then leave room for the owner to respond.
-    await say(nextEvent.text);
+    await say(nextEvent.text,nextEvent.id);
     return;
    }
    if(pending){

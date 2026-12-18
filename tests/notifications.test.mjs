@@ -111,3 +111,16 @@ test("Batcomputer daily diagnostics reflect fresh check result and deduplicate",
  const notices=calls.filter(c=>c[2]==="daily-diagnostics");
  assert.equal(notices.length,1);assert.match(notices[0][3],/review the results/);
 });
+
+test("runtime notifications are based on a completed research receipt, respect active voice and opt-out, and never repeat",async()=>{
+ const now=Date.parse("2026-12-18T13:00:00-10:00"),{center,store,calls}=mockCenter(now);
+ await store.put("sub:alfred:one",{app:"alfred",epoch:2});
+ const view={research:{reports:[{id:"public-result",at:now-1000}]},voice:{lastAt:now-600000,announced:[]}};
+ assert.equal(await center.notifyRuntimeResult({...view,voice:{lastAt:now-1000}},"public-result",2,now),false);
+ assert.equal(await center.notifyRuntimeResult({...view,voice:{announced:["runtime:public-result"]}},"public-result",2,now),false);
+ await store.put("checkins-enabled",false);assert.equal(await center.notifyRuntimeResult(view,"public-result",2,now),false);
+ await store.put("checkins-enabled",true);
+ assert.equal(await center.notifyRuntimeResult(view,"public-result",2,now),true);
+ assert.equal(await center.notifyRuntimeResult(view,"public-result",2,now),false);
+ assert.equal(calls.length,1);assert.match(calls[0][3],/public research references/);
+});
