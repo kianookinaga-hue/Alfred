@@ -75,3 +75,39 @@ test("calendar and report notifications still take priority",async()=>{
  const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store}=mockCenter(now);await store.put("sub:alfred:one",{app:"alfred",epoch:2});let casual=0;center.checkin=async()=>{casual++};
  await center.run(now,1,2);assert.equal(casual,0);center.env.MEMORY.get=async()=>[{id:"event",date:"2026-12-17",time:"10:30"}];await center.run(now,0,2);assert.equal(casual,0);center.env.MEMORY.get=async()=>[];await center.run(now,0,2);assert.equal(casual,1);
 });
+
+
+test("check-in parser accepts fenced JSON but continues rejecting unsafe previews",()=>{
+ assert.equal(parseCheckinDecision('```json\n{"send":true,"message":"A good moment to review your plans, sir."}\n```'),"A good moment to review your plans, sir.");
+ assert.equal(parseCheckinDecision('```json\n{"send":true,"message":"Call 911 now, sir."}\n```'),null);
+});
+test("failed check-in is retried only in a later daytime slot; success stops further attempts",async()=>{
+ const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store}=mockCenter(now);
+ await store.put("sub:alfred:one",{app:"alfred",epoch:2});
+ center.thinkCheckin=async()=>"A moment to review your priorities, sir.";
+ let attempts=0;center.deliver=async()=>++attempts>1;
+ assert.equal(await center.checkin(now,2),false);
+ assert.equal(await center.checkin(now+900000,2),false);
+ center.checkinClock=()=>now+7200000;
+ assert.equal(await center.checkin(now+7200000,2),true);
+ center.checkinClock=()=>now+14400000;
+ assert.equal(await center.checkin(now+14400000,2),false);assert.equal(attempts,2);
+});
+test("background test is sent by cron and consumed once",async()=>{
+ const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store,calls}=mockCenter(now);
+ await store.put("sub:batcomputer:one",{app:"batcomputer",epoch:2});
+ await store.put("background:sub:batcomputer:one",{epoch:2,queuedAt:now-60000});
+ center.checkin=async()=>false;
+ await center.run(now,0,2);await center.run(now+900000,0,2);
+ assert.equal(calls.filter(c=>c[2]==="background-test").length,1);
+ assert.equal(await store.get("background:sub:batcomputer:one"),undefined);
+});
+test("Batcomputer daily diagnostics reflect fresh check result and deduplicate",async()=>{
+ const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store,calls}=mockCenter(now);
+ await store.put("sub:batcomputer:one",{app:"batcomputer",epoch:2});
+ center.checkin=async()=>false;
+ center.env.MEMORY.get=async key=>key==="engineering:last-report"?{at:new Date(now-1000).toISOString(),ok:false}:[];
+ await center.run(now,0,2);await center.run(now+900000,0,2);
+ const notices=calls.filter(c=>c[2]==="daily-diagnostics");
+ assert.equal(notices.length,1);assert.match(notices[0][3],/review the results/);
+});
