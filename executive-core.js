@@ -1,3 +1,4 @@
+import { priorityBriefDecision } from "./priority-briefing.js";
 import { fieldDecision } from "./field-assistance.js";
 import { liveDecision } from "./live-awareness.js";
 import { dedicatedRequested } from "./dedicated-model.js";
@@ -24,6 +25,8 @@ export function searchFacts(records, query) {
   return records.filter(r=>r && typeof r.label==="string" && typeof r.value==="string").map(r=>({r,score:words.filter(w=>labelOf(r.label+" "+r.value).includes(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.r.label.localeCompare(b.r.label)).slice(0,5).map(x=>x.r);
 }
 export async function extendedDecision(message, env, now = new Date()) {
+  const priorityBrief = await priorityBriefDecision(message, env, now.getTime());
+  if (priorityBrief !== null) return priorityBrief;
   const liveReply = await liveDecision(message, env, now.getTime());
   if (liveReply !== null) return liveReply;
   const fieldReply = await fieldDecision(message, env);
@@ -71,3 +74,4 @@ export async function extendedDecision(message, env, now = new Date()) {
     return "I could not confirm that operation against my saved data. No success can be reported.";
   }
 }
+
