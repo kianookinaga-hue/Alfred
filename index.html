@@ -1629,7 +1629,17 @@ async function startBarge() {
       onOverflow:()=>notice("Voice verification is busy. Please repeat the last sentence.")
     });
     speakerAbort.signal.addEventListener("abort",()=>verifiedQueue.clear(),{once:true});
-    if(!verifiedMode)connect();
+    const localMode=new URLSearchParams(location.search).get("auditory")==="local";
+    let localCore;
+    if(localMode){
+      const [{createAuditoryCore},{createLocalRecognizer},{to16k}]=await Promise.all([import("./auditory-core.mjs"),import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+      if(!active||id!==session)return;
+      const recognizer=createLocalRecognizer();
+      speakerAbort.signal.addEventListener("abort",()=>{localCore?.stop();recognizer.close();},{once:true});
+      localCore=createAuditoryCore({recognizer,verify:async audio=>{if(!verifiedMode)return true;const result=await ownerSpeakerRequest("turn",speakerKey,wav([audio],16000),speakerAbort.signal);return result.matched===true;},onFinal:text=>handleAlfredTranscript(id,text,verifiedMode),onError:error=>notice(error.message)});
+      notice("Loading local hearing model…");await recognizer.load();if(!active||id!==session)return;localCore.start();
+      localCore.submitFrames=frames=>{const total=frames.reduce((n,f)=>n+f.length,0);const pcm=new Float32Array(total);let offset=0;for(const f of frames){pcm.set(f,offset);offset+=f.length;}if(!localCore.submit(to16k(pcm,context.sampleRate).slice(0,320000)))notice("Local hearing busy. Please repeat.");};
+    }else if(!verifiedMode)connect();
     let batchPending=false;
     function capture(frame) {
       if (!active || id !== session) return;
@@ -1651,9 +1661,10 @@ async function startBarge() {
         }
         const utterance=detector.push(frame.slice());
         if(!utterance)return;
-        verifiedQueue.push(utterance);
+        if(localCore)localCore.submitFrames(utterance);else verifiedQueue.push(utterance);
         return;
       }
+      if(localCore){const utterance=detector.push(frame.slice());if(utterance)localCore.submitFrames(utterance);return;}
       if (liveReady) {
         detector.reset();
         encode(frame, frame.length);
@@ -1748,7 +1759,7 @@ function stopBarge() {
 }
 
 async function transcribeBatch(audio, signal) {
-  notice("Transcribing…");
+  notice("Listening…");
   const send = () => fetch("/api/transcribe", {
     method: "POST",
     headers: {
