@@ -2,8 +2,9 @@
 // endpoints keep their own providers and policies.
 const MAX_BYTES = 44 + 21 * 16000 * 2;
 const json = (value, status = 200) => Response.json(value, {status, headers:{"Cache-Control":"no-store"}});
-const PROMPT = "Conversation in English. Alfred, Batcomputer, BatCalendar, BatNav, BatVision, Honolulu.";
-export async function transcribeConversation(request, env, fetcher = fetch) {
+const MODEL = "@cf/openai/whisper-large-v3-turbo";
+const PROMPT = "Alfred, Batcomputer, BatCalendar, BatNav, BatVision, Honolulu.";
+export async function transcribeConversation(request, env) {
   if (request.method !== "POST") return json({error:"Method not allowed."},405);
   if (request.headers.get("Origin") !== new URL(request.url).origin) return json({error:"Origin rejected."},403);
   if (env.ALFRED_SPEAKER_URL || env.ALFRED_SPEAKER_TOKEN) return json({error:"Use the owner-verified voice route."},409);
@@ -37,23 +38,16 @@ export async function transcribeConversation(request, env, fetcher = fetch) {
   let energy=0;
   for(let i=44;i<size;i+=2){const x=v.getInt16(i,true)/32768;energy+=x*x;}
   if(Math.sqrt(energy/((size-44)/2))<0.002)return json({text:""});
-  const key=env.OPENAI_API_KEY?.trim();
-  if(!key)return json({error:"Whisper transcription is not configured."},503);
-  const body=new FormData();
-  body.append("file",new Blob([bytes],{type:"audio/wav"}),"voice.wav");
-  body.append("model","whisper-1");
-  body.append("language","en");
-  body.append("temperature","0");
-  body.append("response_format","verbose_json");
-  body.append("prompt",PROMPT);
+  if(!env.AI?.run)return json({error:"Cloudflare Whisper transcription is not configured."},503);
+  // Use the existing Workers AI binding, not the rate-limited OpenAI API key.
+  // No second provider, no raw audio persistence or chat-history upload.
+  let binary="";
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   try {
-    const response=await fetcher("https://api.openai.com/v1/audio/transcriptions",{
-      method:"POST",headers:{Authorization:"Bearer "+key},body,redirect:"manual",
-      signal:AbortSignal.timeout(15000)
+    const result=await env.AI.run(MODEL,{
+      audio:btoa(binary),task:"transcribe",language:"en",vad_filter:true,initial_prompt:PROMPT
     });
-    if(!response.ok)return json({error:response.status===429?"Whisper is rate limited. Please try again.":"Whisper transcription is temporarily unavailable."},503);
-    const result=await response.json();
-    if(typeof result.text!=="string" || !Array.isArray(result.segments))return json({error:"Invalid transcription response."},502);
+    if(typeof result?.text!=="string" || !Array.isArray(result.segments))return json({error:"Invalid transcription response."},502);
     const segments=result.segments.filter(s=>typeof s?.text==="string");
     if(!segments.length)return json({text:""});
     if(segments.every(s=>Number(s.no_speech_prob)>0.6 && Number(s.avg_logprob)<-1))return json({text:""});
@@ -61,5 +55,9 @@ export async function transcribeConversation(request, env, fetcher = fetch) {
     const normalize=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
     if(normalize(text)===normalize(PROMPT))return json({text:""});
     return json({text:text.slice(0,4000)});
-  }catch{return json({error:"Whisper transcription is temporarily unavailable."},503);}
+  }catch(error){
+    const detail=String(error?.message||"");
+    const limited=Number(error?.status)===429||Number(error?.code)===429||/\b429\b|\b3036\b|rate.?limit|quota|allocation|neuron limit/i.test(detail);
+    return json({error:limited?"Cloudflare Whisper has reached its usage limit.":"Cloudflare Whisper transcription is temporarily unavailable."},503);
+  }
 }
