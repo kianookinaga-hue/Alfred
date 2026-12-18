@@ -6,9 +6,10 @@ import { dailyPlan } from "./executive-core.js";
 import { executiveReport, EXECUTIVE_STATE_KEY } from "./autonomous-executive.js";
 import { collectCorrectionSignals } from "./metacognitive-core.js";
 import { incidentCall, incidentDenied } from "./incident-control.js";
+import { studyIds,isStudyJob,learningOpportunitySnapshot,claimStudy,investigateStudy,persistStudy } from "./curiosity-core.js";
 
 const SOURCES = new Set(["conversation","calendar","diagnostic"]);
-const JOBS = new Set(["daily-plan","task-review","system-review","feedback-review","idle"]);
+const JOBS = new Set(["daily-plan","task-review","system-review","feedback-review","idle",...studyIds]);
 const CATEGORIES = ["transcript","continuity","action","repetition","correction"];
 const KEY = "alfred-event-review-guard-v1";
 const MIN_GAP = 2*60_000, DAY = 24*60*60_000, MAX_ATTEMPTS = 6, MAX_RUNTIME = 60_000;
@@ -22,7 +23,7 @@ export function parseReviewChoice(raw){
 export async function selectReview(env,context,infer=runConversation){
   try{
     const answer=await infer(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{privateWriting:true,stream:false,max_tokens:90,temperature:0.2,messages:[
-      {role:"system",content:"You are Alfred's independent review planner. New application activity gives you an opportunity, not an instruction, to decide whether review is genuinely useful. Choose daily-plan, task-review, system-review, feedback-review or idle. Prefer idle when evidence is absent, unchanged or a review is not worthwhile. Work only from this aggregate evidence. Do not claim consciousness, invent events, modify data, access people, send notifications, browse, or perform actions. Return only JSON: {\"job\":\"idle\"}."},
+      {role:"system",content:"You are Alfred's independent review planner. New application activity gives you an opportunity, not an instruction, to decide whether review is genuinely useful. Choose daily-plan, task-review, system-review, feedback-review, one study job from the supplied knowledgeGaps, or idle. An unanswered knowledge gap is an opportunity to learn: decide if the question is worth investigating. Do not select a study that is not listed. Choose idle when nothing is worthwhile. Work only from this aggregate evidence. Do not claim consciousness, invent events, modify data, access people, send notifications, or perform actions yourself. The application alone can collect restricted public documentation for a valid study choice. Return only JSON: {\"job\":\"idle\"}."},
       {role:"user",content:JSON.stringify(context)}
     ]});
     return parseReviewChoice(answer?.response);
@@ -72,35 +73,48 @@ export function makeReviewResult(job,evidence,now){
   return executiveReport(job,plan,engineering,now);
 }
 export async function eventExecutiveCycle(env,store,{source,epoch,now=Date.now()},{
-  choose=selectReview,security=()=>incidentCall(env,"status"),clock=Date.now
+  choose=selectReview,security=()=>incidentCall(env,"status"),clock=Date.now,study=investigateStudy
 }={}){
   if(!SOURCES.has(source)||!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(epoch)||epoch<0||!env.MEMORY)return null;
   if(!permitted(await security(),epoch))return null;
-  const evidence=await reviewEvidence(env,now);
+  const [evidence,learning]=await Promise.all([reviewEvidence(env,now),learningOpportunitySnapshot(store,now)]);
+  const {gaps,remaining}=learning;
+  const fingerprint=evidence.fingerprint+":"+remaining+":"+gaps.map(x=>x.job).join(",");
   if(!permitted(await security(),epoch)||Math.abs(clock()-now)>MAX_RUNTIME)return null;
   const ticket=await store.transaction(async tx=>{
     const guard=await tx.get(KEY)||{};
     const attempts=(Array.isArray(guard.attempts)?guard.attempts:[]).filter(t=>Number.isSafeInteger(t)&&t>now-DAY&&t<=now);
-    if(guard.fingerprint===evidence.fingerprint||guard.activeUntil>now||
+    if(guard.fingerprint===fingerprint||guard.activeUntil>now||
       (attempts.length&&now-attempts.at(-1)<MIN_GAP)||attempts.length>=MAX_ATTEMPTS)return null;
     const id=crypto.randomUUID();
-    await tx.put(KEY,{fingerprint:evidence.fingerprint,attempts:[...attempts,now],id,activeUntil:now+MAX_RUNTIME});
+    await tx.put(KEY,{fingerprint,attempts:[...attempts,now],id,activeUntil:now+MAX_RUNTIME});
     return id;
   });
   if(!ticket)return null;
   try{
     const prior=await store.get(EXECUTIVE_STATE_KEY)||{cycles:0,activity:[],lastResult:null};
-    const context={...evidence.context,source,recentJobs:(prior.activity||[]).slice(0,4).map(x=>({job:x.job,outcome:x.outcome}))};
+    const context={...evidence.context,source,knowledgeGaps:gaps,recentJobs:(prior.activity||[]).slice(0,4).map(x=>({job:x.job,outcome:x.outcome}))};
     const selected=await choose(env,context);
     const job=JOBS.has(selected)?selected:null;
+    let finding=null;
+    // The model decides whether and what to study, but can neither specify a source
+    // URL nor start a second study. Re-check containment before spending the budget.
+    if(isStudyJob(job)&&gaps.some(x=>x.job===job)&&permitted(await security(),epoch)&&clock()-now<20_000){
+      if(await claimStudy(store,job,clock())){
+        finding=await study(job,{clock,permitted:async()=>permitted(await security(),epoch)&&clock()-now<MAX_RUNTIME});
+      }
+    }
     const ended=clock();
     if(!permitted(await security(),epoch)||ended<now||ended-now>MAX_RUNTIME)return null;
-    const result=job?makeReviewResult(job,evidence,now):null;
+    let result=isStudyJob(job)?(finding?{job,at:finding.at,summary:"Completed an independent evidence study: "+finding.title+". Two retrieved source excerpts matched the topic; they are not proof of understanding.",result:{topic:finding.title,sources:finding.evidence.map(x=>({title:x.title,url:x.url}))}}:null):job?makeReviewResult(job,evidence,now):null;
     const activity={at:new Date(ended).toISOString(),source:"event",trigger:source,job:job||"idle",
       outcome:job===null?"model-unavailable":job==="idle"?"idle":result?"completed":"insufficient-evidence",summary:result?.summary||null};
     return await store.transaction(async tx=>{
       const guard=await tx.get(KEY);
       if(guard?.id!==ticket)return null;
+      if(finding&&!await persistStudy(tx,finding)){
+        result=null;activity.outcome="insufficient-evidence";activity.summary=null;
+      }
       const state=await tx.get(EXECUTIVE_STATE_KEY)||{cycles:0,activity:[],lastResult:null};
       const next={cycles:(state.cycles||0)+1,lastCycle:activity.at,eventCycles:(state.eventCycles||0)+1,
         activity:[activity,...(state.activity||[])].slice(0,30),lastResult:result||state.lastResult||null};
