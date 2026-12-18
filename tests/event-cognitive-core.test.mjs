@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {initialState,advance,nextGoal} from "../research/event-cognitive-core.mjs";
+const e=(id,type,extra={})=>({id,type,at:1,...extra});
+test("event creates goal without conversation",()=>{const s=advance(initialState(),e("a","knowledge_gap"));assert.equal(nextGoal(s).kind,"research-question")});
+test("deduplicates events",()=>{const event=e("a","task_due");const s=advance(initialState(),event);assert.equal(advance(s,event),s)});
+test("prioritizes diagnostics",()=>{let s=advance(initialState(),e("a","task_due"));s=advance(s,e("b","diagnostic_failed"));assert.equal(nextGoal(s).id,"b")});
+test("unknown review does not claim success",()=>{let s=advance(initialState(),e("a","task_due"));s=advance(s,e("b","review",{goalId:"a",outcome:"unknown"}));assert.equal(nextGoal(s).id,"a")});
+test("verified review closes goal",()=>{let s=advance(initialState(),e("a","task_due"));s=advance(s,e("b","review",{goalId:"a",outcome:"verified"}));assert.equal(nextGoal(s),null)});
+test("rejects unsupported events and invalid reviews",()=>{assert.throws(()=>advance(initialState(),e("a","execute")));assert.throws(()=>advance(initialState(),e("b","review",{goalId:"missing",outcome:"verified"})))});
+test("bounds pending goals",()=>{let s=initialState();for(let i=0;i<16;i++)s=advance(s,e(String(i),"task_due"));assert.throws(()=>advance(s,e("overflow","task_due")))});
