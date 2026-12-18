@@ -1,0 +1,36 @@
+// Local model adapter for createAuditoryCore; no speech API or automatic fallback.
+export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
+ let worker=null, pending=null, ready=false, loading=null;
+ function close(reason=new Error("Local recognizer closed")){
+  const old=worker;worker=null;ready=false;loading=null;
+  old?.terminate();
+  if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.reject(reason);}
+ }
+ function request(type,audio,timeout){
+  if(pending)return Promise.reject(new Error("Local recognizer busy"));
+  return new Promise((resolve,reject)=>{
+   pending={resolve,reject,timer:setTimeout(()=>close(new Error("Local recognition timed out")),timeout)};
+   try{worker.postMessage(audio?{type,audio}:{type});}catch(e){close(e);}
+  });
+ }
+ function load(){
+  if(ready)return Promise.resolve();
+  if(loading)return loading;
+  worker=makeWorker();const current=worker;
+  current.onerror=()=>{if(worker===current)close(new Error("Local recognition worker failed"));};
+  current.onmessage=({data})=>{
+   if(worker!==current||!pending)return;
+   if(data.type==="error"){close(new Error(data.message));return;}
+   if(data.type!=="ready"&&data.type!=="result")return;
+   const p=pending;pending=null;clearTimeout(p.timer);
+   if(data.type==="ready"){ready=true;p.resolve();}
+   else if(typeof data.text==="string")p.resolve(data.text.trim());
+   else p.reject(new Error("Invalid transcript"));
+  };
+  loading=request("load",null,loadTimeout);return loading;
+ }
+ return {load,close,async recognize(audio){
+  if(!(audio instanceof Float32Array)||!audio.length||audio.length>320000)throw new Error("Expected 16 kHz mono PCM");
+  await load();return request("transcribe",audio,recognitionTimeout);
+ }};
+}
