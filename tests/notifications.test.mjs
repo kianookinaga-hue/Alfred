@@ -71,9 +71,9 @@ test("silence is a real decision; a later slot can reconsider, but lockdown or f
  center.thinkCheckin=async()=>{decisions++;return "A gentle reminder to take your time, sir."};center.checkinSecurity=async()=>({locked:true,revokedBefore:2});center.checkinClock=()=>now+7200000;assert.equal(await center.checkin(now+7200000,2),false);assert.equal(calls.length,0);
  center.checkinSecurity=async()=>({revokedBefore:2});center.checkinClock=()=>now+14400000;let attempts=0;center.deliver=async()=>{attempts++;return false};assert.equal(await center.checkin(now+14400000,2),false);assert.equal(await center.checkin(now+21600000,2),false);assert.equal(attempts,1);
 });
-test("calendar and report notifications still take priority",async()=>{
- const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store}=mockCenter(now);await store.put("sub:alfred:one",{app:"alfred",epoch:2});let casual=0;center.checkin=async()=>{casual++};
- await center.run(now,1,2);assert.equal(casual,0);center.env.MEMORY.get=async()=>[{id:"event",date:"2026-12-17",time:"10:30"}];await center.run(now,0,2);assert.equal(casual,0);center.env.MEMORY.get=async()=>[];await center.run(now,0,2);assert.equal(casual,1);
+test("calendar and report notifications remain active without scheduled casual check-ins",async()=>{
+ const now=Date.parse("2026-12-17T10:00:00-10:00"),{center,store,calls}=mockCenter(now);await store.put("sub:alfred:one",{app:"alfred",epoch:2});let casual=0;center.checkin=async()=>{casual++};
+ await center.run(now,1,2);assert.equal(casual,0);assert.equal(calls[0][2],"report");center.env.MEMORY.get=async()=>[{id:"event",date:"2026-12-17",time:"10:30"}];await center.run(now,0,2);assert.equal(casual,0);assert.equal(calls[1][2],"calendar");center.env.MEMORY.get=async()=>[];await center.run(now,0,2);assert.equal(casual,0);assert.equal(calls.length,2);
 });
 
 

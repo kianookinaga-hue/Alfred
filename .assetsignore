@@ -34,3 +34,4 @@
 
 !/auditory-core.mjs
 !/auditory-recognizer.mjs
+!/duplex-engine.mjs
