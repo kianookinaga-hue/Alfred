@@ -162,3 +162,18 @@ test("foreground Whisper route requires bearer authorization and same origin",as
  assert.equal((await worker.fetch(req({Origin:"https://test.invalid","Content-Type":"audio/wav"}),env)).status,401);
  assert.equal((await worker.fetch(req({Origin:"https://other.invalid",Authorization:"Bearer local-test","Content-Type":"audio/wav"}),env)).status,403);
 });
+
+test("private speech lab and local weight assets require owner authorization; lab CSP blocks network uploads",async()=>{
+ const env={DIAGNOSTIC_KEY:"local-test",OWNER_ATTEMPTS:{limit:async()=>({success:true})},ASSETS:{fetch:async()=>new Response("test")}};
+ const req=(path,options)=>new Request("https://test.invalid"+path,options);
+ assert.equal((await worker.fetch(req("/speech-lab.html"),env)).status,303);
+ assert.equal((await worker.fetch(req("/hearing-model-v1.js"),env)).status,404);
+ const login=await worker.fetch(req("/unlock",{method:"POST",headers:{Origin:"https://test.invalid","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key:"local-test"})}),env);
+ const Cookie=login.headers.get("Set-Cookie").split(";")[0];
+ const page=await worker.fetch(req("/speech-lab.html",{headers:{Cookie}}),env);
+ assert.equal(page.status,200);assert.match(page.headers.get("Content-Security-Policy"),/connect-src 'none'/);
+ assert.match(page.headers.get("Content-Security-Policy"),/media-src blob:/);
+ assert.equal((await worker.fetch(req("/hearing-model-v1.js",{headers:{Cookie}}),env)).status,200);
+ const trainer=await worker.fetch(req("/speech-lab-trainer.js",{headers:{Cookie}}),env);
+ assert.match(trainer.headers.get("Content-Security-Policy"),/connect-src 'none'/);
+});

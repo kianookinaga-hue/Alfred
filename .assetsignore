@@ -33,3 +33,10 @@
 !/whisper-trial.js
 
 !/listening-core.js
+
+!/hearing-model-v1.js
+!/speech-lab-core.js
+!/speech-lab-vault.js
+!/speech-lab.js
+!/speech-lab.html
+!/speech-lab-trainer.js
