@@ -1,0 +1,131 @@
+{
+  "runsPerRegime": 32,
+  "slotsPerRun": 128,
+  "results": [
+    {
+      "regime": "stableHealthy",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 0,
+      "legacy": 0.09332090609959286,
+      "changeSensitive": 0.10437649581880758,
+      "fixedRecency": 0.09768081102490388,
+      "neutral": 0.25,
+      "persistence": 0.15175
+    },
+    {
+      "regime": "stableNearChance",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 2,
+      "legacy": 0.2540045309369475,
+      "changeSensitive": 0.26126972772361345,
+      "fixedRecency": 0.2581074190403372,
+      "neutral": 0.25,
+      "persistence": 0.311125
+    },
+    {
+      "regime": "abruptDegradation",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 32,
+      "legacy": 0.20783963930279786,
+      "changeSensitive": 0.1305012556189701,
+      "fixedRecency": 0.14062587252661582,
+      "neutral": 0.25,
+      "persistence": 0.170875
+    },
+    {
+      "regime": "abruptRecovery",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 32,
+      "legacy": 0.20882444081603507,
+      "changeSensitive": 0.13223229492549976,
+      "fixedRecency": 0.14221989957791056,
+      "neutral": 0.25,
+      "persistence": 0.171375
+    },
+    {
+      "regime": "repeatedChanges",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 32,
+      "legacy": 0.24683682129820764,
+      "changeSensitive": 0.17996908762255803,
+      "fixedRecency": 0.2239769144672753,
+      "neutral": 0.25,
+      "persistence": 0.19175
+    },
+    {
+      "regime": "linearDrift",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 32,
+      "legacy": 0.23004293195953007,
+      "changeSensitive": 0.21569085360173426,
+      "fixedRecency": 0.21189055247344987,
+      "neutral": 0.25,
+      "persistence": 0.259625
+    },
+    {
+      "regime": "alternating",
+      "streams": 32,
+      "scored": 4000,
+      "missing": 0,
+      "expired": 0,
+      "candidateWins": 0,
+      "legacy": 0.2558168068741179,
+      "changeSensitive": 0.2730548601176015,
+      "fixedRecency": 0.2712719337889583,
+      "neutral": 0.25,
+      "persistence": 0.5625
+    },
+    {
+      "regime": "missingDegradation",
+      "streams": 32,
+      "scored": 2940,
+      "missing": 1016,
+      "expired": 44,
+      "candidateWins": 32,
+      "legacy": 0.23383961834913705,
+      "changeSensitive": 0.12840830773826745,
+      "fixedRecency": 0.14516195651794908,
+      "neutral": 0.25,
+      "persistence": 0.1659013605442177
+    }
+  ],
+  "aggregate": {
+    "regime": "overall",
+    "streams": 256,
+    "scored": 30940,
+    "missing": 1016,
+    "expired": 44,
+    "candidateWins": 162,
+    "legacy": 0.21571534541355458,
+    "changeSensitive": 0.17989330079074484,
+    "fixedRecency": 0.18777859611378714,
+    "neutral": 0.25,
+    "persistence": 0.25092921784098254
+  },
+  "gate": {
+    "aggregateBetter": true,
+    "degradationBetter": true,
+    "recoveryBetter": true,
+    "stableHealthyWithinTolerance": true,
+    "stableNearChanceWithinTolerance": true
+  },
+  "gatePassed": true
+}
