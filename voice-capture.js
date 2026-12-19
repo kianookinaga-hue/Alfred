@@ -1,38 +1,4 @@
 const CAPTURE_FRAME_SIZE = 1024;
-const SPEECH_SAMPLE_RATE = 16000;
-
-// Flux ingests 80 ms of mono, signed little-endian PCM per message.
-function createMicEncoder(sampleRate, send) {
-  const bytesPerChunk = SPEECH_SAMPLE_RATE * 0.08 * 2;
-  let buffer = new DataView(new ArrayBuffer(bytesPerChunk));
-  let offset = 0;
-  let phase = 0;
-  let sum = 0;
-  let samples = 0;
-
-  return (frame, size = frame.length) => {
-    for (let index = 0; index < size; index++) {
-      const sample = frame ? frame[index] : 0;
-      sum += sample;
-      samples++;
-      phase += SPEECH_SAMPLE_RATE;
-      while (phase >= sampleRate) {
-        const value = samples ? sum / samples : sample;
-        const pcm = Math.max(-1, Math.min(1, value));
-        buffer.setInt16(offset, pcm * (pcm < 0 ? 32768 : 32767), true);
-        offset += 2;
-        phase -= sampleRate;
-        sum = samples = 0;
-
-        if (offset === bytesPerChunk) {
-          send(buffer.buffer);
-          buffer = new DataView(new ArrayBuffer(bytesPerChunk));
-          offset = 0;
-        }
-      }
-    }
-  };
-}
 
 function createUtteranceDetector(sampleRate) {
   let prefix = [];

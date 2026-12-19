@@ -71,9 +71,17 @@ class OwnerProfile:
     def verify(self, raw):
         profile = json.loads(self.path.read_text())
         samples = decode_wav(raw)
-        # Reject rather than attempt to separate simultaneous speakers.
-        score = similarity(profile,self.embed(samples))
-        return score >= self.threshold
+        width, hop = 2 * 16000, 16000
+        if len(samples) <= width:
+            windows = [samples]
+        else:
+            starts = list(range(0, len(samples) - width + 1, hop))
+            final = len(samples) - width
+            if starts[-1] != final:
+                starts.append(final)
+            windows = [samples[start:start + width] for start in starts]
+        # Every overlapping segment must match; never transcribe a mixed-speaker turn.
+        return all(similarity(profile, self.embed(window)) >= self.threshold for window in windows)
 
 def create_server(profile, token):
     if len(token)<32:

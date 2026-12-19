@@ -22,16 +22,7 @@ export async function speakerRequest(request,env,fetcher=fetch){
   const data=await upstream.json();
   if(action!=="turn"){if(typeof data.enrolled!=="boolean")throw Error();return reply({configured:true,enrolled:data.enrolled})}
   if(data.matched===false)return reply({matched:false});
-  if(data.matched!==true||!env.ELEVENLABS_API_KEY)throw Error();
-  const form=new FormData();form.append("file",audio,"utterance.wav");form.append("model_id","scribe_v2");form.append("language_code","en");form.append("tag_audio_events","false");form.append("diarize","true");
-  const stt=await fetcher("https://api.elevenlabs.io/v1/speech-to-text",{method:"POST",headers:{"xi-api-key":env.ELEVENLABS_API_KEY},body:form,redirect:"error",signal:AbortSignal.timeout(15000)});
-  if(!stt.ok)throw Error();
-  const result=await stt.json();
-  if(typeof result.text!=="string"||!Array.isArray(result.words))throw Error();
-  const words=result.words.filter(w=>w.type==="word");
-  const speakers=new Set(words.map(w=>w.speaker_id));
-  // Reject multi-speaker or unattributed speech rather than guessing whose words they are.
-  if(!words.length||speakers.size!==1||words.some(w=>typeof w.speaker_id!=="string"||!w.speaker_id))return reply({matched:false});
-  return reply({matched:true,text:result.text.trim()});
+  if(data.matched!==true)throw Error();
+  return reply({matched:true});
  }catch{return reply({error:"Speaker verification unavailable"},503)}
 }

@@ -2,13 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
-test("existing Scribe provider and speaker guard retained without paid vocabulary",()=>{
- const live=read("realtime-transcription.js"),speaker=read("speaker-verification.js");
- assert.match(live,/scribe_v2_realtime/);
- assert.match(speaker,/scribe_v2/);
- assert.doesNotMatch(live+speaker,/keyterms/);
- assert.match(speaker,/if\(data.matched===false\)/);
- assert.match(speaker,/speakers.size!==1/);
+test("microphone uses only local Whisper while speaker verification returns no transcript",()=>{
+ const html=read("index.html"),speaker=read("speaker-verification.js"),worker=read("worker.js");
+ assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
+ assert.doesNotMatch(html+speaker+worker,/scribe_v2|api\.elevenlabs\.io\/v1\/speech-to-text|\/api\/live-transcribe/);
+ assert.match(speaker,/return reply\(\{matched:true\}\)/);
+ assert.match(speaker,/if\(data\.matched===false\)return reply\(\{matched:false\}\)/);
 });
 test("interpretation uses context rather than rewriting raw words",()=>{
  const worker=read("worker.js"),html=read("index.html");

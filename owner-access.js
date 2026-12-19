@@ -86,7 +86,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
  // credential limiter here. Notification actions remain subject to their own
  // origin checks, device limits and send-test cooldowns in the Worker.
  if(path==="/api/notifications"&&await ownerSession(request,env,Date.now(),revokedBefore,version))return null;
- const websocket=path==="/api/live-transcribe"||path==="/api/speech-bridge";
+ const websocket=path==="/api/speech-bridge";
  if(path.startsWith("/api/")&&!websocket){
    if(version&&!await ownerSession(request,env,Date.now(),revokedBefore,version))return response("Owner sign-in required",401);
    // API authentication is still enforced by the Worker. Rate-limit rejected credentials.
