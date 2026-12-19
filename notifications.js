@@ -1,3 +1,4 @@
+import {beginNotification,finishNotification,notificationHistory} from "./notification-memory.js";
 import { metacognitiveCycle } from "./metacognitive-core.js";
 import {advanceRuntime,runtimeStatus,cleanRuntimeEvent} from "./persistent-runtime.js";
 import { awarenessCycle, awarenessAlertEligible } from "./self-awareness.js";
@@ -110,6 +111,11 @@ export class PushCenter {
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(b.epoch||0))return json({error:"Runtime access unavailable"},403);
     return json({view:await runtimeStatus(this.state.storage)});
    }
+   if(b.action==="notification-history"&&app==="alfred"){
+    const sec=await this.checkinSecurity();
+    if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(b.epoch||0))return json({error:"Notification history unavailable"},403);
+    return json({history:await notificationHistory(this.state.storage)});
+   }
    if(b.action==="scheduled"){
     let pushFailed=false;
     try{await this.run(b.now,b.reportCount,b.epoch)}catch(e){pushFailed=true;console.error("[ALFRED] Scheduled push review failed",e?.name||"Error")}
@@ -169,11 +175,17 @@ export class PushCenter {
   }catch{return json({error:"Notification service unavailable"},503)}
  }
  async deliver(id,row,tag,body,diagnostic=false){
+  const store=this.state.storage;
+  let notificationId=null;
+  try{notificationId=await beginNotification(store,row.app,tag,body)}catch(e){console.error("[PUSH] Receipt start unavailable",e?.name||"Error")}
   let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const notification={title:named(row.app),body,tag,icon:origin+icon(row.app),navigate:origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body,tag},this.keys);
    if(response.status===404||response.status===410){await this.state.storage.delete(id);result={ok:false,error:"Subscription expired. Disable this device, then enable again."};}
    else if(response.ok)result={ok:true};else{let reason="";try{const d=await response.json();if(typeof d.reason==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(d.reason))reason=" ("+d.reason+")"}catch{}result={ok:false,error:"Push provider rejected request: HTTP "+response.status+reason};}
   }catch(e){result={ok:false,error:"Push transport failed: "+(e?.pushStage||"delivery")+" ("+(e?.pushError||e?.name||"Error")+")."};}
-  try{await this.state.storage.put("delivery:"+id,{at:Date.now(),tag,accepted:result.ok,error:result.error||null});}catch{}
+  try{await finishNotification(store,notificationId,id,tag,result)}catch(e){
+   console.error("[PUSH] Receipt completion unavailable",e?.name||"Error");
+   try{await store.put("delivery:"+id,{at:Date.now(),tag,accepted:result.ok,error:result.error||null})}catch{}
+  }
   console.log("[PUSH]",row.app,tag,result.ok?"accepted":result.error);
   return diagnostic?result:result.ok;
  }
@@ -212,6 +224,8 @@ export class PushCenter {
   return this.deliver(target[0],target[1],"runtime-research","I've gathered public research references. Open Alfred to review them.");
  }
  async run(now,reportCount,epoch){
+  // Migrate available historical receipts before any expired subscription cleanup.
+  try{await notificationHistory(this.state.storage)}catch(e){console.error("[PUSH] Receipt history unavailable",e?.name||"Error")}
   const rows=await this.env.MEMORY.get("alfred-organizer-v1","json");
   const reminders=dueReminders(rows,now),store=this.state.storage,subs=await store.list({prefix:"sub:",limit:12});
   const plan=checkinPlan(now);
@@ -300,7 +314,7 @@ export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:["scheduled","executive-status","runtime-event","runtime-status"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

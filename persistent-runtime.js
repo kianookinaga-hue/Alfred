@@ -1,3 +1,4 @@
+import {NOTIFICATION_LEDGER} from "./notification-memory.js";
 // Unified persistent cognitive runtime: authenticated events, grounded world model,
 // bounded read-only work, source-backed curiosity and traceable voice receipts.
 // Durable Object storage is authoritative; KV is a read-only conversation mirror.
@@ -84,7 +85,10 @@ async function evidence(env,store,event,now){
  const diagnostic=checkFresh?(engineering.ok?"passed":"review-required"):"unknown";
  const desktopState=fresh(desktop?.updated,now,2*MIN)?"connected":fresh(desktop?.updated,now,365*DAY)?"stale":"unknown";
  const executive=await store.get("alfred-executive-state-v1").catch(()=>null);
+ const receipts=await store.get(NOTIFICATION_LEDGER).catch(()=>null);
+ const recorded=Array.isArray(receipts?.records)?receipts.records:null;
  const world={
+  notifications:recorded?Object.fromEntries(["alfred","batcomputer"].map(app=>{const rows=recorded.filter(x=>x.app===app);const last=rows[0];return [app,{recordedAttempts:rows.length,lastAttemptAt:last?.at??null,lastStatus:last?.status??null,lastReason:last?.reason??null}]})):null,
   organizer:plan?{today:plan.today,tasks:plan.tasks.length,appointments:plan.appointments.length,conflicts:plan.conflicts.length}:null,
   diagnostics:{state:diagnostic,checkedAt:checkFresh?stamp(engineering.at):null,failed:checks},
   desktop:{state:desktopState,lastSync:Number.isFinite(desktop?.updated)?desktop.updated:null},

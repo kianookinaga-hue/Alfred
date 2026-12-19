@@ -155,3 +155,15 @@ test("BatCalendar handles simple schedule reads directly without Gemini",async()
  const result=await r.json();assert.equal(result.handled,true);assert.match(result.reply,/Calendar check/);assert.equal(calls,0);
  }finally{globalThis.fetch=original}
 });
+
+test("Alfred speech, text and intent routes recall authoritative push receipts without model calls",async()=>{
+ const history={version:1,startedAt:Date.now()-1000,records:[{app:"alfred",at:Date.now(),finishedAt:Date.now(),tag:"runtime-research",body:"Public references are ready.",reason:"verified public research references were collected",status:"accepted"}]};
+ let lookups=0;
+ const env={DIAGNOSTIC_KEY:"local-test",MEMORY:{get:async()=>null,put:async()=>{}},INCIDENT_CONTROL:{getByName:()=>({fetch:async()=>Response.json({revokedBefore:0})})},PUSH_CENTER:{idFromName:()=>1,get:()=>({fetch:async(_url,init)=>{const b=JSON.parse(init.body);assert.equal(b.action,"notification-history");assert.equal(b.epoch,0);lookups++;return Response.json({history});}})}};
+ for(const [path,body] of [["/api/alfred",{message:"Why did you send me that notification?"}],["/api/chat",{message:"What was your last notification?"}],["/api/intent",{text:"Did you just send me a notification?"}]]){
+  const r=await worker.fetch(new Request("https://test.invalid"+path,{method:"POST",headers:{Origin:"https://test.invalid",Authorization:"Bearer local-test"},body:JSON.stringify(body)}),env);
+  assert.equal(r.status,200,path);
+  assert.match(JSON.stringify(await r.json()),/Public references are ready/);
+ }
+ assert.equal(lookups,3);
+});
