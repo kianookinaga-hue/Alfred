@@ -52,10 +52,10 @@ test("enrollment does not send recording to transcription",async()=>{
  assert.equal(count,1);assert.deepEqual(await out.json(),{configured:true,enrolled:true});
 });
 const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
-test("browser requires owner verification before local Whisper and has no remote hearing path",()=>{
+test("browser preserves enrolled owner verification and supports unconfigured local hearing",()=>{
  assert.match(html,/speaker\.enrolled!==true/);
- assert.match(html,/if\(speaker\.configured!==true\)throw Error/);
- assert.match(html,/verify:frames=>ownerSpeakerRequest\("turn"/);
+ assert.match(html,/speaker\.configured!==true&&localStorage\.getItem\("alfred-owner-enrolled"\)==="1"/);
+ assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"[^\n]+:true/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
  assert.match(html,/import\("\.\/auditory-recognizer\.mjs"\)/);
  assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
