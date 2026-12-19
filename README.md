@@ -4,7 +4,7 @@ Published web app at [Alfred](https://alfred.kianookinaga.workers.dev).
 
 Alfred is a Cloudflare Worker with a browser voice interface, authenticated APIs, KV memory, and Durable Objects. Gemini and ElevenLabs features require their configured provider credentials and available quota.
 
-Required deployed secret names are `DIAGNOSTIC_KEY`, `GEMINI_API_KEY`, and `ELEVENLABS_API_KEY`. The existing deployment already has these names configured. Presence does not establish that a key is valid or has remaining quota. `TAVILY_API_KEY` is optional for the research integration that uses it.
+Required deployed secret names are `DIAGNOSTIC_KEY`, `GEMINI_API_KEY`, and `ELEVENLABS_API_KEY`. The existing deployment already has these names configured. Presence does not establish that a key is valid or has remaining quota. Optional biometric speaker verification requires `ALFRED_SPEAKER_URL` (an HTTPS URL for the owner-controlled speaker service) and `ALFRED_SPEAKER_TOKEN` (at least 32 characters). `TAVILY_API_KEY` is optional for the research integration that uses it.
 
 The root `.assetsignore` explicitly lists browser files. The build copies those files into `.public`. Add new browser assets to that list. Do not include Worker source, tests, dependencies or secret files. Legacy voice studio and inference files remain available.
 
@@ -130,7 +130,9 @@ Preserve Alfred's existing personality, voice, UI, memory, provider configuratio
 
 ### Optional voice focus mode
 
-During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed final transcripts before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name. The microphone continues transmitting audio to the configured live transcription service while the session is active; stop the microphone for privacy. No new biometric data, raw audio retention, provider, or interface is added. Real crowded-room and iPhone tests remain outstanding.
+During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed recognized speech before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name.
+
+Microphone speech is transcribed by local Whisper in the browser; it is not sent to ElevenLabs for transcription. When biometric verification is configured, an enrolled owner voice is required and utterance audio is sent to the owner-controlled speaker service before local transcription. Rejected or unavailable verification fails closed. When no speaker service is configured and no prior enrollment is recorded, authenticated microphone access uses local Whisper without biometric identity guarantees. Speaker matching is not liveness detection and does not guarantee resistance to replay or voice-clone attacks. The first model load requires downloading the Whisper runtime and model; offline availability depends on the browser's cache. ElevenLabs remains the configured speech-generation provider. Crowded-room isolation, latency and iPhone behavior still require physical-device testing.
 
 ### Metacognitive core research (review branch)
 

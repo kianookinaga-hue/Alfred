@@ -693,7 +693,6 @@ function cancelClone() {
   cloneNodes.clear();
 }
 let remoteSocket,remoteJob=null,remoteRole=null,remoteRetry=null;
-const voiceParams = new URLSearchParams(location.search);
 const speechCoreMode = false;
 function currentVoiceProvider() { return "elevenlabs"; }
 const remoteMode = () => currentVoiceProvider() === "remote";
@@ -1498,8 +1497,6 @@ let captureContext = null;
 let captureNode = null;
 let captureSource = null;
 let captureMute = null;
-let transcriptionSocket = null;
-let transcriptionReconnect;
 let voiceInitiative=null;
 const conversationAttention=createConversationAttention();
 const INITIATIVE_SEEN="alfred-voice-initiative-seen-v1";
@@ -1531,59 +1528,6 @@ async function speakInitiative(id,text,source){
 }
 
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
-
-function openLiveTranscription(id, onReady, onDisconnect, duplex) {
-
-  const url = new URL("/api/live-transcribe", location.href);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  let socket;
-  try {
-    socket = new WebSocket(url);
-  } catch {
-    return null;
-  }
-
-  const readyTimer = setTimeout(() => {
-    if (socket.readyState < WebSocket.CLOSING) socket.close();
-  }, 12000);
-  const accessKey = getAccessKey();
-  socket.onopen = () => socket.send(accessKey);
-  socket.onmessage = ({ data }) => {
-    if (!active || id !== session) return;
-    let result;
-    try {
-      result = JSON.parse(data);
-    } catch {
-      return;
-    }
-
-    if(result.event==="Error") {
-      if(!result.retryable) {stop();notice(result.message || "Live transcription unavailable.");}
-      else notice(result.message || "Reconnecting live transcription…");
-      return;
-    }
-    if (result.event === "Ready") {
-      clearTimeout(readyTimer);
-      onReady(true);
-      if (!processing) notice("Listening live…");
-      return;
-    }
-    // Keep final transcripts even immediately after playback.
-
-    const text = typeof result.text === "string" ? result.text.trim() : "";
-    if (result.event === "EndOfTurn" && text) {
-      duplex.acceptTranscript(text);
-    } else if (text && result.event === "Update") {
-      duplex.partial(text);
-    }
-  };
-  socket.onclose = ({ code }) => {
-    clearTimeout(readyTimer);
-    if (!active || id !== session) return;
-    onDisconnect(code);
-  };
-  return socket;
-}
 
 async function startBarge({gesture=false}={}) {
   const id = session;
@@ -1629,27 +1573,21 @@ async function startBarge({gesture=false}={}) {
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
     if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
-    let enrolling=speaker.configured===true&&speaker.enrolled!==true;
     const verifiedMode=speaker.configured===true;
-    if(enrolling&&!window.confirm("Set up automatic voice recognition? In a quiet room, Alfred will collect 12 seconds of your speech for a private voice profile on your own speaker server. Raw audio is not retained by that server. Future matched speech is sent to ElevenLabs for transcription. Continue?")){stop();notice("Voice enrollment canceled.");return;}
+    let enrolling=verifiedMode&&speaker.enrolled!==true;
+    if(enrolling&&!window.confirm("Set up automatic voice recognition? In a quiet room, Alfred will collect 12 seconds of your speech for a private voice profile on your own speaker server. Raw audio is not retained by that server. Future utterances are verified there and transcribed locally. Continue?")){stop();notice("Voice enrollment canceled.");return;}
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
-    let liveReady = false;
-    const preReady=[];
     const detector = createUtteranceDetector(context.sampleRate);
     const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
-    const localMode=voiceParams.get("auditory")==="local";
-    let recognizer=null,to16k=null;
-    if(localMode){
-      const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
-      if(!active||id!==session)return;
-      to16k=pcm.to16k;recognizer=adapter.createLocalRecognizer();
-      speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
-      notice("Loading local hearing model…");
-      await recognizer.load();
-      if(!active||id!==session)return;
-    }
+    const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+    if(!active||id!==session)return;
+    const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
+    speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
+    notice("Loading local hearing model…");
+    await recognizer.load();
+    if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
       let offset=0;for(const f of frames){pcm.set(f,offset);offset+=f.length;}
@@ -1657,10 +1595,9 @@ async function startBarge({gesture=false}={}) {
     }
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
-      // The owner endpoint returns the verified, single-speaker transcript.
-      // Reuse it in normal conversation instead of a second STT request.
+      // Verification is separate from transcription; Whisper stays on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
-      recognize:(frames,proof)=>localMode?recognizer.recognize(localAudio(frames)):proof.text,
+      recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
@@ -1670,7 +1607,7 @@ async function startBarge({gesture=false}={}) {
     });
     duplex.start();
     const initiative=createVoiceInitiative({
-      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&(verifiedMode||localMode||liveReady)&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
+      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
       speak:(text,source)=>speakInitiative(id,text,source),
       greet:()=>brain.greeting(),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
@@ -1682,41 +1619,11 @@ async function startBarge({gesture=false}={}) {
     speakerAbort.signal.addEventListener("abort",()=>{duplex.stop();initiative.stop();if(voiceInitiative===initiative)voiceInitiative=null;},{once:true});
     let runtimeSessionReported=false;
     function startInitiative(){
-      if(micGraphReady&&!enrolling&&(verifiedMode||localMode||liveReady)&&active&&id===session){
+      if(micGraphReady&&!enrolling&&active&&id===session){
         initiative.start();
         if(!runtimeSessionReported){runtimeSessionReported=true;reportRuntimeEvent("session");}
       }
     }
-    let reconnects = 0;
-    let socket;
-    function connect() {
-      if (!active || id !== session) return;
-      socket = transcriptionSocket = openLiveTranscription(id, ready => {
-        liveReady = ready;
-        reconnects = 0;
-        for(const frame of preReady.splice(0))encode(frame,frame.length);
-        startInitiative();initiative.wake();
-      }, code => {
-        liveReady = false;
-        if (!processing) notice("Reconnecting live transcription…");
-        if(reconnects>=4 && active && id===session) {
-          stop();notice("Live transcription could not reconnect. Check your connection and restart the microphone.");return;
-        }
-        if (code !== 1008 && code !== 4001 && active && id === session) {
-          transcriptionReconnect = setTimeout(connect, Math.min(5000, 500 * 2 ** Math.min(reconnects++, 4)));
-        } else if(code === 1008 || code === 4001) { stop();notice("Microphone authentication or provider configuration failed. Check your access settings."); }
-      },duplex);
-    }
-    const encode = createMicEncoder(context.sampleRate, bytes => {
-      if (socket?.readyState !== WebSocket.OPEN) return;
-      if (socket.bufferedAmount > 128000) {
-        socket.close();
-        return;
-      }
-      socket.send(bytes);
-    });
-
-    if(!localMode&&!verifiedMode)connect();
     function capture(frame) {
       if (!active || id !== session) return;
       if(speaking)lastPlaybackFrame=performance.now();
@@ -1741,13 +1648,7 @@ async function startBarge({gesture=false}={}) {
       const utterance=detector.push(frame.slice());
       if(detector.speaking||utterance)lastInputAt=performance.now();
       if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
-      if(verifiedMode||localMode){if(utterance)void duplex.submit(utterance);return;}
-      if (liveReady) {
-        encode(frame, frame.length);
-        return;
-      }
-      preReady.push(frame.slice());
-      while(preReady.length>Math.ceil(context.sampleRate*2/CAPTURE_FRAME_SIZE))preReady.shift();
+      if(utterance)void duplex.submit(utterance);
     }
 
     let node;
@@ -1778,7 +1679,7 @@ async function startBarge({gesture=false}={}) {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):(liveReady?"Listening live…":"Microphone ready. Listening…"));
+    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening with local Whisper…");
     micGraphReady=true;lastInputAt=performance.now();
     startInitiative();
     return true;
@@ -1791,9 +1692,6 @@ async function startBarge({gesture=false}={}) {
 let captureSpeakerAbort;
 function stopBarge() {
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;
-  clearTimeout(transcriptionReconnect);
-  if (transcriptionSocket?.readyState < WebSocket.CLOSING) transcriptionSocket.close();
-  transcriptionSocket = null;
 
   if (captureNode) {
     if (captureNode.port) {
@@ -1862,6 +1760,7 @@ function handleAlfredTranscript(id,text) {
  const decision=classifyAlfredTurn(text,{...options,directedCue:attention.cue==="request"||attention.action==="aside"});
  if(decision.action==="ignore")return;
  if(attention.action==="ignore"&&decision.action==="submit"&&decision.text!==text)attention=conversationAttention.inspect(decision.text,options);
+ if(attention.action==="ignore"&&attention.cue!=="elsewhere"&&decision.action==="submit"&&options.ownerVerified)attention={action:"direct",cue:"verified-owner"};
  if(attention.action==="aside"){
    conversationAttention.accept(attention);voiceInitiative?.activity();interruptVoiceTurn();
    notice("Standing by while you talk to someone else.");return;

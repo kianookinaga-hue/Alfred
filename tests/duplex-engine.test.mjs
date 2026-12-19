@@ -1,23 +1,23 @@
 import test from "node:test";import assert from "node:assert/strict";import {createDuplexEngine} from "../duplex-engine.mjs";
 test("verified interruption cancels previous response",async()=>{const signals=[];const engine=createDuplexEngine({verify:async()=>true,recognize:async x=>x,interrupt:()=>{},respond:async(t,s)=>signals.push(s)});engine.start();await engine.submit("first");await engine.submit("second");assert.equal(signals.length,2);assert.equal(signals[0].aborted,true);assert.equal(signals[1].aborted,false);engine.stop();assert.equal(signals[1].aborted,true);});
-test("unverified audio cannot interrupt",async()=>{let count=0;const engine=createDuplexEngine({verify:async()=>false,recognize:async x=>x,interrupt:()=>count++,respond:()=>count++});engine.start();assert.equal(await engine.submit("noise"),false);assert.equal(count,0);});
+test("unverified audio never reaches local recognition or interrupts",async()=>{let count=0,recognized=false;const engine=createDuplexEngine({verify:async()=>false,recognize:async x=>{recognized=true;return x},interrupt:()=>count++,respond:()=>count++});engine.start();assert.equal(await engine.submit("noise"),false);assert.equal(recognized,false);assert.equal(count,0);});
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-test("only verified receipts carry owner identity; partials and echo rejection never cancel the reply",async()=>{
+test("only owner-verified audio reaches recognition; partials never cancel the reply",async()=>{
  const calls=[],signals=[],partials=[],proofs=[];
  const engine=createDuplexEngine({
-  verify:async x=>x==="owner"?{matched:true,text:"Read my notes"}:{matched:false},
-  recognize:async(x,proof)=>{proofs.push(proof);return proof.text},
-  route:(text,meta)=>{calls.push([text,meta.ownerVerified]);return text==="echo"?null:text},
+  verify:async x=>x[0]===2?{matched:false}:{matched:true},
+  recognize:async(x,proof)=>{proofs.push(proof);return x[0]===1?"Read my notes":x[0]===2?"rejected":"new question"},
+  route:(text,meta)=>{calls.push([text,meta.ownerVerified]);return text},
   respond:async(text,signal)=>signals.push(signal),onPartial:text=>partials.push(text)
  });
- engine.start();assert.equal(await engine.submit("owner"),true);
- assert.equal(await engine.submit("other"),false);
- assert.equal(engine.acceptTranscript("echo"),false);
+ engine.start();assert.equal(await engine.submit(new Float32Array([1])),true);
+ assert.equal(await engine.submit(new Float32Array([2])),false);
+ assert.equal(proofs.length,1);
  engine.partial("some words");await tick();
  assert.equal(signals[0].aborted,false);assert.equal(proofs.length,1);assert.deepEqual(partials,["some words"]);
- assert.equal(engine.acceptTranscript("new question"),true);await tick();
- assert.equal(signals[0].aborted,true);assert.deepEqual(calls,[["Read my notes",true],["echo",false],["new question",false]]);
+ assert.equal(await engine.submit(new Float32Array([3])),true);await tick();
+ assert.equal(signals[0].aborted,true);assert.deepEqual(calls,[["Read my notes",true],["new question",true]]);
  engine.stop();assert.equal(signals[1].aborted,true);
 });
 test("audio backlog is bounded and a revoked session cannot publish delayed verification",async()=>{

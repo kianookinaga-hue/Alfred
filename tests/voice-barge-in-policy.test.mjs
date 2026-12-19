@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import {createDuplexEngine} from "../duplex-engine.mjs";
 const context=vm.createContext({});
 vm.runInContext(await readFile(new URL("../voice-capture.js",import.meta.url),"utf8"),context);
 const cases=[
@@ -117,68 +116,67 @@ const begin=html.indexOf("function handleAlfredTranscript(id,text) {");
 const end=html.indexOf("async function submitVoiceTurn",begin);
 assert.ok(begin>=0&&end>begin);
 vm.runInContext(html.slice(begin,end),context);
-let duplex;
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(){
  const calls=[];
  Object.assign(context,{conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
- duplex?.stop();
- duplex=createDuplexEngine({verify:async()=>true,recognize:async x=>x,
-  route:(text,metadata)=>context.handleAlfredTranscript(1,text,metadata.ownerVerified),
-  interrupt:()=>context.interruptVoiceTurn(),
-  respond:(text,signal)=>context.submitVoiceTurn(1,async()=>text,signal)});
- duplex.start();
- return calls;
+ return {calls,deliver(text,id=1,ownerVerified=true){
+  if(id!==context.session)return;
+  const accepted=context.handleAlfredTranscript(id,text,ownerVerified);
+  if(typeof accepted==="string"&&accepted.trim()){
+   context.interruptVoiceTurn();
+   return context.submitVoiceTurn(id,async()=>accepted);
+  }
+ }};
 }
-function deliver(id,text){if(id===context.session)return duplex.acceptTranscript(text);}
 test("browser handler cancels old turn before submitting an interruption",async()=>{
- const calls=setup();
- deliver(1,"Wait, make a note: charge the Batphone");
+ const {calls,deliver}=setup();
+ await deliver("Wait, make a note: charge the Batphone");
  await tick();
- assert.deepEqual(calls,["abort","cancel","submit","make a note: charge the Batphone"]);
+ assert.deepEqual(calls,["abort","cancel","submit","Wait, make a note: charge the Batphone"]);
  assert.equal(context.turn,1);
 });
-test("browser handler ignores echoed speech and stale session transcripts",()=>{
- const calls=setup();
- deliver(1,"An existing reply from Alfred.");
- deliver(0,"Alfred, read my notes");
+test("browser handler ignores echoed speech and stale session audio",async()=>{
+ const {calls,deliver}=setup();
+ await deliver("An existing reply from Alfred.");
+ await deliver("Alfred, read my notes",0);
  assert.deepEqual(calls,[]);
 });
-test("browser handler pauses then resumes saved speech",()=>{
- const calls=setup();
- deliver(1,"Hold on Alfred");
+test("browser handler pauses then resumes saved speech",async()=>{
+ const {calls,deliver}=setup();
+ await deliver("Hold on Alfred");
  assert.equal(context.holding,true);
- deliver(1,"Continue Alfred");
+ await deliver("Continue Alfred");
  assert.equal(context.holding,false);
  assert.deepEqual(calls,["abort","cancel","An existing reply from Alfred."]);
 });
 
 test("focus mode rejects unrelated speech and preserves directed requests",async()=>{
- const calls=setup();
- deliver(1,"Alfred, focus mode");
+ const {calls,deliver}=setup();
+ await deliver("Alfred, focus mode");
  assert.equal(context.voiceFocusMode,true);
  assert.deepEqual(calls,["abort","cancel"]);
  calls.length=0;
- deliver(1,"read my notes");
+ await deliver("read my notes");
  assert.deepEqual(calls,[]);
- deliver(1,"Alfred, read my notes");
+ await deliver("Alfred, read my notes");
  await tick();
  assert.deepEqual(calls,["submit","Alfred, read my notes"]);
- deliver(1,"Alfred, normal conversation");
+ await deliver("Alfred, normal conversation");
  assert.equal(context.voiceFocusMode,false);
 });
 
 
-test("unverified echoed pause instructions never interrupt playback",()=>{
- const calls=setup();
+test("echoed pause instructions never interrupt playback",async()=>{
+ const {calls,deliver}=setup();
  context.latestSpeech="You can say hold on Alfred to pause.";
- deliver(1,"hold on Alfred");
+ await deliver("hold on Alfred");
  assert.deepEqual(calls,[]);
 });
-test("background speech cannot restart a response while the model is thinking",()=>{
- const calls=setup();
+test("background speech cannot restart a response while the model is thinking",async()=>{
+ const {calls,deliver}=setup();
  context.speaking=false;context.fastSpeechQueue.running=false;context.lastPlaybackFrame=-Infinity;
- deliver(1,"someone is talking");
+ await deliver("someone is talking",1,false);
  assert.deepEqual(calls,[]);
 });
 test("late exact echoes are rejected but a natural follow-up remains allowed",()=>{

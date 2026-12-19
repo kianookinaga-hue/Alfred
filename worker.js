@@ -27,7 +27,6 @@ import { analyzeImage } from "./image-analysis.js";
 import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
-import { realtimeTranscription } from "./realtime-transcription.js";
 import {cleanRuntimeEvent,runtimeIntent,runtimeInterestIntent,readRuntimeMirror,runtimeContext,describeRuntime} from "./persistent-runtime.js";
 import { localDecision } from "./decision-core.js";
 import { extendedDecision } from "./executive-core.js";
@@ -174,10 +173,6 @@ export default {
     }
     // Calendar is a separate installable app, protected by the same owner session.
     if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
-
-    if (url.pathname === "/api/live-transcribe") {
-      return realtimeTranscription(request, env, url);
-    }
 
     if(url.pathname==="/api/speech-bridge"){if(request.headers.get("Upgrade")?.toLowerCase()!=="websocket"||request.headers.get("Origin")!==url.origin)return new Response("Forbidden",{status:403});if(!env.SPEECH_BRIDGE)return new Response("Unavailable",{status:503});return env.SPEECH_BRIDGE.get(env.SPEECH_BRIDGE.idFromName("private")).fetch(request);}
     // ALFRED API

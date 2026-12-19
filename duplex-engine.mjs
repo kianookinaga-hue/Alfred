@@ -1,4 +1,4 @@
-// Shared live microphone intake and reply lifecycle. Rejected audio never
+// Shared local microphone intake and reply lifecycle. Rejected audio never
 // reaches recognition or interruption. Partial text is UI-only.
 export function createDuplexEngine({
  recognize,verify,route=text=>text,respond,interrupt=()=>{},onPartial=()=>{},
@@ -47,12 +47,6 @@ export function createDuplexEngine({
   get recognitionPending(){return draining||queue.length>0;},
   start(){reset();active=true;},
   stop(){active=false;reset();},
-  // Only the established live transcription socket may call this entry point.
-  // It cannot assert biometric verification.
-  acceptTranscript(text){
-   try{return publish(text,{ownerVerified:false},epoch);}
-   catch(error){if(active)onError(error);return false;}
-  },
   partial(text){if(active&&typeof text==="string"&&text.trim())onPartial(text.trim());},
   submit(audio){
    if(!active)return Promise.resolve(false);

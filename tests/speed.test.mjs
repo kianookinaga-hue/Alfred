@@ -45,10 +45,3 @@ test("failed speech cancels later phrases and reports the cause once",async()=>{
  const results=await Promise.all([q.enqueue("one"),q.enqueue("two")]);
  assert.deepEqual(results,[false,false]);assert.deepEqual(errors,["quota"]);
 });
-test("transcription distinguishes permanent provider errors from reconnectable failures",async()=>{
- const {transcriptionFailure}=await import("../realtime-transcription.js");
- assert.equal(transcriptionFailure("quota_exceeded").retryable,false);
- assert.equal(transcriptionFailure("unaccepted_terms").retryable,false);
- assert.equal(transcriptionFailure("rate_limited").retryable,true);
- assert.equal(transcriptionFailure("session_started"),null);
-});

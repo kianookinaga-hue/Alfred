@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {speakerRequest} from "../speaker-verification.js";
 const context=vm.createContext({});
 vm.runInContext(await readFile(new URL("../voice-capture.js",import.meta.url),"utf8"),context);
-const env={ALFRED_SPEAKER_URL:"https://speaker.example/",ALFRED_SPEAKER_TOKEN:"t".repeat(32),ELEVENLABS_API_KEY:"fake"};
+const env={ALFRED_SPEAKER_URL:"https://speaker.example/",ALFRED_SPEAKER_TOKEN:"t".repeat(32)};
 function req(action,body){return new Request("https://alfred.example/api/speaker/"+action,{method:"POST",headers:{Origin:"https://alfred.example",...(body?{"Content-Type":"audio/wav"}:{})},body});}
 const audio=new Uint8Array(48);
 const json=(body,status=200)=>Response.json(body,{status});
@@ -24,19 +24,18 @@ test("unknown speaker never reaches transcription",async()=>{
  const out=await speakerRequest(req("turn",audio),env,async(url,options)=>{count++;assert.equal(new URL(url).pathname,"/verify");assert.equal(options.headers.Authorization,"Bearer "+env.ALFRED_SPEAKER_TOKEN);return json({matched:false})});
  assert.equal(count,1);assert.deepEqual(await out.json(),{matched:false});
 });
-test("matched owner uses same WAV for Scribe and rejects multiple speakers",async()=>{
- for(const mixed of [false,true]){
+test("matched owner receives verification proof only; rejected speakers never pass",async()=>{
+ for(const matched of [true,false]){
   let count=0;
   const out=await speakerRequest(req("turn",audio),env,async(url,options)=>{
-   if(++count===1)return json({matched:true});
-   assert.equal(new URL(url).hostname,"api.elevenlabs.io");
-   assert.equal(options.body.get("model_id"),"scribe_v2");
-   assert.equal(options.body.get("diarize"),"true");
-   assert.equal(options.body.get("file").size,audio.length);
-   return json({text:"read notes",words:[{type:"word",speaker_id:"s1"},{type:"word",speaker_id:mixed?"s2":"s1"}]});
+   count++;
+   assert.equal(new URL(url).pathname,"/verify");
+   assert.equal(options.headers.Authorization,"Bearer "+env.ALFRED_SPEAKER_TOKEN);
+   assert.equal(options.body.size,audio.length);
+   return json({matched});
   });
-  assert.equal(count,2);
-  assert.deepEqual(await out.json(),mixed?{matched:false}:{matched:true,text:"read notes"});
+  assert.equal(count,1);
+  assert.deepEqual(await out.json(),{matched});
  }
 });
 test("invalid service result, failure and foreign origin fail closed",async()=>{
@@ -53,11 +52,13 @@ test("enrollment does not send recording to transcription",async()=>{
  assert.equal(count,1);assert.deepEqual(await out.json(),{configured:true,enrolled:true});
 });
 const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
-test("browser selects recognition automatically and cannot fall through to live socket after enrollment",()=>{
+test("browser preserves enrolled owner verification and supports unconfigured local hearing",()=>{
+ assert.match(html,/speaker\.enrolled!==true/);
  assert.match(html,/speaker\.configured!==true&&localStorage\.getItem\("alfred-owner-enrolled"\)==="1"/);
- assert.match(html,/if\(!localMode&&!verifiedMode\)connect\(\)/);
- assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"/);
+ assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"[^\n]+:true/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
- assert.match(html,/recognize:\(frames,proof\)=>localMode\?recognizer.recognize\(localAudio\(frames\)\):proof.text/);
+ assert.match(html,/import\("\.\/auditory-recognizer\.mjs"\)/);
+ assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
+ assert.doesNotMatch(html,/api\/live-transcribe|voiceParams\.get\("auditory"\)/);
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
 });
