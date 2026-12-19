@@ -119,7 +119,7 @@ vm.runInContext(html.slice(begin,end),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(){
  const calls=[];
- Object.assign(context,{conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},pocketUtterances:[],currentVoiceProvider:()=>"elevenlabs",transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false;context.pocketUtterances.length=0},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  return {calls,deliver(text,id=1,ownerVerified=true){
   if(id!==context.session)return;
   const accepted=context.handleAlfredTranscript(id,text,ownerVerified);
@@ -188,4 +188,29 @@ test("late exact echoes are rejected but a natural follow-up remains allowed",()
 test("quiet requests pause voice initiative and plain permission resumes listening",()=>{
  assert.equal(context.classifyAlfredTurn("be quiet",{protectedPlayback:true,ownerVerified:true}).action,"pause");
  assert.equal(context.classifyAlfredTurn("you can speak now",{holding:true,ownerVerified:true}).action,"resume");
+});
+
+
+test("original Pocket Voice queue is included in echo rejection",async()=>{
+ const {calls,deliver}=setup();
+ context.currentVoiceProvider=()=>"local";
+ context.fastSpeechQueue={running:false,items:[]};
+ context.latestSpeech="The second part of my reply.";
+ context.pocketUtterances=[{text:"You can say hold on Alfred to pause."},{text:context.latestSpeech}];
+ await deliver("hold on Alfred");
+ assert.equal(context.holding,false);
+ assert.deepEqual(calls,[]);
+});
+
+test("original Pocket Voice pauses and resumes queued text without switching provider",async()=>{
+ const {calls,deliver}=setup();
+ context.currentVoiceProvider=()=>"local";
+ context.fastSpeechQueue={running:false,items:[]};
+ context.pocketUtterances=[{text:"The first part."},{text:"And the rest."}];
+ await deliver("Hold on Alfred");
+ assert.equal(context.holding,true);
+ assert.equal(context.heldSpeech,"The first part. And the rest.");
+ await deliver("Continue Alfred");
+ assert.equal(context.holding,false);
+ assert.deepEqual(calls,["abort","cancel","The first part. And the rest."]);
 });
