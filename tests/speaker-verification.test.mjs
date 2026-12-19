@@ -58,6 +58,8 @@ test("browser selects recognition automatically and cannot fall through to live 
  assert.match(html,/if\(!localMode&&!verifiedMode\)connect\(\)/);
  assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
- assert.match(html,/recognize:\(frames,proof\)=>localMode\?recognizer.recognize\(localAudio\(frames\)\):proof.text/);
+ assert.match(html,/recognize:\(frames,proof\)=>verifiedMode\?proof.text:localMode\?recognizer.recognize\(localAudio\(frames\)\):proof.text/);
+ assert.ok(html.includes('const localMode=voiceParams.get("auditory")!=="remote";'));
+ assert.ok(html.includes("if(localMode&&!verifiedMode){"));
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
 });
