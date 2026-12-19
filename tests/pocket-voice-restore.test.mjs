@@ -1,0 +1,143 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import vm from "node:vm";
+import "../pocket-voice-core.js";
+const P=globalThis.AlfredPocketVoice;
+const pcm=(value=.2)=>new Float32Array(24000).fill(value);
+const record=(id,name="Alfred",value=.2)=>({id,name,pcm:pcm(value)});
+function storage(initial={}) {
+ const data=new Map(Object.entries(initial));
+ return {getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)};
+}
+const hash=async data=>data[0]>.3?"b".repeat(64):"a".repeat(64);
+const ref=(id="9",digest="a".repeat(64))=>({sourceId:id,digest,pcm:pcm(),label:"Recovered saved Alfred voice"});
+class FakeWorker {
+ constructor(){this.messages=[];this.terminated=false;}
+ postMessage(message) {
+  this.messages.push(message);
+  if(message.type==="load")queueMicrotask(()=>this.emit("loaded"));
+  if(message.type==="encode_voice")queueMicrotask(()=>this.emit("voice_encoded"));
+ }
+ emit(type,extras={}){this.onmessage?.({data:{type,...extras}});}
+ terminate(){this.terminated=true;}
+}
+function engine() {
+ const workers=[];
+ const e=new P.PocketEngine({makeWorker:()=>{const w=new FakeWorker();workers.push(w);return w;}, timeout:1000,cancelGrace:25});
+ return {e,workers};
+}
+test("recover explicitly selected legacy PCM without choosing an arbitrary other voice",async()=>{
+ const readVoices=async()=>[record(1,"Alternate"),record(2)];
+ const result=await P.loadReference({storage:storage({"alfred-clone-id":"2"}),readVoices,readBundled:()=>assert.fail("unexpected bundled fallback"),hash});
+ assert.equal(result.sourceId,"2");assert.equal(result.label,"Recovered saved Alfred voice");
+ assert.equal(P.chooseSavedVoice([record(1,"Other")],null),null);
+ assert.throws(()=>P.chooseSavedVoice([record(1),record(2)],null),/More than one/);
+});
+test("missing legacy profile uses the original bundled reference only for the explicit listening test",async()=>{
+ let called=0;
+ const result=await P.loadReference({storage:storage(),readVoices:async()=>[],readBundled:async()=>{called++;return pcm();},hash});
+ assert.equal(result.sourceId,P.BUNDLED);assert.match(result.label,/saved profile not found/);assert.equal(called,1);
+});
+test("approved voice must retain the exact profile and fingerprint",async()=>{
+ const st=storage();P.approve(ref(),st);
+ const approval=P.approved(st);assert.deepEqual(approval,{sourceId:"9",digest:"a".repeat(64)});
+ const got=await P.loadReference({approval,storage:st,readVoices:async()=>[record(9)],hash});
+ assert.equal(got.digest,approval.digest);
+ await assert.rejects(P.loadReference({approval,storage:st,readVoices:async()=>[record(9,"Alfred",.4)],hash}),/changed/);
+ await assert.rejects(P.loadReference({approval,storage:st,readVoices:async()=>[],readBundled:()=>assert.fail("must not fall back"),hash}),/missing/);
+ P.revoke(st);assert.equal(P.approved(st),null);
+});
+test("invalid legacy PCM never reaches the worker",()=>{
+ for(const v of [new Float32Array(24000),new Float32Array(24000).fill(NaN),new Float32Array(24001).fill(2),new Float32Array(240001).fill(.2)])
+   assert.throws(()=>P.pcmCopy(v),/valid short/);
+});
+test("load only custom voice models and reuse warmed original state",async()=>{
+ const {e,workers}=engine();
+ const a=e.warm(ref());const b=e.warm(ref());assert.equal(a,b);await a;
+ await e.warm(ref());
+ assert.equal(workers.length,1);
+ assert.deepEqual(workers[0].messages.map(m=>m.type),["load","encode_voice"]);
+ assert.equal(workers[0].messages[0].data.customOnly,true);
+ assert.equal(workers[0].messages[1].data.audio.length,24000);
+ await e.warm(ref("10","b".repeat(64)));
+ assert.deepEqual(workers[0].messages.map(m=>m.type),["load","encode_voice","encode_voice"]);
+});
+test("native startup failure can retry the same local model using the iPhone compatibility runtime",async()=>{
+ const native=new FakeWorker(),compat=new FakeWorker();
+ native.postMessage=function(message){this.messages.push(message);queueMicrotask(()=>this.emit("error",{error:"native WASM startup failed"}));};
+ const e=new P.PocketEngine({makeWorker:()=>native,makeCompatibilityWorker:()=>compat,timeout:1000});
+ await e.warm(ref());
+ assert.equal(native.terminated,true);
+ assert.deepEqual(compat.messages.map(m=>m.type),["load","encode_voice"]);
+ assert.equal(compat.messages[0].data.customOnly,true);
+ assert.equal(e.readyDigest,ref().digest);
+});
+test("stream chunks immediately before full inference completes; custom voice only",async()=>{
+ const {e,workers}=engine();await e.warm(ref());
+ const seen=[];let finished=false;
+ const generated=e.generate("Hello Kiano.",p=>seen.push(p.length)).then(v=>{finished=true;return v;});
+ const w=workers[0];assert.deepEqual(w.messages.at(-1).data,{text:"Hello Kiano.",voice:"custom",lowLatency:true});
+ w.emit("audio_chunk",{data:new Float32Array(5760).fill(.1)});
+ assert.deepEqual(seen,[5760]);assert.equal(finished,false);
+ w.emit("audio_chunk",{data:new Float32Array(1920).fill(.1)});w.emit("stream_ended");
+ const result=await generated;assert.equal(result.ok,true);assert.equal(result.audioSeconds,.32);
+ assert.notEqual(result.firstMs,null);
+});
+test("cancel discards late audio and waits for worker stop acknowledgement",async()=>{
+ const {e,workers}=engine();await e.warm(ref());let count=0;
+ const p=e.generate("Old reply",()=>count++),w=workers[0];
+ w.emit("audio_chunk",{data:new Float32Array(1920).fill(.2)});e.cancel();
+ assert.equal(w.messages.at(-1).type,"stop");
+ w.emit("audio_chunk",{data:new Float32Array(1920).fill(.2)});assert.equal(count,1);
+ await assert.rejects(e.generate("New reply",()=>{}),/busy/);
+ w.emit("generation_stopped");assert.equal((await p).ok,false);
+ const next=e.generate("New reply",()=>count++);w.emit("audio_chunk",{data:new Float32Array(1920).fill(.2)});w.emit("stream_ended");
+ assert.equal((await next).ok,true);assert.equal(count,2);
+});
+test("a stuck cancellation resets the worker rather than poisoning the next reply",async()=>{
+ const {e,workers}=engine();await e.warm(ref());
+ const p=e.generate("Old reply",()=>{});e.cancel();
+ await assert.rejects(p,/cancellation timed out/);assert.equal(workers[0].terminated,true);
+ await e.warm(ref());assert.equal(workers.length,2);
+});
+test("inference failure never falls back to presets or another service",async()=>{
+ const {e,workers}=engine();await e.warm(ref());const p=e.generate("Hello.",()=>{});
+ workers[0].emit("error",{error:"inference failed"});workers[0].emit("stream_ended");
+ await assert.rejects(p,/inference failed/);
+ assert.equal(workers[0].messages.filter(m=>m.type==="generate").length,1);
+});
+function context(){
+ const nodes=[];
+ return {currentTime:10,nodes,destination:{},createBuffer(_c,n,rate){return{duration:n/rate, getChannelData:()=>new Float32Array(n)};},
+ createBufferSource(){const n={connect(){},disconnect(){},start(t){this.when=t;},stop(){this.stopped=true;}};nodes.push(n);return n;}};
+}
+test("playback starts on first model chunk, schedules continuous audio, and stops at once",async()=>{
+ const c=context();let first=0;
+ const player=new P.StreamPlayer(c,{onFirst:()=>first++});
+ player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.045);
+ player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.285)<1e-8);
+ const drained=player.drain();player.cancel();assert.equal(await drained,false);assert.ok(c.nodes.every(n=>n.stopped));
+});
+test("release routes only an explicit locally approved profile to Pocket Voice",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const assets=await readFile(new URL("../.assetsignore",import.meta.url),"utf8");
+ const worker=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
+ assert.match(html,/return AlfredPocketVoice\.approved\(\) \? "local" : "elevenlabs"/);
+ assert.match(html,/id="test-original-voice"/);
+ assert.match(html,/id="approve-original-voice" hidden/);
+ assert.match(html,/if\(currentVoiceProvider\(\)==="local"\)\{\s*unlockCloneAudio\(\);\s*return speakOriginal/);
+ assert.match(assets,/!\/pocket-voice-core\.js/);
+ assert.match(worker,/emit\("generation_stopped"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=53"\)/);
+});
+
+test("worker decode batches adapt to estimated playback buffer without changing legacy defaults",async()=>{
+ const source=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
+ const scope={self:{location:{origin:"https://alfred.test"},postMessage(){}},console:{log(){}}};
+ vm.createContext(scope);vm.runInContext(source,scope);
+ const threshold=scope.playbackDecodeThreshold;
+ assert.equal(threshold(true,true,0),3);assert.equal(threshold(false,true,.2),3);
+ assert.equal(threshold(false,true,.8),6);assert.equal(threshold(false,true,1.3),12);
+ assert.equal(threshold(false,false,0),12);
+});

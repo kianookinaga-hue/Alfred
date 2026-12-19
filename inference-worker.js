@@ -1401,7 +1401,7 @@ function splitIntoBestSentences(text) {
 
 /* SPEECH GENERATION */
 
-async function startGeneration(text, voiceName) {
+async function startGeneration(text, voiceName, lowLatency = false) {
     if (generationActive) return;
 
     generationActive = true;
@@ -1440,7 +1440,8 @@ async function startGeneration(text, voiceName) {
             await runGenerationPipeline(
                 voiceName,
                 chunks,
-                framesAfterEos
+                framesAfterEos,
+                lowLatency
             );
         }
 
@@ -1452,23 +1453,36 @@ async function startGeneration(text, voiceName) {
         });
 
     } finally {
-        if (isGenerating) {
-            emit("stream_ended");
-
-            if (!failed) {
-                status("Finished", "idle");
-            }
-        }
-
+        // A stop finishes only when the ONNX pipeline has actually unwound.
+        // Clients must not start another reply while the previous one is active.
+        const completed = isGenerating;
         isGenerating = false;
         generationActive = false;
+        if (completed) {
+            emit("stream_ended");
+            if (!failed) status("Finished", "idle");
+        } else {
+            emit("generation_stopped");
+        }
     }
+}
+
+// During the start of a streaming reply decode smaller batches to avoid
+// the original 3-frame / 12-frame startup gap. Larger batches resume when
+// enough audio is buffered. This changes batching, not voice conditioning.
+function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
+    if (firstAudio) return 3;
+    if (!lowLatency) return 12;
+    if (bufferedSeconds < 0.6) return 3;
+    if (bufferedSeconds < 1.2) return 6;
+    return 12;
 }
 
 async function runGenerationPipeline(
     voiceName,
     chunks,
-    framesAfterEos
+    framesAfterEos,
+    lowLatency = false
 ) {
     const baseFlowState =
         voiceConditioningCache.get(voiceName);
@@ -1492,6 +1506,7 @@ async function runGenerationPipeline(
     );
 
     let firstAudio = true;
+    let firstAudioAt = null;
     let totalFrames = 0;
     let totalFlowTime = 0;
     let totalDecodeTime = 0;
@@ -1637,6 +1652,7 @@ async function runGenerationPipeline(
                 [audio.buffer]
             );
 
+            if (firstAudio) firstAudioAt = performance.now();
             firstAudio = false;
             chunkStart = false;
             chunkTime = 0;
@@ -1741,8 +1757,12 @@ async function runGenerationPipeline(
                 shouldStop ||
                 step === MAX_FRAMES - 1;
 
-            const threshold =
-                firstAudio ? 3 : 12;
+            const bufferedSeconds = firstAudioAt === null ? 0 : Math.max(
+                0,
+                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate -
+                (performance.now() - firstAudioAt) / 1000
+            );
+            const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds);
 
             if (
                 finalFrame ||
@@ -1923,7 +1943,8 @@ self.onmessage = async function (event) {
 
             await startGeneration(
                 data.text,
-                data.voice || currentVoiceName
+                data.voice || currentVoiceName,
+                data.lowLatency === true
             );
         }
 
