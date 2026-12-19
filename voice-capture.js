@@ -89,17 +89,17 @@ function createUtteranceDetector(sampleRate) {
 }
 
 // Transcript-level barge-in guard; not biometric speaker verification.
-function classifyAlfredTurn(input,{protectedPlayback=false,recentPlayback=false,holding=false,spoken=[],ownerVerified=false}={}){
+function classifyAlfredTurn(input,{protectedPlayback=false,recentPlayback=false,holding=false,spoken=[],ownerVerified=false,directedCue=false}={}){
  const text=String(input||"").trim();
  const normalize=s=>String(s||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
  const q=normalize(text);
  if(!q)return {action:"ignore"};
  if((protectedPlayback||recentPlayback)&&spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
  if(/^(?:(?:hey )?alfred )?(?:hold on|wait|stop|stop talking|be quiet|stay quiet|give me a moment|give me a minute|not now)(?: alfred)?$/.test(q))return {action:"pause"};
- if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?(?:continue|you can talk now|you can speak now)(?: alfred)?$/.test(q))return {action:"resume"};
+ if(holding&&/^(?:(?:hey )?alfred )?(?:(?:okay|ok|please) )?(?:continue|you can talk now|you can speak now|i m back|i am back)(?: alfred)?$/.test(q))return {action:"resume"};
  if(!protectedPlayback&&!holding)return {action:"submit",text};
  if(spoken.some(s=>{const n=normalize(s);return n&&(n===q||(q.split(" ").length>=3&&(" "+n+" ").includes(" "+q+" ")));}))return {action:"ignore"};
- if(ownerVerified&&!/^(?:yes|yeah|okay|ok|mhm|uh huh|thanks|thank you|right|sure|please|alfred)$/.test(q))return {action:"submit",text};
+ if((ownerVerified||directedCue)&&!/^(?:yes|yeah|okay|ok|mhm|uh huh|thanks|thank you|right|sure|please|alfred)$/.test(q))return {action:"submit",text};
  // Require a clear interruption cue when the speaker is not verified.
  const addressed=/^(?:hey\s+)?alfred\b[\s,.:!?-]*(.+)$/iu.exec(text);
  const correction=/^(?:hold\s+on|wait|stop|actually)\b[\s,.:!?-]+(.+)$/iu.exec(text);
@@ -164,4 +164,121 @@ function createVerifiedUtteranceQueue({verify,onResult,onError=()=>{},onOverflow
     },
     clear(){pending.length=0;}
   };
+}
+
+// Hands-free is a durable owner preference, not an unrestricted background
+// recorder. The host can stop capture whenever visibility, network or access
+// changes; asynchronous starts are invalidated before a new session begins.
+function createHandsFreeSession({
+ enabled=true,savePreference=()=>{},visible,online,hasCredential,start,stop,
+ onState=()=>{},onError=()=>{},now=Date.now
+}){
+ let wanted=enabled!==false,phase=wanted?"standby":"off",generation=0,locked=false;
+ let lastInterruption=-Infinity,starting=null,waitingForGesture=false,blocked=false;
+ const state=()=>({enabled:wanted,phase,waitingForGesture});
+ const publish=()=>onState(state());
+ function halt(next,preserveGate=false){
+  generation++;starting=null;if(!preserveGate)waitingForGesture=false;
+  stop();phase=next;publish();
+ }
+ function attempt(gesture=false){
+  if(!wanted||locked||!visible()||!online()||phase==="active"||phase==="starting")return Promise.resolve(false);
+  if(blocked&&!gesture){phase="blocked";publish();return Promise.resolve(false);}
+  if(!gesture&&(!hasCredential()||waitingForGesture)){
+   phase="activation";waitingForGesture=true;publish();return Promise.resolve(false);
+  }
+  const id=++generation;phase="starting";waitingForGesture=false;blocked=false;publish();
+  // Invoke synchronously from the owner's gesture when required by WebKit.
+  let result;
+  try{result=start({gesture});}catch(e){result=Promise.reject(e);}
+  starting=Promise.resolve(result).then(ok=>{
+   if(id!==generation||!wanted||locked||!visible()||!online())return false;
+   if(ok===false){blocked=true;halt("blocked");return false;}
+   phase="active";publish();return true;
+  }).catch(error=>{
+   if(id!==generation)return false;
+   const needsActivation=error?.name==="AudioActivationRequired"&&!gesture;
+   blocked=!needsActivation;halt(needsActivation?"activation":"blocked");
+   waitingForGesture=needsActivation;publish();onError(error,needsActivation);
+   return false;
+  }).finally(()=>{if(id===generation)starting=null;});
+  return starting;
+ }
+ function refresh(){
+  if(locked||!wanted)return Promise.resolve(false);
+  if(!visible()||!online()){
+   if(phase!=="standby")halt("standby",true);
+   return Promise.resolve(false);
+  }
+  return attempt(false);
+ }
+ publish();
+ return {
+  state,
+  refresh,
+  activate(){return wanted&&phase==="activation"?attempt(true):Promise.resolve(false);},
+  toggle(){
+   if(locked)return Promise.resolve(false);
+   if(wanted&&(phase==="active"||phase==="starting"||phase==="standby")){
+    wanted=false;savePreference(false);halt("off");return Promise.resolve(false);
+   }
+   wanted=true;blocked=false;savePreference(true);return attempt(true);
+  },
+  suspend(){if(wanted&&!locked&&phase!=="off"&&phase!=="standby")halt("standby",true);},
+  fault(){blocked=true;halt(wanted?"blocked":"off");},
+  interruption(){
+   if(!wanted||locked)return Promise.resolve(false);
+   if(now()-lastInterruption<30000){blocked=true;halt("blocked");return Promise.resolve(false);}
+   lastInterruption=now();blocked=false;halt("standby");return refresh();
+  },
+  lock(){locked=true;halt("off");}
+ };
+}
+
+// Directed-speech attention is intentionally independent of speaker identity.
+// A recent exchange makes ordinary follow-ups natural, while explicit asides,
+// another addressee and isolated ambient fragments do not trigger a reply.
+function classifyAlfredAddress(input,{engaged=false,awaitingAnswer=false,aside=false,ownerVerified=false,holding=false,protectedPlayback=false}={}){
+ const text=String(input??"").trim(),q=text.toLowerCase().replace(/[^\p{L}\p{N}'’]+/gu," ").trim();
+ const result=(action,cue=null)=>({action,cue});
+ if(!q)return result("ignore");
+ const named=/^(?:hey\s+)?alfred\b(?:[\s,.:!?-]+|$)/i.test(text)||/[,;:]\s*alfred[.!? ]*$/i.test(text)||/^(?:hold on|wait|stop|be quiet|continue|please continue|you can speak now|you can talk now)\s+alfred[.!? ]*$/i.test(text);
+ const other=/^(?:(?:hey|yo|hi|hello)\s+)?(?:mom|mum|dad|bro|sis|guys|everyone|team|sir|ma'am|siri|alexa|google|chatgpt)\b(?:[\s,.:!?-]+|$)/i.test(text)&&!named
+   ||/^(?:hey|yo|hi|hello)\s+(?!(?:alfred|there|how|what|can|could|would|do|did|are|is|will|good|i|you)\b)[A-Z][\p{L}'’-]{1,24}(?:\s*[,!:]|\s+(?=can|could|would|will|did|do|are|please|listen|what|where)\b)/u.test(text)
+   ||/^(?!(?:alfred|okay|ok|alright|right|actually|please|well|so|hey|hi|hello|wait|look|listen|sure|yes|no|now|then)\b)[\p{L}][\p{L}'’-]{1,24},\s+(?:can|could|would|will|did|do|are|please|listen|hey|what|where)\b/iu.test(text);
+ // A deliberate aside suppresses proactive talk, without stopping the session.
+ if(/\b(?:i(?:'m| am) not talking to you|i(?:'m| am) talking to (?:someone|somebody|him|her|them|my (?:mom|mum|dad|friend))|not you alfred|i(?:'m| am) on (?:the|a) (?:phone|call)|don't answer (?:that|this)|i wasn't talking to you)\b/i.test(text))return result("aside");
+ if(other)return result("ignore","elsewhere");
+ const returned=/^(?:(?:okay|ok|right|alright)[ ,]+)?(?:i(?:'m| am) back|you can (?:talk|speak) now|resume our conversation|back to (?:you|our conversation))[.!? ]*$/i.test(text);
+ if(returned)return result("resume");
+ if(named)return result("direct","name");
+ const quiet=/^(?:hold on|wait|stop|stop talking|be quiet|stay quiet|give me a moment|give me a minute|not now)[.!? ]*$/i.test(text);
+ if(quiet)return result(protectedPlayback||engaged||holding?"direct":"ignore");
+ if(holding||aside)return result("ignore");
+ // Obvious assistant-facing requests and questions can reopen a conversation
+ // even after a long period of silence. No repeated wake phrase is required.
+ const directed=/^(?:(?:hey|okay|ok|right|alright|please)[ ,]+)*(?:tell me|show me|i (?:need|want|would like) (?:your help|your opinion|to ask you|to talk to you)|read (?:me|my|the)|check (?:my|the|your)|look up|find (?:me|my|the)|search (?:for|the)|remember|remind me|make a note|take a note|add (?:a|an|this|to)|set (?:a|an|my|the)|open (?:my|the|batcomputer)|can you|could you|would you|will you|do you|did you|have you|are you|what['’]s|how['’]s|where['’]s|who['’]s|when['’]s|why['’]s|what (?:time|day|date|is|are|was|were|do|did|does|can|could|should|would|happened|about)|which (?:one|is|are|would|should|do)|how (?:are|is|do|did|does|can|should|would|much|many|long)|when (?:is|are|was|will|did|do)|where (?:is|are|was|can|should|did)|why (?:is|are|do|did|does|would|should)|who (?:is|are|was)|good (?:morning|afternoon|evening)|hello|hey there|hi)[\s,.:!?-]*\b/i.test(text);
+ if(directed)return result("direct","request");
+ // A meaningful conversational continuation can be a statement, not a command.
+ // Short acknowledgements only count when there is a genuine current question.
+ const fragment=/^(?:yes|yeah|yep|no|nah|okay|ok|mhm|mm hmm|uh huh|right|sure|thank you|thanks|please|huh|what|sorry|\d+)$/.test(q);
+ if(fragment)return result(engaged&&awaitingAnswer?"direct":"ignore");
+ if(engaged&&(q.split(" ").length>=2||ownerVerified))return result("direct","continuation");
+ return result("ignore");
+}
+function createConversationAttention({clock=Date.now,windowMs=90000}={}){
+ let until=0,awaitingAnswer=false,aside=false,elsewhereUntil=0;
+ return {
+  get aside(){return aside||clock()<elsewhereUntil;},
+  reset(){until=0;awaitingAnswer=false;aside=false;elsewhereUntil=0;},
+  opened(){until=clock()+Math.min(windowMs,25000);awaitingAnswer=false;aside=false;elsewhereUntil=0;},
+  spoke(text){until=clock()+windowMs;awaitingAnswer=/\?\s*$/.test(String(text||""));},
+  inspect(text,options={}){return classifyAlfredAddress(text,{...options,aside,engaged:clock()<until&&clock()>=elsewhereUntil,awaitingAnswer});},
+  accept(result){
+   if(result.action==="aside"){aside=true;until=0;awaitingAnswer=false;}
+   if(result.cue==="elsewhere"){elsewhereUntil=clock()+15000;until=0;awaitingAnswer=false;}
+   if(result.action==="direct"||result.action==="resume"){aside=false;elsewhereUntil=0;until=clock()+windowMs;awaitingAnswer=false;}
+  },
+  hear(text,options={}){const result=this.inspect(text,options);this.accept(result);return result;}
+ };
 }

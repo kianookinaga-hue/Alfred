@@ -121,7 +121,7 @@ let duplex;
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(){
  const calls=[];
- Object.assign(context,{voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  duplex?.stop();
  duplex=createDuplexEngine({verify:async()=>true,recognize:async x=>x,
   route:(text,metadata)=>context.handleAlfredTranscript(1,text,metadata.ownerVerified),
