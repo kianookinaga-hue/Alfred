@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("microphone uses only local Whisper while speaker verification returns no transcript",()=>{
  const html=read("index.html"),speaker=read("speaker-verification.js"),worker=read("worker.js");
- assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
+ assert.match(html,/recognize:async frames=>\{[\s\S]*?const audio=localAudio\(frames\);[\s\S]*?recognizer\.recognize\(audio\)/);
  assert.doesNotMatch(html+speaker+worker,/scribe_v2|api\.elevenlabs\.io\/v1\/speech-to-text|\/api\/live-transcribe/);
  assert.match(speaker,/return reply\(\{matched:true\}\)/);
  assert.match(speaker,/if\(data\.matched===false\)return reply\(\{matched:false\}\)/);

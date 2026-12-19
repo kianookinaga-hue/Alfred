@@ -2,7 +2,7 @@
 // reaches recognition or interruption. Partial text is UI-only.
 export function createDuplexEngine({
  recognize,verify,route=text=>text,respond,interrupt=()=>{},onPartial=()=>{},
- onError=()=>{},onOverflow=()=>{},maxPending=3
+ onError=()=>{},onOverflow=()=>{},onExpired=()=>{},maxPending=3,maxQueueAgeMs=10000,clock=()=>performance.now()
 }){
  let epoch=0,active=false,queue=[],draining=false,reply=null;
  const current=generation=>active&&generation===epoch;
@@ -32,6 +32,7 @@ export function createDuplexEngine({
     const job=queue.shift();let accepted=false;
     try{
      if(current(job.generation)){
+      if(clock()-job.queuedAt>maxQueueAgeMs){onExpired();continue;}
       const proof=await verify(job.audio);
       if(current(job.generation)&&(proof===true||proof?.matched===true)){
        const text=await recognize(job.audio,proof);
@@ -51,7 +52,7 @@ export function createDuplexEngine({
   submit(audio){
    if(!active)return Promise.resolve(false);
    if(queue.length>=maxPending){onOverflow();return Promise.resolve(false);}
-   return new Promise(resolve=>{queue.push({audio,generation:epoch,resolve});void drain();});
+   return new Promise(resolve=>{queue.push({audio,generation:epoch,queuedAt:clock(),resolve});void drain();});
   }
  };
 }

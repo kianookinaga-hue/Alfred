@@ -83,7 +83,15 @@ globalThis.AlfredSpeechQueue = class {
 // Start the first complete sentence while the model is still generating its reply.
 // Subsequent text remains one continuous performance, rather than one request per token.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.pending=[];this.finished=false; }
+  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.pending=[];this.finished=false;this.failed=false; }
+  queue(text,previous) {
+    let result;
+    try{result=this.enqueue(text,previous);}catch{result=false;}
+    const task=Promise.resolve(result).then(ok=>{
+      if(!ok)this.failed=true;return Boolean(ok);
+    },()=>{this.failed=true;return false;});
+    this.pending.push(task);
+  }
   update(full) {
     if(this.finished||this.first||typeof full!=="string")return;
     const text=full.trimStart();
@@ -97,7 +105,7 @@ globalThis.AlfredEarlySpeech = class {
       const first=text.slice(0,end).trim();
       if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
       this.first=first;
-      this.pending.push(Promise.resolve(this.enqueue(first,"")));
+      this.queue(first,"");
       return;
     }
   }
@@ -109,7 +117,8 @@ globalThis.AlfredEarlySpeech = class {
     // If a provider's final response doesn't agree with the stream, don't replay the first sentence.
     if(this.first&&!text.startsWith(this.first))return false;
     const rest=text.slice(this.first.length).trim();
-    if(rest)this.pending.push(Promise.resolve(this.enqueue(rest,this.first.slice(-400))));
+    if(this.failed)return false;
+    if(rest)this.queue(rest,this.first.slice(-400));
     return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
   }
 };

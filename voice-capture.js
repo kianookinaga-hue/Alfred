@@ -45,7 +45,7 @@ function createUtteranceDetector(sampleRate) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.85 : 0.70) && elapsed < 20) return null;
+      if (quiet < (voiced > 1.3 ? 0.85 : 0.60) && elapsed < 20) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
       reset();
@@ -91,7 +91,9 @@ function classifyAlfredFocus(input,{focused=false,spoken=[]}={}){
 }
 
 async function ownerSpeakerRequest(action,key,audio,signal){
- const response=await fetch("/api/speaker/"+action,{method:"POST",headers:{Authorization:"Bearer "+key,...(audio?{"Content-Type":"audio/wav"}:{})},body:audio,signal,cache:"no-store"});
+ const deadline=AbortSignal.timeout(action==="enroll"?25000:12000);
+ const requestSignal=signal?AbortSignal.any([signal,deadline]):deadline;
+ const response=await fetch("/api/speaker/"+action,{method:"POST",headers:{Authorization:"Bearer "+key,...(audio?{"Content-Type":"audio/wav"}:{})},body:audio,signal:requestSignal,cache:"no-store"});
  const data=await response.json();
  if(!response.ok)throw Error(data.error||"Speaker recognition unavailable");
  return data;
@@ -216,7 +218,7 @@ function classifyAlfredAddress(input,{engaged=false,awaitingAnswer=false,aside=f
  if(/\b(?:i(?:'m| am) not talking to you|i(?:'m| am) talking to (?:someone|somebody|him|her|them|my (?:mom|mum|dad|friend))|not you alfred|i(?:'m| am) on (?:the|a) (?:phone|call)|don't answer (?:that|this)|i wasn't talking to you)\b/i.test(text))return result("aside");
  if(other)return result("ignore","elsewhere");
  const returned=/^(?:(?:okay|ok|right|alright)[ ,]+)?(?:i(?:'m| am) back|you can (?:talk|speak) now|resume our conversation|back to (?:you|our conversation))[.!? ]*$/i.test(text);
- if(returned)return result("resume");
+ if(returned||(holding&&/^(?:(?:okay|ok|please)[ ,]+)?continue[.!? ]*$/i.test(text)))return result("resume");
  if(named)return result("direct","name");
  const quiet=/^(?:hold on|wait|stop|stop talking|be quiet|stay quiet|give me a moment|give me a minute|not now)[.!? ]*$/i.test(text);
  if(quiet)return result(protectedPlayback||engaged||holding?"direct":"ignore");
