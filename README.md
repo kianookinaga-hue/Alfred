@@ -142,3 +142,52 @@ evaluation results and release gates. After a reviewed release and recorded
 scheduled cycle, ask Alfred, “What have you learned from your mistakes?”
 for a grounded learning report. This changes no voice provider and adds no
 model calls or external actions.
+
+## Original Pocket Voice restoration (opt-in review branch)
+
+The original Build 52 Pocket Voice studio and the same existing
+English 2026-04 Pocket TTS ONNX model gateway are retained. No new foundation
+model, weights, or unrelated speaker preset is introduced. The original
+`pocket-voice-db` IndexedDB store is read-only during recovery. On the **same
+iPhone, same Alfred website origin and same Safari/Home Screen storage context**
+where the original voice was saved, open Alfred **Settings → Restore and listen
+to original voice**. A previously selected saved profile or one unambiguous
+saved Alfred profile is preferred. If it is absent, the explicit listening test
+uses the existing bundled original recording and identifies that source. Other
+saved voices are not selected automatically. Only use authorized recordings.
+
+The test speaks a new sentence using the local model. After the entire test
+plays, **Use this original voice** binds approval to the reference's SHA-256
+fingerprint on this device. Approval does not change other devices, and an
+inference error, missing approved profile, or changed fingerprint never triggers
+a fallback voice. The previous production provider remains the default until
+the owner approves locally. **Return to previous provider** is an explicit
+rollback; it does not erase voice profiles. Clearing browser storage may remove
+the saved profile and approval. No recording or biometric voice embedding is
+modified, copied to a server, or committed by this feature.
+
+Speed improvements: a custom-only model load skips the unrelated built-in voice
+bank; the selected conditioning state is kept warm; the first PCM chunk is
+scheduled immediately, and subsequent decode batches adapt to estimated audio
+buffering. The worker runs off the UI thread when supported. The existing iOS
+main-thread runtime can be retried once if native worker startup fails, using
+the same original voice, not an alternative speaker or cloud service. The
+cancellation handshake waits until generation actually stops before another
+reply starts, while scheduled playback is silenced immediately. Original voice
+queue text participates in the existing echo screening and hold/resume logic.
+
+The first model download still requires a network connection and local storage;
+warm speech inference runs on device. This only replaces the spoken-reply
+provider after approval, not chat intelligence, Whisper transcription,
+authentication, or other Alfred functions. The browser's memory and CPU
+capacity are important, particularly on the iPhone 13 mini. Actual time to first
+audible speech, similarity, natural delivery, playback underruns, Bluetooth and
+memory stability must be measured on the owner's iPhone. The listening-test UI
+reports first **scheduled** audio after warm model start, not microphone-to-
+speaker latency; passing software tests do not establish real neural inference
+or voice fidelity. No deployment or device approval has been performed.
+
+Targeted tests: `node --test tests/pocket-voice-restore.test.mjs`. They exercise
+legacy selection, fingerprint binding, fail-closed behavior, custom-only
+initialization, runtime retry, incremental PCM scheduling, adaptive model
+batching, cancellation, and opt-in routing using synthetic protocol fixtures.
