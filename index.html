@@ -1572,9 +1572,9 @@ async function startBarge({gesture=false}={}) {
     const speakerKey=getAccessKey();
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
-    if(speaker.configured!==true)throw Error("Owner recognition is required. Configure the private speaker service before using the microphone.");
-    let enrolling=speaker.enrolled!==true;
-    const verifiedMode=true;
+    if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
+    const verifiedMode=speaker.configured===true;
+    let enrolling=verifiedMode&&speaker.enrolled!==true;
     if(enrolling&&!window.confirm("Set up automatic voice recognition? In a quiet room, Alfred will collect 12 seconds of your speech for a private voice profile on your own speaker server. Raw audio is not retained by that server. Future utterances are verified there and transcribed locally. Continue?")){stop();notice("Voice enrollment canceled.");return;}
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
@@ -1596,7 +1596,7 @@ async function startBarge({gesture=false}={}) {
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
       // Verification is separate from transcription; Whisper stays on-device.
-      verify:frames=>ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal),
+      verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
