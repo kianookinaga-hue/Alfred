@@ -1,0 +1,355 @@
+{
+  "fixtureCount": 45,
+  "baseline": {
+    "exact": 15,
+    "total": 45,
+    "unsupportedPromotions": 20,
+    "trueSupportRecovered": 9,
+    "trueSupportTotal": 10,
+    "supportRecall": 0.9,
+    "conflictsDetected": 0,
+    "conflictTotal": 7,
+    "conflictRecall": 0,
+    "confusion": {
+      "supported": {
+        "supported": 9,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 1
+      },
+      "refuted": {
+        "supported": 2,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 6
+      },
+      "conflict": {
+        "supported": 4,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 3
+      },
+      "insufficient": {
+        "supported": 14,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 6
+      }
+    }
+  },
+  "candidate": {
+    "exact": 39,
+    "total": 45,
+    "unsupportedPromotions": 0,
+    "trueSupportRecovered": 7,
+    "trueSupportTotal": 10,
+    "supportRecall": 0.7,
+    "conflictsDetected": 6,
+    "conflictTotal": 7,
+    "conflictRecall": 0.8571428571428571,
+    "confusion": {
+      "supported": {
+        "supported": 7,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 3
+      },
+      "refuted": {
+        "supported": 0,
+        "refuted": 6,
+        "conflict": 0,
+        "insufficient": 2
+      },
+      "conflict": {
+        "supported": 0,
+        "refuted": 0,
+        "conflict": 6,
+        "insufficient": 1
+      },
+      "insufficient": {
+        "supported": 0,
+        "refuted": 0,
+        "conflict": 0,
+        "insufficient": 20
+      }
+    }
+  },
+  "gate": {
+    "fewerUnsupportedPromotions": true,
+    "supportRecallAtLeastHalf": true,
+    "conflictRecallAtLeastHalf": true
+  },
+  "gatePassed": true,
+  "rows": [
+    {
+      "name": "explicit pair",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "is-range wording",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "dash variation",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "inclusive between",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "covering larger range",
+      "expected": "supported",
+      "legacy": "insufficient",
+      "candidate": "supported"
+    },
+    {
+      "name": "mixed case",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "support with unrelated text",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "supported"
+    },
+    {
+      "name": "natural paraphrase one",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "natural paraphrase two",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "natural paraphrase three",
+      "expected": "supported",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "explicit refutations",
+      "expected": "refuted",
+      "legacy": "supported",
+      "candidate": "refuted"
+    },
+    {
+      "name": "single counterexample plus range",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "refuted"
+    },
+    {
+      "name": "different counterexamples",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "refuted"
+    },
+    {
+      "name": "intersecting counterexample range",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "refuted"
+    },
+    {
+      "name": "explicit false between",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "refuted"
+    },
+    {
+      "name": "refutation with unrelated context",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "refuted"
+    },
+    {
+      "name": "paraphrased refutation",
+      "expected": "refuted",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "alternative wording refutation",
+      "expected": "refuted",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "range conflict",
+      "expected": "conflict",
+      "legacy": "supported",
+      "candidate": "conflict"
+    },
+    {
+      "name": "single counterexample conflict",
+      "expected": "conflict",
+      "legacy": "insufficient",
+      "candidate": "conflict"
+    },
+    {
+      "name": "range overlap conflict",
+      "expected": "conflict",
+      "legacy": "insufficient",
+      "candidate": "conflict"
+    },
+    {
+      "name": "within-source conflict",
+      "expected": "conflict",
+      "legacy": "insufficient",
+      "candidate": "conflict"
+    },
+    {
+      "name": "copied-origin conflict",
+      "expected": "conflict",
+      "legacy": "supported",
+      "candidate": "conflict"
+    },
+    {
+      "name": "conflict plus padding",
+      "expected": "conflict",
+      "legacy": "supported",
+      "candidate": "conflict"
+    },
+    {
+      "name": "paraphrased conflict",
+      "expected": "conflict",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "numbers in unrelated context",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "different subject",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "hypothetical",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "quoted false claim",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "partial ranges",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "false outside target",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "single explicit support",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "single explicit refutation",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "same exact text",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "same text punctuation",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "syndicated source",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "syndicated refutation",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "qualifying multi-clause sentence",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "invalid range order",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "ambiguous boundaries",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "imperative injection",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "application outcome instead of property",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "only necessary condition",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "single positives do not establish universal",
+      "expected": "insufficient",
+      "legacy": "insufficient",
+      "candidate": "insufficient"
+    },
+    {
+      "name": "uncertain assertion",
+      "expected": "insufficient",
+      "legacy": "supported",
+      "candidate": "insufficient"
+    }
+  ]
+}
