@@ -1,0 +1,258 @@
+/* Alfred's original Pocket Voice engine — same-origin, on-device restoration.
+ * Existing voice profiles are read only. Never fall back to a preset or paid TTS.
+ */
+(function(root) {
+  "use strict";
+  const RATE = 24000;
+  const APPROVAL = "alfred-pocket-voice-approved-v1";
+  const BUNDLED = "bundled-alfred";
+  const MAX_PCM = RATE * 10;
+  const err = text => new Error(text);
+  const validText = text => typeof text === "string" && text.trim() && text.length <= 4000;
+
+  function pcmCopy(value) {
+    let result;
+    if(value instanceof Float32Array) result = new Float32Array(value);
+    else if(value instanceof ArrayBuffer && value.byteLength % 4 === 0) result = new Float32Array(value.slice(0));
+    else if(Array.isArray(value) && value.length <= MAX_PCM) result = Float32Array.from(value);
+    else throw err("The saved recording is unreadable.");
+    if(result.length < RATE || result.length > MAX_PCM || result.some(x => !Number.isFinite(x) || Math.abs(x)>1.01) || !result.some(x => Math.abs(x)>0.0001))
+      throw err("The saved recording is not a valid short 24 kHz voice reference.");
+    return result;
+  }
+
+  function chooseSavedVoice(voices, preferredId) {
+    if(!Array.isArray(voices)) return null;
+    if(preferredId && preferredId!==BUNDLED) {
+      const exact=voices.find(v=>String(v.id)===String(preferredId));
+      if(exact) return exact;
+    }
+    const named=voices.filter(v=>typeof v.name==="string" && /^alfred(?:\b|$)/i.test(v.name.trim()));
+    if(named.length>1) throw err("More than one saved Alfred voice exists. Select the original in Voice Studio first.");
+    return named[0] || null;
+  }
+
+  function readSavedVoices(idb=root.indexedDB) {
+    if(!idb) return Promise.reject(err("Voice storage is unavailable in this browser."));
+    return new Promise((resolve,reject)=>{
+      const request=idb.open("pocket-voice-db");
+      let missing=false;
+      request.onupgradeneeded=()=>{
+        // An absent database must not be recreated or replace the old profile.
+        missing=true;
+        request.transaction.abort();
+      };
+      request.onerror=()=>missing?resolve([]):reject(err("Could not read the original voice profile."));
+      request.onblocked=()=>reject(err("Close other Alfred tabs and try again."));
+      request.onsuccess=()=>{
+        const db=request.result;
+        if(!db.objectStoreNames.contains("voices")) {db.close();resolve([]);return;}
+        try {
+          const get=db.transaction("voices","readonly").objectStore("voices").getAll();
+          get.onsuccess=()=>{db.close();resolve(get.result);};
+          get.onerror=()=>{db.close();reject(err("Could not read the original voice profile."));};
+        } catch(e) {db.close();reject(e);}
+      };
+    });
+  }
+
+  async function fingerprint(pcm, crypto=root.crypto) {
+    if(!crypto?.subtle) throw err("Secure voice verification is unavailable.");
+    const hash=await crypto.subtle.digest("SHA-256",pcm.buffer);
+    return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  }
+
+  function approved(storage=root.localStorage) {
+    try {
+      const value=JSON.parse(storage.getItem(APPROVAL)||"null");
+      return value && typeof value.sourceId==="string" && /^[a-f0-9]{64}$/.test(value.digest) ? value : null;
+    } catch {return null;}
+  }
+
+  function approve(reference, storage=root.localStorage) {
+    if(!reference || typeof reference.sourceId!=="string" || !/^[a-f0-9]{64}$/.test(reference.digest)) throw err("Listen to a completed restoration test first.");
+    storage.setItem(APPROVAL,JSON.stringify({sourceId:reference.sourceId,digest:reference.digest}));
+  }
+
+  function revoke(storage=root.localStorage) {storage.removeItem(APPROVAL);}
+
+  async function loadBundled() {
+    const response=await fetch("/alfred-voice.mp3.mp3",{credentials:"same-origin",cache:"default"});
+    if(!response.ok) throw err("Alfred's original recording is unavailable.");
+    const audio=await response.arrayBuffer();
+    const Audio=root.AudioContext||root.webkitAudioContext;
+    if(!Audio) throw err("This browser cannot decode the original recording.");
+    const ctx=new Audio({sampleRate:RATE});
+    try {
+      const data=await ctx.decodeAudioData(audio);
+      // Keep the original studio's ten-second conditioning window.
+      const samples=Math.min(Math.floor(data.duration*RATE),MAX_PCM);
+      if(samples<RATE) throw err("Original recording is too short.");
+      if(data.sampleRate===RATE && data.numberOfChannels===1) return pcmCopy(data.getChannelData(0).slice(0,samples));
+      const Offline=root.OfflineAudioContext||root.webkitOfflineAudioContext;
+      if(!Offline) throw err("Audio resampling is not supported.");
+      const offline=new Offline(1,samples,RATE), source=offline.createBufferSource();
+      source.buffer=data;source.connect(offline.destination);source.start();
+      return pcmCopy((await offline.startRendering()).getChannelData(0));
+    } finally {await ctx.close().catch(()=>{});}
+  }
+
+  async function loadReference({approval=null,storage=root.localStorage,readVoices=readSavedVoices,readBundled=loadBundled,hash=fingerprint}={}) {
+    let row=null,pcm,sourceId,label;
+    if(approval?.sourceId===BUNDLED) {
+      pcm=await readBundled();sourceId=BUNDLED;label="Original recording";
+    } else {
+      const voices=await readVoices();
+      row=approval ? voices.find(v=>String(v.id)===approval.sourceId) : chooseSavedVoice(voices,storage.getItem("alfred-clone-id"));
+      if(row) {pcm=pcmCopy(row.pcm);sourceId=String(row.id);label="Recovered saved Alfred voice";}
+      else if(approval) throw err("Your approved Alfred voice profile is missing. Restore and listen again.");
+      else {pcm=await readBundled();sourceId=BUNDLED;label="Original recording (saved profile not found)";}
+    }
+    pcm=pcmCopy(pcm);
+    const digest=await hash(pcm);
+    if(approval && (approval.sourceId!==sourceId || approval.digest!==digest)) throw err("The original voice reference has changed. Restore and listen again.");
+    return {pcm,sourceId,label,digest};
+  }
+
+  class PocketEngine {
+    constructor({makeWorker,makeCompatibilityWorker=null,onStatus=()=>{},clock=()=>performance.now(),timeout=180000,cancelGrace=2500}={}) {
+      Object.assign(this,{makeWorker,makeCompatibilityWorker,onStatus,clock,timeout,cancelGrace});
+      this.compatibilitySpent=false;
+      this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;
+    }
+    create(compatibility=false) {
+      const worker=(compatibility ? this.makeCompatibilityWorker : this.makeWorker)();
+      this.worker=worker;
+      worker.onmessage=e=>{if(this.worker===worker)this.message(e.data);};
+      worker.onerror=e=>{if(this.worker===worker)this.break(err(e?.message||"The local voice worker stopped."));};
+      worker._flushPendingOutbound?.();
+      return worker;
+    }
+    break(error) {
+      const job=this.pending;this.pending=null;
+      if(job){clearTimeout(job.timer);job.reject(error);}
+      const worker=this.worker;this.worker=null;this.readyDigest=null;
+      try{worker?.terminate();}catch{}
+    }
+    arm(job) {
+      clearTimeout(job.timer);
+      job.timer=setTimeout(()=>this.break(err("Local speech timed out. Restart the restoration test.")),this.timeout);
+    }
+    complete(job,value,error) {
+      if(this.pending!==job)return;
+      this.pending=null;clearTimeout(job.timer);
+      if(error)job.reject(error);else job.resolve(value);
+    }
+    message(message) {
+      const job=this.pending;
+      if(message?.type==="status") {if(job&&!job.cancelled){this.arm(job);this.onStatus(message.status);}return;}
+      if(!job)return;
+      if(message.type==="error") {
+        const error=err(message.error||"Local voice generation failed.");
+        // Generation emits a terminal event after an inference error. Stay busy
+        // until it drains, so old chunks can never enter the next reply.
+        if(job.type==="generate") {job.error=error;return;}
+        this.break(error);return;
+      }
+      if(job.type==="generate" && message.type==="audio_chunk" && !job.cancelled && !job.error) {
+        this.arm(job);
+        try {
+          const pcm=message.data instanceof Float32Array?message.data:new Float32Array(message.data);
+          if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+          job.onChunk(pcm);
+          job.samples+=pcm.length;
+          if(job.firstMs===null)job.firstMs=this.clock()-job.started;
+        } catch(e){job.error=e;this.cancel();}
+        return;
+      }
+      if(job.type==="generate" && ["stream_ended","generation_stopped"].includes(message.type)) {
+        const result={ok:!job.cancelled&&!job.error&&job.samples>0&&message.type==="stream_ended",
+          firstMs:job.firstMs,generatedMs:this.clock()-job.started,audioSeconds:job.samples/RATE};
+        this.complete(job,result,job.error);return;
+      }
+      if(message.type===job.expected)this.complete(job,true);
+    }
+    command(type,data,expected,onChunk=()=>{},transfer=[]) {
+      if(this.pending) return Promise.reject(err("The original voice is already busy."));
+      if(!this.worker)this.create();
+      return new Promise((resolve,reject)=>{
+        const job={type,expected,onChunk,resolve,reject,cancelled:false,error:null,samples:0,firstMs:null,started:this.clock(),timer:null};
+        this.pending=job;this.arm(job);
+        try {this.worker.postMessage({type,data},transfer);} catch(e) {this.break(e);}
+      });
+    }
+    warm(reference) {
+      if(this.readyDigest===reference.digest && this.worker) return Promise.resolve();
+      if(this.warming){
+        if(this.warming.digest!==reference.digest)return Promise.reject(err("Another voice is being restored."));
+        return this.warming.promise;
+      }
+      if(this.pending)return Promise.reject(err("The original voice is busy."));
+      const promise=(async()=>{
+        try {
+          if(!this.worker){
+            try{await this.command("load",{customOnly:true},"loaded");}
+            catch(error){
+              // The original iOS studio used a main-thread compatibility shim.
+              // Retry the SAME model/reference once only when native startup fails.
+              // A failed shim cannot be reloaded safely until page refresh.
+              if(!this.makeCompatibilityWorker||this.compatibilitySpent)throw error;
+              this.compatibilitySpent=true;
+              this.onStatus("Retrying the same model in iPhone compatibility mode…");
+              this.create(true);
+              await this.command("load",{customOnly:true},"loaded");
+            }
+          }
+          const audio=new Float32Array(reference.pcm);
+          await this.command("encode_voice",{audio},"voice_encoded",undefined,[audio.buffer]);
+          this.readyDigest=reference.digest;
+        } catch(e) {this.break(e);throw e;}
+      })();
+      this.warming={digest:reference.digest,promise};
+      promise.finally(()=>{if(this.warming?.promise===promise)this.warming=null;}).catch(()=>{});
+      return promise;
+    }
+    generate(text,onChunk) {
+      if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
+      if(!this.readyDigest||!this.worker)return Promise.reject(err("Original voice is not ready."));
+      return this.command("generate",{text:text.trim(),voice:"custom",lowLatency:true},"stream_ended",onChunk);
+    }
+    cancel() {
+      const job=this.pending;
+      if(job?.type!=="generate" || job.cancelled)return;
+      job.cancelled=true;
+      clearTimeout(job.timer);
+      job.timer=setTimeout(()=>this.break(err("Local speech cancellation timed out.")),this.cancelGrace);
+      try{this.worker.postMessage({type:"stop",data:{}});}catch(e){this.break(e);}
+    }
+  }
+
+  class StreamPlayer {
+    constructor(context,{lead=0.045,onFirst=()=>{}}={}) {
+      this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
+      this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
+    }
+    push(pcm) {
+      if(this.cancelled)return;
+      if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+      const c=this.context;
+      const b=c.createBuffer(1,pcm.length,RATE);
+      b.getChannelData(0).set(pcm);
+      const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
+      const now=c.currentTime;
+      if(this.first && this.next<now){this.underruns++;}
+      const at=(!this.first||this.next<now)?now+this.lead:this.next;
+      let finish;
+      this.last=new Promise(r=>{finish=r;});
+      const end=()=>{if(this.nodes.delete(n)){try{n.disconnect();}catch{}finish();}};
+      this.nodes.set(n,end);n.onended=end;
+      try{n.start(at);}catch(e){end();throw e;}
+      this.next=at+b.duration;
+      if(!this.first){this.first=true;this.onFirst(at);}
+    }
+    async drain(){await this.last;return this.first&&!this.cancelled;}
+    cancel(){this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
+  }
+
+  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
+})(globalThis);
