@@ -1,0 +1,65 @@
+import { Miniflare,convertV4MiniflareOptions } from "miniflare";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+import {resolve} from "node:path";
+const qa="synthetic-local-qa-only",origin="https://alfred-qa.invalid";
+const requests=[];
+const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"alfred-qa",
+ modules:true,scriptPath:resolve(".release/worker.js"),compatibilityDate:"2026-12-02",
+ bindings:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
+ kvNamespaces:{MEMORY:"qa-memory"},
+ durableObjects:Object.fromEntries(["SPEECH_BRIDGE:SpeechBridge","JOURNAL_STORE:JournalStore","INCIDENT_CONTROL:IncidentControl","PUSH_CENTER:PushCenter"].map(v=>{const [binding,className]=v.split(":");return [binding,{className,useSQLite:true}]})),
+ ratelimits:{OWNER_ATTEMPTS:{namespace_id:"1002",simple:{limit:100,period:60}}},
+ serviceBindings:{ASSETS:async req=>{const path=new URL(req.url).pathname;return new Response(await readFile(resolve(".public",path==="/"?"index.html":path.slice(1))),{headers:{"Content-Type":"text/html"}})}},
+ outboundService:async req=>{
+   const url=new URL(req.url);requests.push({host:url.hostname,path:url.pathname});
+   if(url.hostname==="web.push.apple.com")return new Response(null,{status:url.pathname.endsWith("failure")?503:201});
+   if(url.hostname==="api.elevenlabs.io")return new Response(new Uint8Array(4800),{headers:{"Content-Type":"audio/pcm"}});
+   if(url.hostname==="generativelanguage.googleapis.com")return Response.json({candidates:[{content:{parts:[{text:"Synthetic audio transcript"}]}}]});
+   return new Response("QA blocked unexpected external request",{status:503});
+ }
+}]}));
+let passed=0;
+function check(name,value){assert.ok(value,name);passed++;console.log("PASS",name);}
+const makeSub=async suffix=>{
+ const keys=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+ const b64=x=>Buffer.from(x).toString("base64url");
+ return {endpoint:"https://web.push.apple.com/"+suffix,keys:{p256dh:b64(await crypto.subtle.exportKey("raw",keys.publicKey)),auth:b64(crypto.getRandomValues(new Uint8Array(16)))}};
+};
+try{
+ let r=await mf.dispatchFetch(origin+"/api/alfred",{method:"POST",headers:{Origin:origin},body:JSON.stringify({message:"What's your last notification?"}),redirect:"manual"});
+ check("unauthenticated intelligence rejected",r.status===401);
+ r=await mf.dispatchFetch(origin+"/unlock",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key:qa}),redirect:"manual"});
+ check("signed owner session issued",r.status===303&&r.headers.get("Set-Cookie")?.includes("HttpOnly"));
+ const cookie=r.headers.get("Set-Cookie").split(";")[0];
+ const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
+ r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
+ check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
+ const s=await makeSub("success"),f=await makeSub("failure");
+ for(const sub of [s,f]){
+  r=await post("/api/notifications",{action:"enable",subscription:sub});
+  check("real Durable Object registration "+new URL(sub.endpoint).pathname,r.status===200);
+  r=await post("/api/notifications",{action:"test",subscription:sub});
+  const expected=sub===s?200:502;
+  if(r.status!==expected)console.log("TEST response",r.status,await r.clone().text());
+  check("encrypted Web Push response "+expected,r.status===expected);
+ }
+ r=await post("/api/alfred",{message:"List my notifications"});
+ const history=await r.json();
+ check("actual persisted push receipts recalled via speech brain",r.status===200&&/Notification test received/.test(history.reply)&&/provider accepted/.test(history.reply)&&/attempt failed/.test(history.reply));
+ r=await post("/api/notifications",{action:"notification-history"});
+ check("private history cannot be accessed through push management",r.status===400);
+ const kv=await mf.getKVNamespace("MEMORY"),now=Date.now(),day=new Date(now-36000000).toISOString().slice(0,10);
+ await kv.put("alfred-organizer-v1",JSON.stringify([{id:"qa",kind:"task",title:"Synthetic private task",done:false,date:day}]));
+ await kv.put("batcomputer-bridge-status-v1",JSON.stringify({updated:now,openApps:[]}));
+ r=await post("/api/voice-awareness",{});const events=await r.json();
+ check("foreground intelligence identifies a real pending task and synced Batcomputer",r.status===200&&events.desktopState==="connected"&&events.events.some(x=>x.id.startsWith("tasks:"))&&!JSON.stringify(events).includes("Synthetic private task"));
+ r=await post("/api/batcomputer",{action:"status"});check("Batcomputer bridge returns latest true heartbeat",(await r.json()).online===true);
+ r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
+ check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
+ const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);
+ r=await mf.dispatchFetch(origin+"/api/transcribe",{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"audio/wav"},body:audio});
+ check("real transcription endpoint preserves returned transcript",r.status===200&&(await r.json()).text==="Synthetic audio transcript");
+ check("all outbound providers were isolated",requests.every(x=>["web.push.apple.com","api.elevenlabs.io","generativelanguage.googleapis.com"].includes(x.host)));
+ console.log("ISOLATED WORKER SMOKE PASSED",passed,"checks");
+} finally{await mf.dispose()}

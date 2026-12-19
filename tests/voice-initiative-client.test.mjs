@@ -62,3 +62,27 @@ test("a real changed desktop heartbeat is announced, initial offline state is no
  assert.match(f.spoken[1],/synchronized again/);
  await f.advance(20000);assert.equal(f.spoken.length,2);f.engine.stop();
 });
+
+test("an interrupted meaningful event is not marked heard and has one bounded retry",async()=>{
+ let calls=0;const heard=[],f=fixture({speak:async(text,source)=>{heard.push({text,source});calls++;return calls!==2;}});
+ f.engine.start();await f.advance(500);assert.equal(calls,1);
+ const event={id:"runtime:qa",text:"I've completed a public reference lookup.",expiresAt:f.clock()+120000};
+ f.setData({events:[event],desktopState:"stale"});await f.advance(20000);
+ assert.equal(calls,2);assert.equal(f.saved.length,0,"interrupted playback must not be remembered as delivered");
+ await f.advance(9000);assert.equal(calls,3);assert.equal(heard[2].source,event.id);assert.equal(f.saved.at(-1)[0][0],event.id);
+ await f.advance(60000);assert.equal(calls,3);f.engine.stop();
+});
+test("continued voice provider failure does not create an endless unsolicited retry loop",async()=>{
+ let eventAttempts=0;const f=fixture({speak:async(_text,source)=>{if(source){eventAttempts++;return false;}return true;}});
+ f.engine.start();await f.advance(500);
+ const event={id:"diagnostic:qa",text:"A verified system check needs attention.",expiresAt:f.clock()+120000};
+ f.setData({events:[event],desktopState:"stale"});await f.advance(120000);
+ assert.equal(eventAttempts,2);assert.equal(f.saved.length,0);f.engine.stop();
+});
+test("a failed initial greeting has a single retry when quiet; accepted owner activity cancels it",async()=>{
+ let calls=0;const f=fixture({speak:async()=>++calls>1});
+ f.engine.start();await f.advance(500);assert.equal(calls,1);
+ await f.advance(8500);assert.equal(calls,2);await f.advance(60000);assert.equal(calls,2);f.engine.stop();
+ let second=0;const g=fixture({speak:async()=>{second++;return false;}});
+ g.engine.start();await g.advance(500);g.engine.activity();await g.advance(30000);assert.equal(second,1);g.engine.stop();
+});

@@ -6,16 +6,21 @@ export function createVoiceInitiative({
  loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
  setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
 }){
- let running=false,opening=false,events=[],desktop=null,desktopEvent=null;
+ let running=false,opening=false,openingAttempts=0,events=[],desktop=null,desktopEvent=null;
  let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
  let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
- const seen=new Map();
+ const seen=new Map(),attempts=new Map();
  try{for(const entry of loadSeen()||[])if(Array.isArray(entry)&&typeof entry[0]==="string"&&Number.isFinite(entry[1])&&entry[1]>now()-86400000)seen.set(entry[0],entry[1]);}catch{}
  const remember=id=>{
   seen.set(id,now());while(seen.size>64)seen.delete(seen.keys().next().value);
   try{saveSeen([...seen]);}catch{}
  };
- const valid=e=>e&&typeof e.id==="string"&&e.id.length<=100&&typeof e.text==="string"&&e.text.trim()&&e.text.length<=220&&Number.isFinite(e.expiresAt)&&e.expiresAt>now()&&!seen.has(e.id);
+ const valid=e=>e&&typeof e.id==="string"&&e.id.length<=100&&typeof e.text==="string"&&e.text.trim()&&e.text.length<=220&&Number.isFinite(e.expiresAt)&&e.expiresAt>now()&&!seen.has(e.id)&&(attempts.get(e.id)||0)<2;
+ function claim(e){
+  if(!e)return;
+  attempts.set(e.id,(attempts.get(e.id)||0)+1);
+  while(attempts.size>64)attempts.delete(attempts.keys().next().value);
+ }
  function wake(delay=0){
   if(!running||wakeTimer!==null)return;
   wakeTimer=setTimer(()=>{wakeTimer=null;void step();},delay);
@@ -35,23 +40,28 @@ export function createVoiceInitiative({
   const nextEvent=events[0]||desktopEvent;
   if(!opening&&!nextEvent&&!pending)return;
   if(!ready()){wake(400);return;}
-  const wait=opening?0:Math.max(0,lastSpoke+8000-now());
+  const wait=opening&&openingAttempts===0?0:Math.max(0,lastSpoke+8000-now());
   if(wait){wake(wait);return;}
   working=true;
   try{
    if(opening){
-    opening=false;
-    const event=nextEvent;
-    if(event)remember(event.id);
+    opening=false;openingAttempts++;
+    const event=nextEvent,token=revision,attemptSession=sessionAbort;
+    claim(event);
     const prefix=greet();
     const text=event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
-    await say(text,event?.id);
+    const played=await say(text,event?.id);
+    if(played&&event&&running&&sessionAbort===attemptSession)remember(event.id);
+    // A failed greeting may retry once in a quiet window. If it included an
+    // event, retry only the useful event (not the whole greeting).
+    if(!played&&!event&&running&&revision===token&&openingAttempts<2)opening=true;
     return;
    }
    if(nextEvent){
-    remember(nextEvent.id);
-    // One genuine event, then leave room for the owner to respond.
-    await say(nextEvent.text,nextEvent.id);
+    claim(nextEvent);const attemptSession=sessionAbort;
+    // An attempted playback is not a heard event. Retry at most once after
+    // another safe quiet window, and persist the receipt only on completion.
+    if(await say(nextEvent.text,nextEvent.id)&&running&&sessionAbort===attemptSession)remember(nextEvent.id);
     return;
    }
    if(pending){
@@ -100,7 +110,7 @@ export function createVoiceInitiative({
  return {
   start(){
    if(running)return;
-   running=true;opening=true;sessionAbort=new AbortController();
+   running=true;opening=true;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
    wake(400);void sample();
   },
   stop(){
