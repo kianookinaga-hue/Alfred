@@ -228,7 +228,7 @@
   }
 
   class StreamPlayer {
-    constructor(context,{lead=0.045,onFirst=()=>{}}={}) {
+    constructor(context,{lead=0.35,onFirst=()=>{}}={}) {
       this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
