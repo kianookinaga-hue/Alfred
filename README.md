@@ -2,9 +2,9 @@
 
 Published web app at [Alfred](https://alfred.kianookinaga.workers.dev).
 
-Alfred is a Cloudflare Worker with a browser voice interface, authenticated APIs, KV memory, and Durable Objects. Gemini and ElevenLabs features require their configured provider credentials and available quota.
+Alfred is a Cloudflare Worker with a browser voice interface, authenticated APIs, KV memory, and Durable Objects. Gemini features require configured credentials and available quota. The original Pocket Voice engine produces spoken replies on-device.
 
-Required deployed secret names are `DIAGNOSTIC_KEY`, `GEMINI_API_KEY`, and `ELEVENLABS_API_KEY`. The existing deployment already has these names configured. Presence does not establish that a key is valid or has remaining quota. Optional biometric speaker verification requires `ALFRED_SPEAKER_URL` (an HTTPS URL for the owner-controlled speaker service) and `ALFRED_SPEAKER_TOKEN` (at least 32 characters). `TAVILY_API_KEY` is optional for the research integration that uses it.
+Required deployed secret names for authenticated chat are `DIAGNOSTIC_KEY` and `GEMINI_API_KEY`. The unused legacy voice API has an optional `ELEVENLABS_API_KEY`; the Alfred app no longer calls that API. Optional biometric speaker verification requires `ALFRED_SPEAKER_URL` (an HTTPS URL for the owner-controlled speaker service) and `ALFRED_SPEAKER_TOKEN` (at least 32 characters). `TAVILY_API_KEY` is optional for the research integration that uses it.
 
 The root `.assetsignore` explicitly lists browser files. The build copies those files into `.public`. Add new browser assets to that list. Do not include Worker source, tests, dependencies or secret files. Legacy voice studio and inference files remain available.
 
@@ -132,7 +132,7 @@ Preserve Alfred's existing personality, voice, UI, memory, provider configuratio
 
 During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed recognized speech before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name.
 
-Microphone speech is transcribed by local Whisper in the browser; it is not sent to ElevenLabs for transcription. When biometric verification is configured, an enrolled owner voice is required and utterance audio is sent to the owner-controlled speaker service before local transcription. Rejected or unavailable verification fails closed. When no speaker service is configured and no prior enrollment is recorded, authenticated microphone access uses local Whisper without biometric identity guarantees. Speaker matching is not liveness detection and does not guarantee resistance to replay or voice-clone attacks. The first model load requires downloading the Whisper runtime and model; offline availability depends on the browser's cache. ElevenLabs remains the configured speech-generation provider. Crowded-room isolation, latency and iPhone behavior still require physical-device testing.
+Microphone speech is transcribed by local Whisper in the browser; it is not sent to ElevenLabs for transcription. When biometric verification is configured, an enrolled owner voice is required and utterance audio is sent to the owner-controlled speaker service before local transcription. Rejected or unavailable verification fails closed. When no speaker service is configured and no prior enrollment is recorded, authenticated microphone access uses local Whisper without biometric identity guarantees. Speaker matching is not liveness detection and does not guarantee resistance to replay or voice-clone attacks. The first model load requires downloading the Whisper runtime and model; offline availability depends on the browser's cache. Pocket Voice is the sole spoken-reply provider in the Alfred app. Crowded-room isolation, latency and iPhone behavior still require physical-device testing.
 
 ### Metacognitive core research (review branch)
 
@@ -143,26 +143,28 @@ scheduled cycle, ask Alfred, “What have you learned from your mistakes?”
 for a grounded learning report. This changes no voice provider and adds no
 model calls or external actions.
 
-## Original Pocket Voice restoration (opt-in review branch)
+## Original Pocket Voice restoration (default local speech)
 
 The original Build 52 Pocket Voice studio and the same existing
 English 2026-04 Pocket TTS ONNX model gateway are retained. No new foundation
 model, weights, or unrelated speaker preset is introduced. The original
 `pocket-voice-db` IndexedDB store is read-only during recovery. On the **same
 iPhone, same Alfred website origin and same Safari/Home Screen storage context**
-where the original voice was saved, open Alfred **Settings → Restore and listen
-to original voice**. A previously selected saved profile or one unambiguous
-saved Alfred profile is preferred. If it is absent, the explicit listening test
-uses the existing bundled original recording and identifies that source. Other
+where the original voice was saved, Alfred will select the original local model
+automatically. A previously selected saved profile or one unambiguous saved
+Alfred profile is preferred. If it is absent, the existing bundled original
+recording is used and identified as that source. Open Alfred **Settings →
+Restore and listen to original voice** to verify the result. Other
 saved voices are not selected automatically. Only use authorized recordings.
 
 The test speaks a new sentence using the local model. After the entire test
-plays, **Use this original voice** binds approval to the reference's SHA-256
+plays, **Confirm this original voice** binds approval to the reference's SHA-256
 fingerprint on this device. Approval does not change other devices, and an
 inference error, missing approved profile, or changed fingerprint never triggers
-a fallback voice. The previous production provider remains the default until
-the owner approves locally. **Return to previous provider** is an explicit
-rollback; it does not erase voice profiles. Clearing browser storage may remove
+a fallback voice. The local engine is the sole spoken-reply provider, including before
+listening confirmation. **Reset voice confirmation** clears only the
+confirmation fingerprint; it does not erase voice profiles or re-enable
+ElevenLabs. An unconfirmed recording must not be described as a verified match. Clearing browser storage may remove
 the saved profile and approval. No recording or biometric voice embedding is
 modified, copied to a server, or committed by this feature.
 
@@ -178,16 +180,16 @@ queue text participates in the existing echo screening and hold/resume logic.
 
 The first model download still requires a network connection and local storage;
 warm speech inference runs on device. This only replaces the spoken-reply
-provider after approval, not chat intelligence, Whisper transcription,
+provider, not chat intelligence, Whisper transcription,
 authentication, or other Alfred functions. The browser's memory and CPU
 capacity are important, particularly on the iPhone 13 mini. Actual time to first
 audible speech, similarity, natural delivery, playback underruns, Bluetooth and
 memory stability must be measured on the owner's iPhone. The listening-test UI
 reports first **scheduled** audio after warm model start, not microphone-to-
 speaker latency; passing software tests do not establish real neural inference
-or voice fidelity. No deployment or device approval has been performed.
+or voice fidelity. Physical-device voice confirmation is still required.
 
 Targeted tests: `node --test tests/pocket-voice-restore.test.mjs`. They exercise
 legacy selection, fingerprint binding, fail-closed behavior, custom-only
 initialization, runtime retry, incremental PCM scheduling, adaptive model
-batching, cancellation, and opt-in routing using synthetic protocol fixtures.
+batching, cancellation, and local-only default routing using synthetic protocol fixtures.

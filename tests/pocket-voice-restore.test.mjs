@@ -119,19 +119,57 @@ test("playback starts on first model chunk, schedules continuous audio, and stop
  player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.285)<1e-8);
  const drained=player.drain();player.cancel();assert.equal(await drained,false);assert.ok(c.nodes.every(n=>n.stopped));
 });
-test("release routes only an explicit locally approved profile to Pocket Voice",async()=>{
+test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const assets=await readFile(new URL("../.assetsignore",import.meta.url),"utf8");
  const worker=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
- assert.match(html,/return AlfredPocketVoice\.approved\(\) \? "local" : "elevenlabs"/);
+ assert.match(html,/function currentVoiceProvider\(\) \{ return "local"; \}/);
+ assert.doesNotMatch(html,/<option value="elevenlabs">/);
  assert.match(html,/id="test-original-voice"/);
  assert.match(html,/id="approve-original-voice" hidden/);
- assert.match(html,/if\(currentVoiceProvider\(\)==="local"\)\{\s*unlockCloneAudio\(\);\s*return speakOriginal/);
+ assert.match(html,/unlockCloneAudio\(\);\s*return speakOriginal\(t,cloneEpoch\)/);
+ assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
  assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=53"\)/);
 });
 
+test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const source=html.slice(html.indexOf('function speak(t,previousText='),html.indexOf('let greetingStarted='));
+ let calls=[],muted=false,fail=false;
+ const scope={latestSpeech:"",holding:false,cloneEpoch:7,localStorage:{getItem:()=>muted?"1":null},
+  unlockCloneAudio:()=>calls.push("unlock"),
+  speakOriginal:async(text,epoch)=>{calls.push([text,epoch]);return !fail;},
+  fastSpeechQueue:{enqueueReply:()=>assert.fail("Paid cloud speech must never be called")}};
+ vm.createContext(scope);vm.runInContext(source,scope);
+ assert.equal(await scope.speak("Hello"),true);
+ assert.deepEqual(calls,["unlock",["Hello",7]]);
+ fail=true;
+ assert.equal(await scope.speak("Try again"),false);
+ assert.deepEqual(calls.slice(2),["unlock",["Try again",7]]);
+ muted=true;assert.equal(await scope.speak("Muted"),false);
+ assert.equal(calls.length,4);
+});
+test("local warm-up reads the original recording before confirmation, preserves confirmation, and retries only locally",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const source=html.slice(html.indexOf("function warmOriginalVoice(){"),html.indexOf("function speakOriginal("));
+ let reads=[],warms=[],approval=null;
+ const ref={sourceId:"original",digest:"a".repeat(64),label:"Original recording"};
+ const scope={pocketReference:null,originalWarm:null,voiceStatus:{},
+  AlfredPocketVoice:{approved:()=>approval,loadReference:async({approval:a})=>{reads.push(a);if(a?.sourceId==="missing")throw Error("missing");return ref;}},
+  pocketEngine:{warm:async r=>warms.push(r)}};
+ vm.createContext(scope);vm.runInContext(source,scope);
+ const first=scope.warmOriginalVoice(),second=scope.warmOriginalVoice();
+ assert.equal(first,second);
+ assert.equal(await first,ref);assert.deepEqual(reads,[null]);assert.equal(warms.length,1);
+ assert.match(scope.voiceStatus.textContent,/listening confirmation pending/);
+ approval={sourceId:"original",digest:ref.digest};
+ assert.equal(await scope.warmOriginalVoice(),ref);assert.equal(reads.length,1);
+ approval={sourceId:"missing",digest:ref.digest};
+ await assert.rejects(scope.warmOriginalVoice(),/missing/);
+ assert.equal(reads.length,2);assert.equal(reads[1],approval);
+});
 test("worker decode batches adapt to estimated playback buffer without changing legacy defaults",async()=>{
  const source=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
  const scope={self:{location:{origin:"https://alfred.test"},postMessage(){}},console:{log(){}}};
