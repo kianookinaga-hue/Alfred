@@ -228,8 +228,8 @@
   }
 
   class StreamPlayer {
-    constructor(context,{lead=0.045,onFirst=()=>{}}={}) {
-      this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
+    constructor(context,{lead=0.045,onFirst=()=>{},playbackGraceMs=5000}={}) {
+      this.context=context;this.lead=lead;this.onFirst=onFirst;this.playbackGraceMs=playbackGraceMs;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
     push(pcm) {
@@ -250,7 +250,19 @@
       this.next=at+b.duration;
       if(!this.first){this.first=true;this.onFirst(at);}
     }
-    async drain(){await this.last;return this.first&&!this.cancelled;}
+    async drain(){
+      if(!this.first||this.cancelled)return false;
+      // AudioContext suspension or an output-device disconnect can prevent
+      // onended from ever firing. Bound waiting by the scheduled playback.
+      let timer;
+      const remaining=Math.max(0,(this.next-this.context.currentTime)*1000);
+      try{
+        await Promise.race([this.last,new Promise((_,reject)=>{
+          timer=setTimeout(()=>{reject(err("Audio output stalled. Tap once to resume Alfred’s voice."));this.cancel();},remaining+this.playbackGraceMs);
+        })]);
+        return !this.cancelled;
+      }finally{clearTimeout(timer);}
+    }
     cancel(){this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 

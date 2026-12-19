@@ -58,7 +58,7 @@ test("browser preserves enrolled owner verification and supports unconfigured lo
  assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"[^\n]+:true/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
  assert.match(html,/import\("\.\/auditory-recognizer\.mjs"\)/);
- assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
+ assert.match(html,/recognize:async frames=>\{[\s\S]*?const audio=localAudio\(frames\);[\s\S]*?recognizer\.recognize\(audio\)/);
  assert.doesNotMatch(html,/api\/live-transcribe|voiceParams\.get\("auditory"\)/);
  assert.match(html,/captureSpeakerAbort\?\.abort\(\)/);
 });

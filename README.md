@@ -193,3 +193,12 @@ Targeted tests: `node --test tests/pocket-voice-restore.test.mjs`. They exercise
 legacy selection, fingerprint binding, fail-closed behavior, custom-only
 initialization, runtime retry, incremental PCM scheduling, adaptive model
 batching, cancellation, and local-only default routing using synthetic protocol fixtures.
+
+
+### Stability pass
+- Audio-output recovery bounds a stalled playback and cancels queued continuation; local audio remains the only speech provider.
+- A reply-acquisition deadline and abort-aware operations prevent stalled tools or an interrupted turn from blocking the next request. Long local speech is not cut off by the brain's request deadline.
+- The local hearing model reports load progress, verifies speakers when configured, ignores obvious non-speech markers and expires stale queued audio. Voice profiles and microphone permission behavior are unchanged.
+- Recent device conversation takes precedence; older shared conversation is available as bounded reference data. Spoken replies omit citation URLs and source footers; the written reply remains intact.
+
+These software checks use synthetic events and mocked audio devices. Actual iPhone transcription accuracy, model downloads, voice fidelity and end-to-end latency require device testing.

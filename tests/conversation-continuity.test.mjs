@@ -55,6 +55,8 @@ test("follow-up generation receives both sides of active exchange and correction
  assert.equal(r.status,200);
  assert.deepEqual(options.messages.slice(1,-1),local);
  assert.match(options.messages[0].content,/do not deny a recorded statement/);
+ assert.match(options.messages[0].content,/Earlier\/shared conversation reference/);
+ assert.match(options.messages[0].content,/Old question/);
  assert.equal((await r.json()).reply,"You are right, I said blue.");
  assert.equal(MEMORY.data.get(HISTORY_KEY).at(-1).content,"You are right, I said blue.");
 });

@@ -11,6 +11,10 @@ export function spokenAnswer(value) {
     .replace(/\(\s*(?:source|citation)\s*:?\s*\d+(?:\s*[,–-]\s*\d+)*\s*\)/gi,"")
     .replace(/【[^】\n]*】/g,"")
     .replace(/(?:^|\n)\s*(?:Cached retrieval|Retrieved|Accessed)\s+\d{4}-\d{2}-\d{2}T[^\n]*/gi,"")
+    .replace(/(?:^|\n)\s*#{1,6}\s+/g,"\n")
+    .replace(/(?:^|\n)\s*[-*•]\s+/g,"\n")
+    .replace(/\*\*([^*\n]+)\*\*/g,"$1")
+    .replace(/__([^_\n]+)__/g,"$1")
     .replace(/[ \t]+([,.;!?])/g,"$1")
     .replace(/[ \t]{2,}/g," ")
     .trim();
