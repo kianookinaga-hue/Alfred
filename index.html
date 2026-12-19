@@ -1639,9 +1639,9 @@ async function startBarge({gesture=false}={}) {
     const detector = createUtteranceDetector(context.sampleRate);
     const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
-    const localMode=voiceParams.get("auditory")==="local";
+    const localMode=voiceParams.get("auditory")!=="remote";
     let recognizer=null,to16k=null;
-    if(localMode){
+    if(localMode&&!verifiedMode){
       const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
       if(!active||id!==session)return;
       to16k=pcm.to16k;recognizer=adapter.createLocalRecognizer();
@@ -1660,7 +1660,7 @@ async function startBarge({gesture=false}={}) {
       // The owner endpoint returns the verified, single-speaker transcript.
       // Reuse it in normal conversation instead of a second STT request.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
-      recognize:(frames,proof)=>localMode?recognizer.recognize(localAudio(frames)):proof.text,
+      recognize:(frames,proof)=>verifiedMode?proof.text:localMode?recognizer.recognize(localAudio(frames)):proof.text,
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
