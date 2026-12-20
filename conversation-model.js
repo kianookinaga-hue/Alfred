@@ -36,37 +36,47 @@ function searchUnavailable(options,reason){
  return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});
 }
 
+// Reuse the existing approved Workers AI binding without a Gemini catalog
+// request on the interactive path. Keep the same selected fallback model.
+async function runWorkersAI(env,workersModel,options){
+ const result=await env.AI.run(workersModel,options);
+ if(options.stream){
+  if(typeof result?.getReader!=="function")throw Error("Workers AI returned no response stream.");
+  return result;
+ }
+ const response=typeof result?.response==="string"?result.response:result?.choices?.[0]?.message?.content;
+ if(typeof response!=="string"||!response.trim())throw Error("Workers AI returned no response.");
+ return {response,model:workersModel,grounding:null};
+}
 export async function runConversation(env, workersModel, options) {
   const latest=options.messages.filter(m=>m.role==="user").at(-1)?.content||"";
-  const { privateWriting = false, ...providerOptions } = options;
+  const {privateWriting=false,interactiveVoice=false,...providerOptions}=options;
   options=providerOptions;
-  const search=!privateWriting && (options.forceSearch === true || isWebQuery(latest));
+  const search=!privateWriting && (options.forceSearch===true||isWebQuery(latest));
   if(search)return routePublicResearch(env,options,latest);
-  if(dedicatedRequested(env)) {
-    // No silent cloud fallback for ordinary conversation in dedicated mode.
+  if(dedicatedRequested(env)){
     const result=await dedicatedReply(env,options);
     return publicReply(result,options.stream);
   }
-  try {
-    if(Date.now()<catalogCooldownUntil||Date.now()<(search?searchCooldownUntil:conversationCooldownUntil)) {
-      if(search)return searchUnavailable(options,"Gemini is in a quota cooldown.");
-      throw Error("Gemini is in a quota cooldown");
+  // The user's existing voice conversation may use either configured provider.
+  // This experimental provider preference is owner-configured, not controlled
+  // by a request. Keep the existing default until quota and quality are measured.
+  // No new paid services; never affect private writing, tools or public research.
+  const direct=env.ALFRED_VOICE_WORKERS_FIRST==="1"&&interactiveVoice===true&&options.stream===true&&!privateWriting&&!!env.AI;
+  if(direct){
+    try{return await runWorkersAI(env,workersModel,options);}
+    catch(error){
+      if(!env.GEMINI_API_KEY)throw error;
+      console.warn("Workers AI voice conversation unavailable; using existing Gemini fallback");
     }
-    return await runGemini(env, options, search);
-  } catch (error) {
-    if(search)return searchUnavailable(options, "The search provider could not complete the request.");
-    if(!env.AI)throw error;
+  }
+  try{
+    if(Date.now()<catalogCooldownUntil||Date.now()<conversationCooldownUntil)throw Error("Gemini is in a quota cooldown");
+    return await runGemini(env,options,false,interactiveVoice===true&&!privateWriting);
+  }catch(error){
+    if(!env.AI||direct)throw error; // no duplicate attempt at a failed provider
     console.warn("Gemini conversation unavailable; using Workers AI");
-    const result = await env.AI.run(workersModel, options);
-    if (options.stream) {
-      if (typeof result?.getReader !== "function") throw new Error("Workers AI returned no response stream.");
-      return result;
-    }
-    const response = typeof result?.response === "string"
-      ? result.response
-      : result?.choices?.[0]?.message?.content;
-    if (typeof response !== "string" || !response.trim()) throw new Error("Workers AI returned no response.");
-    return { response, model: workersModel, grounding: null };
+    return runWorkersAI(env,workersModel,options);
   }
 }
 
@@ -97,9 +107,13 @@ async function routePublicResearch(env,options,latest){
 
 function latestPublicQuery(messages){return String(messages.filter(m=>m.role==="user").at(-1)?.content||"").slice(0,2000);}
 
-async function runGemini(env, options, search){
+async function runGemini(env, options, search, voiceFastStart=false){
  const key=env.GEMINI_API_KEY?.trim();if(!key)throw Error("Gemini API key missing");
- if(!cachedModel||Date.now()>expires){
+ // On the ordinary streamed voice path, try the exact existing preferred
+ // model without a blocking model-list request. Only a definite 404 triggers
+ // rediscovery; quota/auth/network failures retain normal fallback behavior.
+ const preferred=voiceFastStart&&options.stream===true&&!search&&(!cachedModel||Date.now()>expires)?"models/gemini-3.5-flash-lite":"";
+ if(!preferred&&(!cachedModel||Date.now()>expires)){
  const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",{headers:{"x-goog-api-key":key},signal:AbortSignal.timeout(8000)});if(!r.ok){if(r.status===429)catalogCooldownUntil=Date.now()+quotaDelay(r);throw Error("Gemini catalog HTTP "+r.status);}
  const models=(await r.json()).models.filter(m=>m.supportedGenerationMethods?.includes("generateContent")&&/flash/i.test(m.name)&&!/audio|tts|image|live|robot|preview|experimental/i.test(m.name));
  const m=models.find(m=>m.name==="models/gemini-3.5-flash-lite")||models.find(m=>/flash-lite/.test(m.name))||models[0];if(!m)throw Error("No Gemini Flash model available");cachedModel=m.name;searchModels=["models/gemini-2.5-flash-lite","models/gemini-2.5-flash"].filter(name=>models.some(m=>m.name===name));searchModel=searchModels[0]||"";expires=Date.now()+3600000;}
@@ -128,7 +142,10 @@ async function runGemini(env, options, search){
      if(!stream)return {response:reply,model:searchModel,grounding:null};
      return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});
    }
- }else r=await request(false);
+ }else {
+   r=await request(false,preferred||cachedModel);
+   if(preferred&&r.status===404){expires=0;return runGemini(env,options,false,false);}
+ }
  if(!r.ok){if(r.status===404)expires=0;if(r.status===429)conversationCooldownUntil=Date.now()+quotaDelay(r);throw Error("Gemini HTTP "+r.status);}
  const extract=x=>(x.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
  if(!stream||search){const x=await r.json();const grounding=x.candidates?.[0]?.groundingMetadata||null;const chunks=(grounding?.groundingChunks||[]).filter(c=>{try{const u=new URL(c.web?.uri);return u.protocol==="https:"&&!u.username&&!u.password&&typeof c.web?.title==="string"&&c.web.title.trim();}catch{return false;}});let reply=extract(x);if(search){if(chunks.length&&reply.trim()){const names=[...new Set(chunks.map(c=>c.web.title))].slice(0,4);if(names.length)reply+="\nSources: "+names.join(", ")+ ".";}else reply="I couldn’t confirm that through my public research sources."}if(!stream)return {response:reply,model:search?searchModel:cachedModel,grounding:search?(chunks.length&&extract(x).trim()?{...grounding,groundingChunks:chunks}:null):grounding};return new ReadableStream({start(c){const e=new TextEncoder();c.enqueue(e.encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});}
