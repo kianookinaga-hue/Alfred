@@ -1759,7 +1759,9 @@ async function runGenerationPipeline(
 
             const bufferedSeconds = firstAudioAt === null ? 0 : Math.max(
                 0,
-                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate -
+                // Assume the fastest client tempo when estimating queued time. A slower
+                // client will simply have extra headroom; never overestimate it.
+                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate / (lowLatency ? 1.10 : 1) -
                 (performance.now() - firstAudioAt) / 1000
             );
             const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds);
