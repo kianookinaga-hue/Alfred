@@ -1,0 +1,15 @@
+# Dedicated Alfred speech option (research only)
+Date: 2026-12-19 HST. Base: verified production startup/context commit 69b227b97ced85cc9b98cb672681ccd2126b83c7.
+
+The independent MOSS-TTS-Nano ONNX CPU service previously generated 2.88 s of audio on an authenticated warm request, first 20 ms at 366.3 ms, RTF 0.866 (CI run 50570911258). This is not a production server or iPhone end-to-end result. The new path bridges the real model to Alfred's native sample-rate shared StreamPlayer; it no longer needs to load Pocket neural models on the phone when the explicitly selected dedicated option is active. Network, host wake-up, buffering and actual voice quality remain separate constraints.
+
+## Authorized setup
+- Build the Dockerfile on an owner-authorized, persistent CPU host. The model and reference stay on that host. The private voice reference must be the owner's authorized recording, not an unapproved upload.
+- The Docker build computes the SHA-256 identity of the downloaded model files. Service startup conditions from the supplied reference once; the published profile fingerprint binds that reference to the model artifacts and pinned runtime.
+- Configure the existing Worker using protected secrets: `ALFRED_MOSS_URL` (HTTPS origin of the private service, no path), `ALFRED_MOSS_TOKEN` (matching server's strong `ALFRED_LAB_TOKEN`), optional `ALFRED_MOSS_HOST_TOKEN` for an authorized private hosting account. Never put these in code, chat, browser storage, or logs. Do not enable paid hosting without permission.
+- The app uses existing owner authentication and same-origin access, forwards only selected speech text, validates PCM format, native 48 kHz signed 16-bit mono, and profile identity. No ElevenLabs call or automatic model fallback. No direct microphone stream or reference upload to this service.
+- In Alfred Settings use "Listen to dedicated fast voice"; if the listening test completes and you approve, choose "Use this dedicated voice". The exact profile fingerprint is retained locally. If a host or model/reference change produces a different fingerprint, speech fails closed; repeat preview. Original local voice remains available with one selection. The service can wake or fail: this feature does not promise always-on free hosting.
+
+## Verification
+`node --test tests/moss-bridge.test.mjs` exercises authorization, bounded inputs, streaming bytes before completion, odd packet boundaries, native-rate scheduling, cancellation, profile mismatch, no fallback, and opt-in policy. `npm test` and the Cloudflare dry run check existing features.
+The isolated CI job `Alfred dedicated voice integration` builds the actual pinned model and authenticates the model -> Worker bridge -> browser PCM decoder path using the existing reference and three scripted utterances. It verifies audio integrity, first-audio <= 2 s and RTF < 1 for each request. Actual iPhone audible latency may be higher; assess p50/p95 over at least 20 turns and listen to voice before activation. A failing gate is evidence not to switch. No host created or deployed by CI, no paid API or package subscription, no production merge/deployment.

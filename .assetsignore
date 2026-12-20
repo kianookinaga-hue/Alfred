@@ -37,3 +37,12 @@
 !/duplex-engine.mjs
 !/voice-initiative.mjs
 !/pocket-voice-core.js
+
+
+!/spoken-text.js
+!/transcript-text.mjs
+
+!/fast-hearing-core.mjs
+!/fast-hearing-worker.mjs
+
+!/startup-hearing.mjs
