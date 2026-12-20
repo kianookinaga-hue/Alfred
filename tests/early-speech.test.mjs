@@ -47,3 +47,37 @@ test("rewritten committed prefix cannot enqueue a conflicting final response",as
  assert.equal(await speech.finish("Certainly, sir. I did not check it."),false);
  assert.deepEqual(sent,["Certainly, sir.",second]);
 });
+
+test("long stable initial clause streams ahead of the full sentence; no repeated or lost words",async()=>{
+ const parts=[],speech=new globalThis.AlfredEarlySpeech(async text=>{parts.push(text);return true;});
+ const opening="I have checked the connection to every registered device,";
+ const full=opening+" and all systems are responding normally.";
+ speech.update(opening);assert.deepEqual(parts,[]);
+ speech.update(opening+" ");assert.deepEqual(parts,[]);
+ speech.update(opening+" and");assert.deepEqual(parts,[]);
+ speech.update(opening+" and all");assert.deepEqual(parts,[opening]);
+ speech.update(full+" ");assert.deepEqual(parts,[opening]);
+ assert.equal(await speech.finish(full),true);
+ assert.equal(parts.join(" "),full);
+});
+
+test("a complete sentence is preferred; dependent fragments, numbers and markup wait",()=>{
+ const partials=[
+ "If the connection to every registered device is available, then",
+ "I have checked the connection to devices 1, 2, 3 and 4",
+ "I have checked the connection to **every registered device**, and",
+ "I have checked the connection to every registered device and, uh",
+ "Certainly, sir, I will check it",
+ "I have checked the connection to every registered device, which",
+ "I have checked the connection to every registered device, Anderson",
+ "The current amount is 1,000 dollars",
+ "Sources: I have checked the connection to every registered device, and"
+ ];
+ for(const partial of partials){
+  const sent=[],q=new globalThis.AlfredEarlySpeech(text=>{sent.push(text);return true;});
+  q.update(partial);assert.deepEqual(sent,[],partial);
+ }
+ const sent=[],q=new globalThis.AlfredEarlySpeech(text=>{sent.push(text);return true;});
+ const full="I have checked the connection to every registered device, and all systems are responding normally.";
+ q.update(full+" ");assert.deepEqual(sent,[full]);
+});

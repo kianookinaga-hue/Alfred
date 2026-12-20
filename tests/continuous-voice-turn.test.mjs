@@ -13,8 +13,8 @@ function context() {
     createBufferSource(){const n={connect(){},disconnect(){},start(t){this.when=t;},stop(){this.stopped=true;}};nodes.push(n);return n;}};
 }
 const chunk=()=>new Float32Array(5760).fill(.1);
-function trace(arrivals,adaptive=false){
-  const c=context(),p=new P.StreamPlayer(c,{adaptive});
+function trace(arrivals,adaptive=false,Player=P.StreamPlayer){
+  const c=context(),p=new Player(c,{adaptive});
   for(const t of arrivals){c.currentTime=t;p.push(chunk());}
   p.flush();
   const gaps=c.nodes.slice(1).map((n,i)=>Math.max(0,n.when-c.nodes[i].when-c.nodes[i].buffer.duration));
@@ -24,7 +24,7 @@ function trace(arrivals,adaptive=false){
 test("warm fast producer starts earlier without dropping samples or introducing an underrun",()=>{
  const timestamps=[.20,.32,.44,.56,.68,.80,.92,1.04,1.16,1.28];
  const baseline=trace(timestamps),adaptive=trace(timestamps,true);
- assert.equal(baseline.onsetMs,790);assert.equal(adaptive.onsetMs,500);
+ assert.equal(baseline.onsetMs,790);assert.equal(adaptive.onsetMs,620);
  assert.equal(adaptive.gaps,0);assert.equal(baseline.gaps,0);assert.equal(adaptive.samples,baseline.samples);
  console.log("fast synthetic trace",JSON.stringify({baseline,adaptive}));
 });
@@ -102,4 +102,15 @@ test("a tiny partial segment is not prematurely flushed before the rest of the s
  assert.equal(generated,1);assert.equal(c.nodes.length,0);assert.equal(players[0].pendingSamples,5760);
  input.push("The rest.");input.seal();assert.equal(await done,true);
  assert.equal(generated,2);assert.equal(c.nodes.length,2);assert.equal(players[0].underruns,0);
+});
+
+test("two fast intervals prevent a false-fast startup on a burst followed by a decoder stall",async()=>{
+ const source=await readFile(new URL("../pocket-voice-core.js",import.meta.url),"utf8");
+ const old=vm.createContext({globalThis:null,Float32Array,setTimeout,clearTimeout});old.globalThis=old;
+ vm.runInContext(source.replaceAll("this.fastIntervals>=2","this.fastIntervals>=1"),old);
+ const burst=[.10,.20,.95,1.05,1.15,1.25,1.35,1.45,1.55,1.65];
+ const baseline=trace(burst,true,old.AlfredPocketVoice.StreamPlayer),guarded=trace(burst,true);
+ assert.equal(baseline.gaps,1);assert.equal(guarded.gaps,0);assert.equal(guarded.samples,baseline.samples);
+ assert.ok(guarded.onsetMs>baseline.onsetMs);
+ console.log("burst-stall trace",JSON.stringify({baseline,guarded}));
 });

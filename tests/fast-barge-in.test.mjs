@@ -53,7 +53,7 @@ test("actual microphone capture never lowers volume or cancels another reply on 
  for(let i=0;i<3;i++)s.capture(frame(.04));assert.deepEqual(events,[]);
  for(let i=0;i<6;i++)s.capture(frame(0));assert.deepEqual(events,["submit"]);
  assert.doesNotMatch(html,/bargeDucking|setDucked|duckToken/);
- assert.match(html,/voice-capture\.js\?v=10/);assert.match(html,/pocket-voice-core\.js\?v=8/);
+ assert.match(html,/voice-capture\.js\?v=10/);assert.match(html,/pocket-voice-core\.js\?v=9/);
  assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
 });

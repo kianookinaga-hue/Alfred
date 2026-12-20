@@ -80,7 +80,8 @@ globalThis.AlfredSpeechQueue = class {
 };
 
 
-// Incremental text-to-audio producer: start with a complete plain sentence,
+// Incremental conversation producer: start with a complete plain sentence or
+// a substantial likely-independent opening clause,
 // then batch longer completed prose while the reasoning stream is still open.
 // Never release raw tokens, incomplete markup, citations, or a rewritten prefix.
 globalThis.AlfredEarlySpeech = class {
@@ -105,6 +106,19 @@ globalThis.AlfredEarlySpeech = class {
       if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(part)||/\d\.$/.test(part)||/\b[A-Z]\.$/.test(part))continue;
       chosen=end;
       if(!this.first)break;
+    }
+    // A stable comma can hand an opening clause to the voice while the
+    // language model continues. Prefer complete sentences already available.
+    // Never release tiny greetings, numbers, lists, or dependent fragments.
+    if(!chosen&&!this.first){
+      const match=next.slice(0,150).match(/^([^,;:.!?\n]{45,120}),\s+(?:and|but|so|yet)\s+(?=\S)/);
+      if(match){
+        const clause=match[1].trim();
+        const plain=/^[A-Za-z][A-Za-z '’-]+$/.test(clause);
+        const plausibleSubject=/^(?:I|We|You|He|She|They|It|That|This|The)\s/i.test(clause);
+        const words=clause.split(/\s+/);
+        if(plain&&plausibleSubject&&words.length>=8&&!/\b(?:and|or|but|to|of|for|with|the|a|an|in|on)$/i.test(clause))chosen=match[1].length+1;
+      }
     }
     if(!chosen)return;
     const part=next.slice(0,chosen).trim(),previous=this.committed.slice(-400);

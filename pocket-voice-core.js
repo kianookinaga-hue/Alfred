@@ -321,7 +321,7 @@
       b.getChannelData(0).set(playable);
       const n=c.createBufferSource();n.buffer=b;n.connect(this.destination());
       const now=c.currentTime;
-      const startupLead=this.adaptive&&!this.first&&this.fastIntervals>=1?Math.min(this.lead,.18):this.lead;
+      const startupLead=this.adaptive&&!this.first&&this.fastIntervals>=2?Math.min(this.lead,.18):this.lead;
       const at=(!this.first||this.next<now)?now+startupLead:this.next;
       let finish;
       this.last=new Promise(r=>{finish=r;});
@@ -351,7 +351,9 @@
       if(!this.first||this.rebuffering||this.next<now){
         if(this.first&&!this.rebuffering){this.underruns++;this.rebuffering=true;}
         this.pending.push(pcm);this.pendingSamples+=pcm.length;
-        const threshold=this.adaptive&&!this.first&&this.fastIntervals>=1
+        // A single fast interval can be a burst before a long decoder stall.
+        // Require two consecutive fast intervals before reducing startup reserve.
+        const threshold=this.adaptive&&!this.first&&this.fastIntervals>=2
           ? Math.min(this.prebuffer,.48):this.prebuffer;
         if(this.pendingSamples/this.rate+1e-9>=threshold)this.flush();
       }else this.schedule(pcm);
