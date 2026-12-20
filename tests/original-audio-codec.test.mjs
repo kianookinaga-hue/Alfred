@@ -50,3 +50,33 @@ test("original recurrent audio-token model has Python/JS dialogue parity and rea
  assert.throws(()=>model.step(new Uint8Array(LATENT).fill(15)));
  const output=model.acceptFrame(new Float32Array(FRAME));assert.equal(output.pcm.length,FRAME);
 });
+
+test("calibrated research gate abstains only from uncertain synthetic responses",async()=>{
+ const {selectiveAudioDecision}=await import("../research/original-audio-model/selective-runtime.mjs");
+ const policy={temperature:.8,threshold:.8};
+ assert.equal(selectiveAudioDecision([0,1,0,0],policy).withheld,true);
+ assert.equal(selectiveAudioDecision([0,1,0,0],policy).symbol,0);
+ assert.equal(selectiveAudioDecision([1,0,0,0],policy).withheld,false);
+ assert.equal(selectiveAudioDecision([0,30,0,0],policy).symbol,1);
+ assert.throws(()=>selectiveAudioDecision([NaN,0,0,0],policy));
+ assert.throws(()=>selectiveAudioDecision([0,1,0,0],{temperature:0,threshold:.8}));
+ assert.throws(()=>selectiveAudioDecision([0,1,0,0],{temperature:1,threshold:1.1}));
+});
+test("calibrated closed-loop synthetic audio agrees with Python and yields actual silence",async()=>{
+ const {SelectiveAcousticDialogue}=await import("../research/original-audio-model/selective-runtime.mjs");
+ const seq=JSON.parse(await readFile(new URL("dialogue-synthetic-weights.json",root),"utf8"));
+ const trace=JSON.parse(await readFile(new URL("metacognition-parity.json",root),"utf8"));
+ const model=new SelectiveAcousticDialogue(weights,seq,trace.policy);
+ assert.ok(trace.withheld.includes(true));
+ assert.throws(()=>new SelectiveAcousticDialogue(weights,seq,{temperature:NaN,threshold:1}));
+ for(let i=0;i<trace.user_tokens.length;i++){
+  const out=model.step(Uint8Array.from(trace.user_tokens[i]));
+  assert.equal(out.symbol,trace.predictions[i]);
+  assert.equal(out.decision.withheld,trace.withheld[i]);
+  assert.ok(Math.abs(out.decision.confidence-trace.confidence[i])<3e-5);
+  assert.ok(out.logits.every((v,j)=>Math.abs(v-trace.logits[i][j])<3e-5));
+  assert.equal(model.previous,out.symbol);
+  if(out.decision.withheld)assert.ok(out.pcm.every(x=>x===0));
+ }
+ model.reset();assert.equal(model.lastDecision,null);assert.equal(model.previous,0);
+});

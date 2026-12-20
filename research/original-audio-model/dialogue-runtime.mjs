@@ -30,6 +30,7 @@ export class OriginalAcousticDialogue{
   const {p,replies}=load(sequenceCheckpoint);this.p=p;this.replies=replies;this.reset();
  }
  reset(){this.h=new Float32Array(H);this.previous=0}
+ selectSymbol(logits){let selected=0;for(let j=1;j<NCLASS;j++)if(logits[j]>logits[selected])selected=j;return selected}
  step(user){
   const current=audioCodes(user),prior=audioCodes(this.replies[this.previous]),x=new Float32Array(LATENT*2);x.set(current);x.set(prior,LATENT);
   const p=this.p,h=new Float32Array(H);
@@ -37,10 +38,11 @@ export class OriginalAcousticDialogue{
    let a=p.b[j];for(let i=0;i<x.length;i++)a+=x[i]*p.wx[i*H+j];
    for(let i=0;i<H;i++)a+=this.h[i]*p.wh[i*H+j];h[j]=Math.tanh(a);
   }
-  const logits=new Float32Array(NCLASS);let selected=0;
+  const logits=new Float32Array(NCLASS);
   for(let j=0;j<NCLASS;j++){
-   let v=p.bo[j];for(let i=0;i<H;i++)v+=h[i]*p.wo[i*NCLASS+j];logits[j]=v;if(logits[j]>logits[selected])selected=j;
+   let v=p.bo[j];for(let i=0;i<H;i++)v+=h[i]*p.wo[i*NCLASS+j];logits[j]=v;
   }
+  const selected=this.selectSymbol(logits);
   this.h=h;this.previous=selected;
   // Returns actual generated synthetic acoustic PCM, never text or a TTS call.
   const codes=new Uint8Array(this.replies[selected]);
