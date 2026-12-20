@@ -80,36 +80,59 @@ globalThis.AlfredSpeechQueue = class {
 };
 
 
-// Start the first complete sentence while the model is still generating its reply.
-// Subsequent text remains one continuous performance, rather than one request per token.
+// Incremental conversation producer: start with a complete plain sentence or
+// a substantial likely-independent opening clause,
+// then batch longer completed prose while the reasoning stream is still open.
+// Never release raw tokens, incomplete markup, citations, or a rewritten prefix.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.pending=[];this.finished=false; }
+  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.committed="";this.pending=[];this.finished=false; }
   update(full) {
-    if(this.finished||this.first||typeof full!=="string")return;
+    if(this.finished||typeof full!=="string"||this.pending.length>=4)return;
     const text=full.trimStart();
-    if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(text))return;
-    // Require a following whitespace character to avoid treating a partial token as a boundary.
-    // Scan past abbreviations rather than getting stuck on the first false boundary.
-    // Short, complete conversational sentences can start TTS immediately.
-    for(const boundary of text.slice(0,221).matchAll(/[.!?]\s+/g)) {
+    if(!text.startsWith(this.committed))return;
+    const tail=text.slice(this.committed.length);
+    const offset=tail.length-tail.trimStart().length;
+    const next=tail.trimStart();
+    if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(next))return;
+    // First sentence starts quickly; subsequent batches trade a little lookahead
+    // for fewer model resets. These bounds are experimental, not model constants.
+    const min=this.first?80:10,max=220;
+    let chosen=0;
+    for(const boundary of next.slice(0,max+1).matchAll(/[.!?]\s+/g)) {
       const end=boundary.index+1;
-      if(end<10||end>220)continue;
-      const first=text.slice(0,end).trim();
-      if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
-      this.first=first;
-      this.pending.push(Promise.resolve(this.enqueue(first,"")));
-      return;
+      if(end<min||end>max)continue;
+      const part=next.slice(0,end).trim();
+      if(/^(?:#{1,6}\s|[-*+]\s|>)/.test(part)||/[\[\]`]|\*\*|__|https?:|\b(?:sources?|references|citations|bibliography)\s*:/i.test(part))break;
+      if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(part)||/\d\.$/.test(part)||/\b[A-Z]\.$/.test(part))continue;
+      chosen=end;
+      if(!this.first)break;
     }
+    // A stable comma can hand an opening clause to the voice while the
+    // language model continues. Prefer complete sentences already available.
+    // Never release tiny greetings, numbers, lists, or dependent fragments.
+    if(!chosen&&!this.first){
+      const match=next.slice(0,150).match(/^([^,;:.!?\n]{45,120}),\s+(?:and|but|so|yet)\s+(?=\S)/);
+      if(match){
+        const clause=match[1].trim();
+        const plain=/^[A-Za-z][A-Za-z '’-]+$/.test(clause);
+        const plausibleSubject=/^(?:I|We|You|He|She|They|It|That|This|The)\s/i.test(clause);
+        const words=clause.split(/\s+/);
+        if(plain&&plausibleSubject&&words.length>=8&&!/\b(?:and|or|but|to|of|for|with|the|a|an|in|on)$/i.test(clause))chosen=match[1].length+1;
+      }
+    }
+    if(!chosen)return;
+    const part=next.slice(0,chosen).trim(),previous=this.committed.slice(-400);
+    if(!this.first)this.first=part;
+    this.committed=text.slice(0,this.committed.length+offset+chosen);
+    this.pending.push(Promise.resolve(this.enqueue(part,previous)));
   }
   async finish(full) {
     if(this.finished)return false;
     this.finished=true;
     const text=String(full||"").trim();
-    if(!text)return false;
-    // If a provider's final response doesn't agree with the stream, don't replay the first sentence.
-    if(this.first&&!text.startsWith(this.first))return false;
-    const rest=text.slice(this.first.length).trim();
-    if(rest)this.pending.push(Promise.resolve(this.enqueue(rest,this.first.slice(-400))));
+    if(!text||!text.startsWith(this.committed))return false;
+    const rest=text.slice(this.committed.length).trim();
+    if(rest)this.pending.push(Promise.resolve(this.enqueue(rest,this.committed.slice(-400))));
     return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
   }
 };

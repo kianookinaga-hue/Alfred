@@ -86,3 +86,31 @@ test("a failed initial greeting has a single retry when quiet; accepted owner ac
  let second=0;const g=fixture({speak:async()=>{second++;return false;}});
  g.engine.start();await g.advance(500);g.engine.activity();await g.advance(30000);assert.equal(second,1);g.engine.stop();
 });
+
+test("a context-aware opening offers continuity without replacing real event awareness",async()=>{
+ const f=fixture({openingPlan:()=>({kind:"resume",text:"Welcome back. Continue where we left off?"})});
+ f.engine.start();await f.advance(500);
+ assert.deepEqual(f.spoken,["Welcome back. Continue where we left off?"]);
+ f.setData({events:[{id:"verified:event",text:"A real update.",expiresAt:f.clock()+100000}]});
+ await f.advance(20000);assert.equal(f.spoken.at(-1),"A real update.");f.engine.stop();
+});
+test("a brief return skips a repetitive greeting while real new events still surface",async()=>{
+ const f=fixture({openingPlan:()=>({kind:"silent"})});
+ f.engine.start();await f.advance(500);assert.deepEqual(f.spoken,[]);
+ f.setData({events:[{id:"verified:new",text:"A fresh real update.",expiresAt:f.clock()+100000}]});
+ await f.advance(20000);assert.deepEqual(f.spoken,["A fresh real update."]);f.engine.stop();
+});
+test("explicit prior quiet prevents greetings and event reads until owner engagement",async()=>{
+ let reads=0;const f=fixture({openingPlan:()=>({kind:"quiet"}),readEvents:async()=>{reads++;return {events:[{id:"verified:quiet",text:"A real event.",expiresAt:999999}]};}});
+ f.engine.start();await f.advance(30000);assert.equal(reads,0);assert.deepEqual(f.spoken,[]);
+ f.engine.activity();await f.advance(500);assert.equal(reads,1);assert.deepEqual(f.spoken,["A real event."]);f.engine.stop();
+});
+test("when Alfred has already asked a question, no follow-up model call interrupts the owner's turn",async()=>{
+ const f=fixture();f.engine.start();await f.advance(500);
+ f.engine.replied([{role:"user",content:"I'm planning a project."},{role:"assistant",content:"What is your first goal?"}]);
+ await f.advance(120000);assert.equal(f.decisions.length,0);assert.equal(f.spoken.length,1);f.engine.stop();
+});
+test("uncertain opening context fails quiet instead of inventing a greeting or memory",async()=>{
+ const f=fixture({openingPlan:()=>{throw Error("history unavailable");}});
+ f.engine.start();await f.advance(500);assert.deepEqual(f.spoken,[]);f.engine.stop();
+});

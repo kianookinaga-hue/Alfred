@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
-test("microphone uses only local Whisper while speaker verification returns no transcript",()=>{
+test("microphone uses only local recognition while speaker verification returns no transcript",()=>{
  const html=read("index.html"),speaker=read("speaker-verification.js"),worker=read("worker.js");
- assert.match(html,/recognize:frames=>recognizer\.recognize\(localAudio\(frames\)\)/);
+ assert.match(html,/recognize:frames=>startup\.recognize\(localAudio\(frames\)\)/);
  assert.doesNotMatch(html+speaker+worker,/scribe_v2|api\.elevenlabs\.io\/v1\/speech-to-text|\/api\/live-transcribe/);
  assert.match(speaker,/return reply\(\{matched:true\}\)/);
  assert.match(speaker,/if\(data\.matched===false\)return reply\(\{matched:false\}\)/);
@@ -14,7 +14,7 @@ test("interpretation uses context rather than rewriting raw words",()=>{
  assert.match(worker,/Spoken-input understanding/);
  assert.match(worker,/Do not turn uncertain speech into a tool action/);
  assert.match(worker,/Ask a brief clarification before any ambiguous operation/);
- assert.match(html,/respond:\(text,signal\)=>submitVoiceTurn\(id,async\(\)=>text,signal\)/);
+ assert.match(html,/respond:\(text,signal,metadata\)=>submitVoiceTurn\(id,async\(\)=>text,signal,metadata\.timing,markDelivered\)/);
  assert.match(html,/brain.respond\(heard,true/);
 });
 test("capture retains quiet onset and longer pauses",()=>{
