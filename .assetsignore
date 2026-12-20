@@ -44,3 +44,5 @@
 
 !/fast-hearing-core.mjs
 !/fast-hearing-worker.mjs
+
+!/startup-hearing.mjs

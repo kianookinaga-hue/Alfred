@@ -1677,6 +1677,30 @@ async function startBarge({gesture=false}={}) {
     captureContext = context;
     const resumed = context.resume();
     resumed.catch(() => {});
+    const speakerAbort=new AbortController();
+    captureSpeakerAbort=speakerAbort;
+    const speakerKey=getAccessKey();
+    // Start public model preparation and owner-service status together.
+    // The microphone is not routed to recognition until owner checks pass.
+    const hearingPreparation=(async()=>{
+      const [duplex,initiative,adapter,pcm,startupModule]=await Promise.all([
+        import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs"),
+        import("./auditory-recognizer.mjs?v=3"),import("./whisper-local.js"),import("./startup-hearing.mjs?v=1")
+      ]);
+      speakerAbort.signal.throwIfAborted();
+      const recognizer=adapter.createAdaptiveRecognizer({
+        mode:localStorage.getItem("alfred-hearing-mode")==="auto"?"auto":"whisper",
+        onStatus:status=>{if(active&&id===session)el("hearing-status").textContent=status;}
+      });
+      speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
+      const startup=startupModule.createStartupHearing({recognizer,signal:speakerAbort.signal});
+      return {...duplex,...initiative,startup,to16k:pcm.to16k};
+    })();
+    hearingPreparation.catch(()=>{});
+    notice("Preparing local hearing and owner verification…");
+    const speakerStatus=ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
+    speakerStatus.catch(()=>{});
+
     let stream;
     try{
       stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
@@ -1707,28 +1731,7 @@ async function startBarge({gesture=false}={}) {
       }
     }));
 
-    const speakerAbort=new AbortController();
-    captureSpeakerAbort=speakerAbort;
-    const speakerKey=getAccessKey();
-    // Start public model preparation and owner-service status together.
-    // The microphone is not routed to recognition until owner checks pass.
-    const hearingPreparation=(async()=>{
-      const [duplex,initiative,adapter,pcm]=await Promise.all([
-        import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs"),
-        import("./auditory-recognizer.mjs?v=3"),import("./whisper-local.js")
-      ]);
-      speakerAbort.signal.throwIfAborted();
-      const recognizer=adapter.createAdaptiveRecognizer({
-        mode:localStorage.getItem("alfred-hearing-mode")==="auto"?"auto":"whisper",
-        onStatus:status=>{if(active&&id===session)el("hearing-status").textContent=status;}
-      });
-      speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
-      await recognizer.load();
-      return {...duplex,...initiative,recognizer,to16k:pcm.to16k};
-    })();
-    hearingPreparation.catch(()=>{});
-    notice("Preparing local hearing and owner verification…");
-    const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
+    const speaker=await speakerStatus;
     if(!active||id!==session)return;
     if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
     const verifiedMode=speaker.configured===true;
@@ -1737,7 +1740,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const {createDuplexEngine,createVoiceInitiative,recognizer,to16k}=await hearingPreparation;
+    const {createDuplexEngine,createVoiceInitiative,startup,to16k}=await hearingPreparation;
     if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
@@ -1748,7 +1751,7 @@ async function startBarge({gesture=false}={}) {
     const duplex=createDuplexEngine({
       // Verification is separate from transcription; both recognizers stay on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
-      recognize:frames=>recognizer.recognize(localAudio(frames)),
+      recognize:frames=>startup.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata.timing),
@@ -1759,7 +1762,7 @@ async function startBarge({gesture=false}={}) {
     });
     duplex.start();
     const initiative=createVoiceInitiative({
-      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
+      ready:()=>active&&id===session&&micGraphReady&&startup.ready&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
       speak:(text,source)=>speakInitiative(id,text,source),
       greet:()=>brain.greeting(),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
@@ -1769,11 +1772,12 @@ async function startBarge({gesture=false}={}) {
     });
     voiceInitiative=initiative;
     speakerAbort.signal.addEventListener("abort",()=>{duplex.stop();initiative.stop();if(voiceInitiative===initiative)voiceInitiative=null;},{once:true});
-    let runtimeSessionReported=false;
+    let runtimeSessionReported=false,attentionOpened=false;
     function startInitiative(){
       if(micGraphReady&&!enrolling&&active&&id===session){
+        if(!attentionOpened){conversationAttention.opened();attentionOpened=true;}
         initiative.start();
-        if(!runtimeSessionReported){runtimeSessionReported=true;reportRuntimeEvent("session");}
+        if(startup.ready&&!runtimeSessionReported){runtimeSessionReported=true;conversationAttention.opened();reportRuntimeEvent("session");}
       }
     }
     function capture(frame) {
@@ -1789,7 +1793,7 @@ async function startBarge({gesture=false}={}) {
           ownerSpeakerRequest("enroll",speakerKey,audio,speakerAbort.signal).then(result=>{
             if(!active||id!==session)return;
             if(result.enrolled!==true)throw Error("Enrollment not confirmed");
-            localStorage.setItem("alfred-owner-enrolled","1");enrolling=false;detector.reset();lastInputAt=performance.now();notice("Voice recognized automatically. Listening…");startInitiative();
+            localStorage.setItem("alfred-owner-enrolled","1");enrolling=false;detector.reset();lastInputAt=performance.now();notice(startup.ready?"Voice recognized automatically. Listening…":"Voice recognized. Preparing local hearing…");startInitiative();
           }).catch(error=>{if(active&&id===session){stop();notice(error.message+". Restart in a quiet room.");}}).finally(()=>{checking=false;});
           return;
         }
@@ -1799,8 +1803,11 @@ async function startBarge({gesture=false}={}) {
       const wasHearing=detector.speaking;
       const utterance=detector.push(frame.slice(),{interrupting:processing||speaking||fastSpeechQueue.running});
       if(detector.speaking||utterance)lastInputAt=performance.now();
-      if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
-      if(utterance)void duplex.submit(utterance);
+      if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running){initiative.sound();if(!startup.ready)notice("Heard speech — preparing local hearing…");}
+      if(utterance){
+        if(!startup.ready&&duplex.recognitionPending){notice("Preparing hearing — one phrase is waiting.");return;}
+        void duplex.submit(utterance);
+      }
     }
 
     let node;
@@ -1831,10 +1838,18 @@ async function startBarge({gesture=false}={}) {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening locally…");
     micGraphReady=true;lastInputAt=performance.now();
-    el("hearing-status").textContent+=" · Listening startup "+((lastInputAt-startupAt)/1000).toFixed(2)+"s";
+    const micTime=((lastInputAt-startupAt)/1000).toFixed(2)+"s";
+    notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":startup.ready?"Listening…":"Microphone ready. You can speak; hearing is warming up.");
     startInitiative();
+    startup.loaded.then(()=>{
+      if(!active||id!==session||speakerAbort.signal.aborted)return;
+      el("hearing-status").textContent+=" · Mic ready "+micTime+" · Hearing ready "+((performance.now()-startupAt)/1000).toFixed(2)+"s";
+      if(!enrolling&&!duplex.recognitionPending&&!processing&&!speaking)notice("Listening…");
+      startInitiative();initiative.wake(0);
+    }).catch(error=>{
+      if(active&&id===session&&!speakerAbort.signal.aborted){stop();notice("Local hearing failed: "+error.message+". Tap the microphone to retry.");}
+    });
     return true;
   } catch (error) {
     if (active && id === session) throw error;
@@ -2071,7 +2086,7 @@ const voiceSession=createHandsFreeSession({
  visible:()=>!document.hidden,online:()=>navigator.onLine!==false,hasCredential:hasStoredAccess,
  start:({gesture})=>{
   if(!gesture&&!hasStoredAccess()){const e=Error("Tap the screen once to unlock Alfred's voice.");e.name="AudioActivationRequired";throw e;}
-  getAccessKey();active=true;session++;conversationAttention.opened();localStorage.removeItem("alfred-muted");
+  getAccessKey();active=true;session++;localStorage.removeItem("alfred-muted");
   setVoiceAudioSession("play-and-record");warmVoice();el("mic").setAttribute("aria-pressed","true");notice("Connecting hands-free…");
   return startBarge({gesture});
  },

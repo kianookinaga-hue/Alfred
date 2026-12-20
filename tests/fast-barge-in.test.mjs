@@ -48,7 +48,7 @@ test("actual microphone capture never lowers volume or cancels another reply on 
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const begin=html.indexOf("    function capture(frame) {"),end=html.indexOf("\n\n    let node;",begin);assert.ok(begin>=0&&end>begin);
  const events=[];const player={setDucked:()=>assert.fail("volume change")};
- const s=vm.createContext({active:true,id:1,session:1,speaking:true,processing:true,verifiedMode:false,detector:context.createUtteranceDetector(rate),performance:{now:()=>1000},fastSpeechQueue:{running:false},pocketPlayer:player,initiative:{sound(){events.push("initiative")}},duplex:{submit(){events.push("submit");return Promise.resolve(false);}},cancelClone:()=>assert.fail("acoustic cancellation")});
+ const s=vm.createContext({active:true,id:1,session:1,speaking:true,processing:true,verifiedMode:false,detector:context.createUtteranceDetector(rate),performance:{now:()=>1000},fastSpeechQueue:{running:false},pocketPlayer:player,initiative:{sound(){events.push("initiative")}},startup:{ready:true},duplex:{submit(){events.push("submit");return Promise.resolve(false);}},cancelClone:()=>assert.fail("acoustic cancellation")});
  vm.runInContext(html.slice(begin,end),s);
  for(let i=0;i<3;i++)s.capture(frame(.04));assert.deepEqual(events,[]);
  for(let i=0;i<6;i++)s.capture(frame(0));assert.deepEqual(events,["submit"]);
