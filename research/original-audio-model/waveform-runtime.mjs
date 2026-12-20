@@ -3,7 +3,7 @@
 import {FRAME,SAMPLE_RATE} from "./codec-runtime.mjs";
 import {SelectiveAcousticDialogue} from "./selective-runtime.mjs";
 const F=[130,300,550],BAND=.03,GRID=.25;
-function makeTemplates(){
+export function makeTemplates(){
  const templates=[];
  for(const f of F){
   const n=Math.ceil(2*f*BAND/GRID),lo=f*(1-BAND),hi=f*(1+BAND);

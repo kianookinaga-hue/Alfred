@@ -18,10 +18,11 @@ class InhibitedDialogue extends SelectiveAcousticDialogue{
 }
 export class ResponseGuardedDialogue{
  #dialogue;#familiarity;#resetIdle;#blocked=false;#armed=false;#quietCount=0;
- constructor(codec,sequence,config,{resetIdle=false}={}){
+ constructor(codec,sequence,config,{resetIdle=false,familiarity=null}={}){
   if(typeof resetIdle!=="boolean")throw Error("Invalid research guard policy");
   this.#dialogue=new InhibitedDialogue(codec,sequence,{temperature:1,threshold:.7});
-  this.#familiarity=new WaveformFamiliarity(config);
+  this.#familiarity=familiarity??new WaveformFamiliarity(config);
+  if(typeof this.#familiarity.score!=="function")throw Error("Invalid research familiarity detector");
   this.#resetIdle=resetIdle;
  }
  reset(){this.#dialogue.reset();this.#blocked=false;this.#armed=false;this.#quietCount=0}

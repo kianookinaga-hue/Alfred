@@ -15,7 +15,7 @@ class Element{
  addEventListener(name,fn){this.listeners[name]=fn}
  pause(){} load(){} removeAttribute(name){delete this[name]}
 }
-test("offline waveform test lab runs eight scenarios through the actual bundled models",async()=>{
+test("offline waveform test lab runs ten scenarios through the actual bundled models",async()=>{
  const dir=mkdtempSync(join(tmpdir(),"alfred-lab-")),out=join(dir,"lab.html");
  try{
   execFileSync("python3",[fileURLToPath(new URL("../research/original-audio-model/build-waveform-lab.py",import.meta.url)),out]);
@@ -27,13 +27,16 @@ test("offline waveform test lab runs eight scenarios through the actual bundled 
   elements.player.play=function(){played++;captured.push(this.src);this.listeners.playing();return Promise.resolve()};
   const context={document:{getElementById:id=>elements[id],createElement:()=>new Element()},window:{},atob,btoa,Uint8Array,Float32Array,Float64Array,DataView,console};
   vm.createContext(context);vm.runInContext(script,context,{timeout:10000});
-  for(const s of ["clean","weak","floor","offband","noise","noisy","recovery","quiet"]){
+  for(const s of ["clean","weak","floor","offband","noise","noisy","recovery","quiet","colored","floorNoisy"]){
    elements.scenario.value=s;elements.scenario.listeners.change();elements.run.listeners.click();
    assert.match(elements.summary.textContent,/^Response guard: /,s);
-   assert.equal(elements.timeline.children.length,5,s);
+   assert.equal(elements.timeline.children.length,6,s);
    assert.equal(elements.timeline.children[0].children[1].children.length,48,s);
    assert.equal(elements.listen.disabled,false,s);
    if(s==="clean")assert.match(elements.summary.textContent,/5\/5 intended reply frames, 0 incorrect emitted frames \(previous: 13\)/);
+   if(s==="noisy")assert.match(elements.summary.textContent,/Noise-aware: 5\/5 intended reply frames, 0 incorrect emitted frames/);
+   if(s==="colored")assert.match(elements.summary.textContent,/Noise-aware: 0\/5 intended reply frames/);
+   if(s==="floorNoisy")assert.match(elements.summary.textContent,/Noise-aware: 0\/0 intended reply frames, [1-9]/);
    if(s==="quiet")assert.match(elements.summary.textContent,/0\/0 intended reply frames, 0 incorrect emitted frames/);
   }
   // Native audio playback gets valid 16-bit mono PCM WAV bytes, not just a callback.
@@ -58,4 +61,17 @@ test("offline waveform test lab runs eight scenarios through the actual bundled 
   elements.audition.value="speaker";elements.audition.listeners.change();elements.reply.listeners.click();checkWav(captured[5],48000,true);
   assert.equal(played,6);
  }finally{rmSync(dir,{recursive:true,force:true})}
+});
+
+test("noise-aware browser scores and decisions match Python fixture",async()=>{
+ const {NoiseAwareFamiliarity}=await import("../research/original-audio-model/noise-aware-runtime.mjs");
+ const {FRAME}=await import("../research/original-audio-model/codec-runtime.mjs");
+ const results=JSON.parse(readFileSync(new URL("../research/original-audio-model/noise-aware-results.json",import.meta.url),"utf8"));
+ const fixture=JSON.parse(readFileSync(new URL("../research/original-audio-model/noise-aware-parity.json",import.meta.url),"utf8"));
+ const detector=new NoiseAwareFamiliarity(results.calibration),raw=Buffer.from(fixture.pcm_f32le,"base64");
+ for(let i=0;i<fixture.scores.length;i++){
+  const frame=Float32Array.from({length:FRAME},(_,j)=>raw.readFloatLE((i*FRAME+j)*4));
+  const out=detector.score(frame);assert.equal(out.quiet,fixture.quiet[i]);assert.equal(out.unfamiliar,fixture.novel[i]);
+  if(!out.quiet)for(const [j,k] of ["primary","powerRatio","coherence"].entries())assert.ok(Math.abs(out[k]-fixture.scores[i][j])<1e-7*Math.max(1,Math.abs(fixture.scores[i][j])),k);
+ }
 });
