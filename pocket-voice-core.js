@@ -267,23 +267,42 @@
     return output;
   }
 
+  // Quality-first: queue a small amount of unmodified PCM before speaking.
+  // A single gentle gain/compressor chain smooths volume across the entire reply.
   class StreamPlayer {
-    constructor(context,{lead=0.35,onFirst=()=>{},tempo=SPEECH_TEMPO}={}) {
-      this.context=context;this.lead=lead;this.onFirst=onFirst;this.tempo=tempo;this.nodes=new Map();this.next=0;
-      this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
+    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1}={}) {
+      this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.tempo=tempo;
+      this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
+      this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
     }
-    push(pcm) {
-      if(this.cancelled)return;
-      if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+    destination() {
+      if(this.output)return this.output;
       const c=this.context;
-      // Never race a slow decoder: retain the original tempo when the queue is thin.
+      if(typeof c.createGain!=="function"||typeof c.createDynamicsCompressor!=="function")return c.destination;
+      const gain=c.createGain(), compressor=c.createDynamicsCompressor();
+      try{
+        gain.gain.value=1.18;
+        compressor.threshold.value=-12;compressor.knee.value=12;compressor.ratio.value=3;
+        compressor.attack.value=.003;compressor.release.value=.18;
+        gain.connect(compressor);compressor.connect(c.destination);
+        this.masterNodes=[gain,compressor];this.output=gain;return gain;
+      }catch{
+        try{gain.disconnect();compressor.disconnect();}catch{}
+        return c.destination;
+      }
+    }
+    releaseOutput() {
+      for(const n of this.masterNodes){try{n.disconnect();}catch{}}
+      this.masterNodes=[];this.output=null;
+    }
+    schedule(pcm) {
+      const c=this.context;
       const buffered=this.next-c.currentTime;
       const playable=(!this.first||buffered>=this.lead)?fasterPCM(pcm,this.tempo):pcm;
       const b=c.createBuffer(1,playable.length,RATE);
       b.getChannelData(0).set(playable);
-      const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
+      const n=c.createBufferSource();n.buffer=b;n.connect(this.destination());
       const now=c.currentTime;
-      if(this.first && this.next<now){this.underruns++;}
       const at=(!this.first||this.next<now)?now+this.lead:this.next;
       let finish;
       this.last=new Promise(r=>{finish=r;});
@@ -293,8 +312,32 @@
       this.next=at+b.duration;
       if(!this.first){this.first=true;this.onFirst(at);}
     }
-    async drain(){await this.last;return this.first&&!this.cancelled;}
-    cancel(){this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
+    flush() {
+      if(this.cancelled||!this.pending.length)return;
+      const queued=this.pending;this.pending=[];this.pendingSamples=0;this.rebuffering=false;
+      for(const pcm of queued)this.schedule(pcm);
+    }
+    push(pcm) {
+      if(this.cancelled)return;
+      if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+      if(!this.first||this.rebuffering||this.next<this.context.currentTime){
+        if(this.first&&!this.rebuffering){this.underruns++;this.rebuffering=true;}
+        this.pending.push(pcm);this.pendingSamples+=pcm.length;
+        if(this.pendingSamples/RATE>=this.prebuffer)this.flush();
+      }else this.schedule(pcm);
+    }
+    async drain(){
+      if(this.cancelled)return false;
+      this.flush();await this.last;
+      // Allow the compressor's small look-ahead/tail to finish before disconnecting.
+      if(this.masterNodes.length)await new Promise(r=>setTimeout(r,30));
+      this.releaseOutput();return this.first&&!this.cancelled;
+    }
+    cancel(){
+      this.cancelled=true;this.pending=[];this.pendingSamples=0;
+      for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}
+      this.releaseOutput();
+    }
   }
 
   root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,fasterPCM,SPEECH_TEMPO};

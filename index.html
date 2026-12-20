@@ -667,7 +667,7 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=5"></script>
-<script src="pocket-voice-core.js?v=2"></script>
+<script src="pocket-voice-core.js?v=3"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -943,7 +943,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      pocketPlayer=player;
      voiceStatus.textContent="Generating original voice…";
      // The model's existing sentence splitter preserves delivery; schedule each
-     // PCM chunk immediately instead of waiting for the entire reply.
+     // PCM chunks as soon as the quality-first startup buffer is ready.
      let rest=String(text).trim();
      let totalAudio=0, generationMs=0;
      while(rest&&epoch===cloneEpoch){

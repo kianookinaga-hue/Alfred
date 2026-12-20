@@ -114,7 +114,7 @@ function context(){
 }
 test("playback starts on first model chunk, schedules continuous audio, and stops at once",async()=>{
  const c=context();let first=0;
- const player=new P.StreamPlayer(c,{onFirst:()=>first++,tempo:1});
+ const player=new P.StreamPlayer(c,{onFirst:()=>first++,tempo:1,prebuffer:0});
  player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.35);
  player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.59)<1e-8);
  const drained=player.drain();player.cancel();assert.equal(await drained,false);assert.ok(c.nodes.every(n=>n.stopped));
@@ -194,7 +194,7 @@ test("faster PCM shortens speech without resampling pitch or losing boundary sam
  const silence=new Float32Array(6000);assert.equal(P.fasterPCM(silence),silence);
 });
 test("faster speech keeps scheduling lead, continuous boundaries, and falls back on thin buffers",async()=>{
- const c=context();const player=new P.StreamPlayer(c);
+ const c=context();const player=new P.StreamPlayer(c,{prebuffer:0,tempo:P.SPEECH_TEMPO});
  const pcm=new Float32Array(5760).fill(.2);
  player.push(pcm);
  const compressed=Math.round(pcm.length/1.1)/24000;
@@ -207,4 +207,48 @@ test("faster speech keeps scheduling lead, continuous boundaries, and falls back
  assert.equal(c.nodes[2].when,at);assert.ok(Math.abs(player.next-at-.24)<1e-8);
  assert.equal(player.underruns,0);
  const drained=player.drain();player.cancel();assert.equal(await drained,false);
+});
+
+test("quality player buffers three chunks, schedules native rate and recovers with one buffer refill",async()=>{
+ const c=context();const p=new P.StreamPlayer(c);const pcm=new Float32Array(5760).fill(.2);
+ p.push(pcm);p.push(pcm);assert.equal(c.nodes.length,0);
+ p.push(pcm);assert.equal(c.nodes.length,3);
+ assert.equal(c.nodes[0].when,10.35);
+ assert.ok(Math.abs(c.nodes[1].when-10.59)<1e-8);
+ assert.ok(Math.abs(c.nodes[2].when-10.83)<1e-8);
+ c.currentTime=p.next+.04;p.push(pcm);p.push(pcm);
+ assert.equal(c.nodes.length,3);assert.equal(p.underruns,1);
+ p.push(pcm);assert.equal(c.nodes.length,6);assert.equal(p.underruns,1);
+ const drained=p.drain();p.cancel();assert.equal(await drained,false);
+});
+test("short replies flush on drain, and cancellation discards buffered audio",async()=>{
+ const c=context(), p=new P.StreamPlayer(c);p.push(new Float32Array(1920).fill(.2));
+ assert.equal(c.nodes.length,0);const done=p.drain();assert.equal(c.nodes.length,1);
+ c.nodes[0].onended();assert.equal(await done,true);
+ const q=new P.StreamPlayer(c);q.push(new Float32Array(1920).fill(.2));q.cancel();
+ assert.equal(await q.drain(),false);assert.equal(c.nodes.length,1);
+});
+test("quality player uses one shared modest volume mastering chain and disconnects on cancel",()=>{
+ const c=context();let gainCalls=0,compCalls=0;
+ const gain={gain:{},connect(n){this.target=n},disconnect(){this.disconnected=true}};
+ const comp={threshold:{},knee:{},ratio:{},attack:{},release:{},connect(n){this.target=n},disconnect(){this.disconnected=true}};
+ c.createGain=()=>{gainCalls++;return gain};c.createDynamicsCompressor=()=>{compCalls++;return comp};
+ const p=new P.StreamPlayer(c);const pcm=new Float32Array(5760).fill(.2);
+ p.push(pcm);p.push(pcm);p.push(pcm);p.push(pcm);
+ assert.equal(gainCalls,1);assert.equal(compCalls,1);assert.equal(gain.gain.value,1.18);
+ assert.equal(gain.target,comp);assert.equal(comp.target,c.destination);
+ p.cancel();assert.ok(gain.disconnected&&comp.disconnected);
+});
+
+test("quality preset trades startup delay for fewer gaps on a reproducible uneven decoder trace",()=>{
+ const arrivals=[0,.5,.92,1.33,1.49,1.62,1.83,2.04,2.17,2.4,2.61,2.78];
+ const run=options=>{
+  const c=context();const p=new P.StreamPlayer(c,options);
+  for(const t of arrivals){c.currentTime=10+t;p.push(new Float32Array(5760).fill(.2));}
+  p.flush();const result={gaps:p.underruns,count:c.nodes.length,start:c.nodes[0].when-10};p.cancel();return result;
+ };
+ const fast=run({prebuffer:0,tempo:P.SPEECH_TEMPO}), quality=run({});
+ assert.equal(fast.gaps,1);assert.equal(quality.gaps,0);
+ assert.equal(quality.count,fast.count);assert.equal(quality.count,arrivals.length);
+ assert.ok(quality.start>fast.start);
 });
