@@ -19,7 +19,7 @@ function trace({voicedFrames,interrupting=false}){
  assert.fail("not finalized");
 }
 test("synthetic utterance endpoints are faster in normal conversation and barge-in without dropping voiced frames",()=>{
- const cases=[{voicedFrames:8,interrupting:false,old:.70,expected:448},{voicedFrames:8,interrupting:true,old:.70,expected:384},{voicedFrames:23,interrupting:false,old:.85,expected:704},{voicedFrames:23,interrupting:true,old:.85,expected:576}];
+ const cases=[{voicedFrames:8,interrupting:false,old:.70,expected:576},{voicedFrames:8,interrupting:true,old:.70,expected:384},{voicedFrames:23,interrupting:false,old:.85,expected:704},{voicedFrames:23,interrupting:true,old:.85,expected:576}];
  const out=cases.map(c=>{const r=trace(c);assert.equal(r.voicedFrames,c.voicedFrames);assert.equal(r.ms,c.expected);const oldMs=Math.round(Math.ceil(c.old/dt)*dt*1000);assert.ok(r.ms<oldMs);return {voicedFrames:c.voicedFrames,interrupting:c.interrupting,baselineMs:oldMs,updatedMs:r.ms};});
  console.log("synthetic endpoint latency",JSON.stringify(out));
 });
@@ -31,7 +31,7 @@ test("short noise still fails voiced minimum and ordinary within-sentence pause 
  for(let i=0;i<7;i++)e.push(frame(.04));
  for(let i=0;i<5;i++)assert.equal(e.push(frame(0)),null);
  for(let i=0;i<9;i++)assert.equal(e.push(frame(.04)),null);
- let result=null;for(let i=0;i<7;i++)result=e.push(frame(0))||result;
+ let result=null;for(let i=0;i<9;i++)result=e.push(frame(0))||result;
  assert.equal(result.filter(x=>x[0]>.02).length,16);
 });
 function timers(){

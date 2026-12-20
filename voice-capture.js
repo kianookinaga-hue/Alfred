@@ -52,7 +52,7 @@ function createUtteranceDetector(sampleRate) {
       // Short replies and interruptions need less trailing silence; give
       // longer utterances extra room for pauses. Keep level, voiced minimum,
       // pre-roll and trailing audio preservation unchanged.
-      const endpoint = barge ? (voiced > 1.3 ? 0.55 : 0.34) : (voiced > 1.3 ? 0.65 : 0.44);
+      const endpoint = barge ? (voiced > 1.3 ? 0.55 : 0.34) : (voiced > 1.3 ? 0.65 : 0.56);
       if (quiet < endpoint && elapsed < 20) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
