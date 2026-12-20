@@ -53,7 +53,7 @@ test("live app loads filtered local hearing modules and remains listening on no 
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const assets=await readFile(new URL("../.assetsignore",import.meta.url),"utf8");
  assert.match(html,/import\("\.\/duplex-engine\.mjs\?v=3"\)/);
- assert.match(html,/import\("\.\/auditory-recognizer\.mjs\?v=2"\)/);
+ assert.match(html,/import\("\.\/auditory-recognizer\.mjs\?v=3"\)/);
  assert.match(html,/onNoSpeech:\(\)=>\{if\(!processing&&!speaking&&!fastSpeechQueue\.running&&!holding\)notice\("No clear speech\. Listening…"/);
  assert.match(assets,/!\/transcript-text\.mjs/);
 });

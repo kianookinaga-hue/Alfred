@@ -132,7 +132,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=57"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=58"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{

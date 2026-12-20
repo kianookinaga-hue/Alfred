@@ -527,7 +527,7 @@ style="display:none">
 
   </div>
 
-  <div id="notice" role="status"></div><div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
+  <div id="notice" role="status"></div><div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div><div id="voice-timings" style="font-size:11px;color:#a5adb5" aria-live="polite">Timing appears after a completed voice reply.</div>
 
 </section>
 
@@ -585,6 +585,12 @@ style="display:none">
   <p id="module-description"></p>
   <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
+    <label for="hearing-mode">Listening engine</label>
+    <select id="hearing-mode">
+      <option value="whisper">Original Whisper (no new model download)</option>
+      <option value="auto">Try faster local hearing (downloads once)</option>
+    </select>
+    <p id="hearing-status" role="status" aria-live="polite">Applies when listening starts again.</p>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
       <option value="local">Hybrid — original cloned voice (on device)</option>
@@ -679,7 +685,7 @@ function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audi
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
 function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;bootPromise=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
-async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=57'):new Worker('./inference-worker.js?v=57');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
+async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=58'):new Worker('./inference-worker.js?v=58');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
 
 let speechQueue = Promise.resolve();
 const voiceStatus=document.getElementById('voice-status');
@@ -909,8 +915,8 @@ const pocketInputs=new Set();
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=57"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=57"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=58"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=58"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // Dedicated inference is optional. No user text is sent until the owner
@@ -1664,6 +1670,7 @@ function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.
 
 async function startBarge({gesture=false}={}) {
   const id = session;
+  const startupAt=performance.now();
   try {
     const Audio = window.AudioContext || window.webkitAudioContext;
     const context = new Audio({sampleRate:16000});
@@ -1703,6 +1710,24 @@ async function startBarge({gesture=false}={}) {
     const speakerAbort=new AbortController();
     captureSpeakerAbort=speakerAbort;
     const speakerKey=getAccessKey();
+    // Start public model preparation and owner-service status together.
+    // The microphone is not routed to recognition until owner checks pass.
+    const hearingPreparation=(async()=>{
+      const [duplex,initiative,adapter,pcm]=await Promise.all([
+        import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs"),
+        import("./auditory-recognizer.mjs?v=3"),import("./whisper-local.js")
+      ]);
+      speakerAbort.signal.throwIfAborted();
+      const recognizer=adapter.createAdaptiveRecognizer({
+        mode:localStorage.getItem("alfred-hearing-mode")==="auto"?"auto":"whisper",
+        onStatus:status=>{if(active&&id===session)el("hearing-status").textContent=status;}
+      });
+      speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
+      await recognizer.load();
+      return {...duplex,...initiative,recognizer,to16k:pcm.to16k};
+    })();
+    hearingPreparation.catch(()=>{});
+    notice("Preparing local hearing and owner verification…");
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
     if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
@@ -1712,14 +1737,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs")]);
-    if(!active||id!==session)return;
-    const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs?v=2"),import("./whisper-local.js")]);
-    if(!active||id!==session)return;
-    const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
-    speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
-    notice("Loading local hearing model…");
-    await recognizer.load();
+    const {createDuplexEngine,createVoiceInitiative,recognizer,to16k}=await hearingPreparation;
     if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
@@ -1728,7 +1746,7 @@ async function startBarge({gesture=false}={}) {
     }
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
-      // Verification is separate from transcription; Whisper stays on-device.
+      // Verification is separate from transcription; both recognizers stay on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
@@ -1813,8 +1831,9 @@ async function startBarge({gesture=false}={}) {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening with local Whisper…");
+    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening locally…");
     micGraphReady=true;lastInputAt=performance.now();
+    el("hearing-status").textContent+=" · Listening startup "+((lastInputAt-startupAt)/1000).toFixed(2)+"s";
     startInitiative();
     return true;
   } catch (error) {
@@ -2000,7 +2019,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal, intakeTiming=nul
         const secs=ms=>(ms/1000).toFixed(2)+"s";
         const hearing=intakeTiming.queueMs+intakeTiming.verificationMs+intakeTiming.recognitionMs;
         const scheduled=audioMetrics.firstScheduledFromQueueMs;
-        voiceStatus.textContent+=" · Hearing "+secs(hearing)+" (STT "+secs(intakeTiming.recognitionMs)+") · First text "+secs(firstTextMs)+" · Capture to scheduled audio "+(scheduled===null?"unavailable":secs(hearing+ttsDispatchedMs+scheduled))+" · Audio gaps "+audioMetrics.underruns;
+        el("voice-timings").textContent="Hearing "+secs(hearing)+" (STT "+secs(intakeTiming.recognitionMs)+") · First text "+secs(firstTextMs)+" · Capture to scheduled audio "+(scheduled===null?"unavailable":secs(hearing+ttsDispatchedMs+scheduled))+" · Audio gaps "+audioMetrics.underruns;
       }
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
@@ -2089,6 +2108,12 @@ if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
 document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Choose the original local voice or listen to the private dedicated fast voice before selecting it.':'This module is not connected to the replicated intelligence engine.'});
 
+const hearingMode=el("hearing-mode");
+hearingMode.value=localStorage.getItem("alfred-hearing-mode")==="auto"?"auto":"whisper";
+hearingMode.onchange=()=>{
+  localStorage.setItem("alfred-hearing-mode",hearingMode.value);
+  el("hearing-status").textContent="Saved. Applies when listening starts again.";
+};
 const voiceProvider = el("voice-provider");
 voiceProvider.value = currentVoiceProvider();
 voiceProvider.disabled = false;

@@ -35,3 +35,62 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
   await load();return request("transcribe",audio,recognitionTimeout);
  }};
 }
+
+// One resident speech engine at a time. Retry the same verified PCM only when
+// the fast engine fails, not when it legitimately recognizes no speech.
+export function createAdaptiveRecognizer({
+ mode="auto",
+ makeFast=()=>createLocalRecognizer({makeWorker:()=>new Worker("./fast-hearing-worker.mjs?v=1",{type:"module"}),loadTimeout:45000,recognitionTimeout:18000}),
+ makeWhisper=()=>createLocalRecognizer(),
+ onStatus=()=>{}
+}={}){
+ let current=null,engine=null,closed=false,loading=null,busy=false;
+ const guard=()=>{if(closed)throw Error("Local recognizer closed");};
+ function select(name){
+  guard();
+  current?.close();
+  current=null;
+  engine=name;
+  onStatus(name==="moonshine"?"Loading fast local hearing…":"Loading original Whisper…");
+  current=name==="moonshine"?makeFast():makeWhisper();
+  return current;
+ }
+ async function original(){
+  const worker=select("whisper");
+  await worker.load();guard();
+  onStatus("Original Whisper ready");
+ }
+ function load(){
+  guard();
+  if(loading)return loading;
+  loading=(async()=>{
+   if(mode==="whisper"){await original();return;}
+   try{
+    await select("moonshine").load();guard();
+    onStatus("Fast local hearing ready");
+   }catch(error){
+    guard();
+    await original();
+   }
+  })();
+  return loading;
+ }
+ return {
+  get engine(){return engine;},load,
+  close(){closed=true;current?.close();current=null;},
+  async recognize(audio){
+   if(!(audio instanceof Float32Array)||!audio.length||audio.length>320000)throw Error("Expected 16 kHz mono PCM");
+   guard();if(busy)throw Error("Local recognizer busy");busy=true;
+   try{
+    await load();guard();
+    try{const text=await current.recognize(audio);guard();return text;}
+    catch(error){
+     guard();
+     if(engine!=="moonshine")throw error;
+     await original();guard();
+     const text=await current.recognize(audio);guard();return text;
+    }
+   }finally{busy=false;}
+  }
+ };
+}

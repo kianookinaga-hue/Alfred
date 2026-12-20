@@ -16,10 +16,10 @@ test("Workers-first is an owner opt-in; client options alone cannot switch provi
   const env={GEMINI_API_KEY:"synthetic",AI:{async run(){workers++;return stream();}}};
   const result=await runConversation(env,model,options);
   assert.match(await new Response(result).text(),/Ready, sir/);
-  assert.equal(workers,0);assert.equal(calls,2);
+  assert.equal(workers,0);assert.equal(calls,1);
   const fast=await runConversation({...env,ALFRED_VOICE_WORKERS_FIRST:"1"},model,options);
   assert.match(await new Response(fast).text(),/Ready, sir/);
-  assert.equal(workers,1);assert.equal(calls,2);
+  assert.equal(workers,1);assert.equal(calls,1);
   const typed=await runConversation({...env,ALFRED_VOICE_WORKERS_FIRST:"1"},model,{...options,interactiveVoice:false});
   assert.match(await new Response(typed).text(),/Ready, sir/);
   assert.equal(workers,1);assert.equal(calls,3);

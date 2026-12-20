@@ -41,3 +41,6 @@
 
 !/spoken-text.js
 !/transcript-text.mjs
+
+!/fast-hearing-core.mjs
+!/fast-hearing-worker.mjs

@@ -45,8 +45,8 @@ test("spoken style stays warm but restrained without discarding details or hones
 });
 test("both original voice runtimes load the revised inference code without resetting cached model weights",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
- assert.match(html,/makeWorker:\(\)=>new Worker\("\.\/inference-worker\.js\?v=57"\)/);
- assert.match(html,/new MainThreadWorkerShim\("\.\/inference-worker\.js\?v=57"\)/);
+ assert.match(html,/makeWorker:\(\)=>new Worker\("\.\/inference-worker\.js\?v=58"\)/);
+ assert.match(html,/new MainThreadWorkerShim\("\.\/inference-worker\.js\?v=58"\)/);
  assert.match(html,/spoken-text\.js\?v=2/);
  assert.match(source,/const MODEL_CACHE_VERSION = "alfred-models-english-v49";/);
  assert.match(source,/const VOICE_CONDITIONING_DB = "alfred-voice-conditioning-v1";/);

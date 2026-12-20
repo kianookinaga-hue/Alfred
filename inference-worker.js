@@ -39,6 +39,7 @@ const MODEL_STEMS = {
 
 const MAX_FRAMES = 500;
 const CHUNK_GAP_SEC = 0.25;
+const LOW_LATENCY_CUSTOM_GAP_SEC = 0.18;
 const LSD_STEPS = 1;
 // Moderate latent sampling for the owner's original custom voice. Preserve
 // other voices, number of flow steps, conditioning, model and playback rate.
@@ -1905,7 +1906,7 @@ async function runGenerationPipeline(
                 Math.max(
                     1,
                     Math.floor(
-                        CHUNK_GAP_SEC * currentSampleRate
+                        (lowLatency && voiceName === "custom" ? LOW_LATENCY_CUSTOM_GAP_SEC : CHUNK_GAP_SEC) * currentSampleRate
                     )
                 )
             );
