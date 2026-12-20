@@ -1,11 +1,16 @@
 name: Alfred MOSS CPU lab
 on:
-  push:
-    branches: ["research/alfred-moss-cpu-lab-20261219"]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: alfred-moss-cpu-lab
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   benchmark:
+    if: github.head_ref == 'research/alfred-moss-cpu-lab-20261219' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
