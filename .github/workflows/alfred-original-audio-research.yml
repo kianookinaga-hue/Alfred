@@ -5,6 +5,8 @@ on:
       - 'research/original-audio-model/**'
       - 'tests/original-audio-codec.test.mjs'
       - 'tests/novelty-audio.test.mjs'
+      - 'tests/waveform-audio.test.mjs'
+      - 'tests/waveform-lab.test.mjs'
       - '.github/workflows/alfred-original-audio-research.yml'
   workflow_dispatch:
 permissions:
@@ -27,6 +29,6 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r research/original-audio-model/requirements.txt
       - run: python -m unittest discover -s research/original-audio-model -p '*_test.py'
-      - run: node --test tests/original-audio-codec.test.mjs tests/novelty-audio.test.mjs
+      - run: node --test tests/original-audio-codec.test.mjs tests/novelty-audio.test.mjs tests/waveform-audio.test.mjs tests/waveform-lab.test.mjs
       - run: python research/original-audio-model/train.py "$RUNNER_TEMP/alfred-codec"
       - run: python research/original-audio-model/dialogue.py "$RUNNER_TEMP/alfred-dialogue" "$RUNNER_TEMP/alfred-codec/synthetic-weights.json"

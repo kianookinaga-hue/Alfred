@@ -1,0 +1,8 @@
+{
+  "format": "alfred-synthetic-waveform-v1",
+  "sample_rate": 24000,
+  "frame_samples": 480,
+  "residual_limit": 0.00022505527286587057,
+  "calibration_seed": 12101,
+  "template_count": 239
+}
