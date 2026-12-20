@@ -1,0 +1,543 @@
+{
+  "experiment": "synthetic acoustic metacognition; not human speech",
+  "checkpoint_sha256": {
+    "synthetic-weights.json": "82aa38b2824458228ec2ebe7ba0dd8439cb114c2fa60725796e5a1a9a1cc5cd3",
+    "dialogue-synthetic-weights.json": "5d19799c93d3f58c3d1cb4fc35613cc3d592066e50b959ca5e8f1432d7ffb88a"
+  },
+  "calibration": {
+    "sequences": 600,
+    "seeds": [
+      9101,
+      9102,
+      9103
+    ],
+    "minimum_correct_retention": 0.97,
+    "temperature_trials": [
+      {
+        "temperature": 0.25,
+        "nll": 0.09046675137744731,
+        "brier": 0.011621400597608715,
+        "ece_10_bins": 0.005374677157206235
+      },
+      {
+        "temperature": 0.4,
+        "nll": 0.05820237453514022,
+        "brier": 0.011146766646254297,
+        "ece_10_bins": 0.004390309534147814
+      },
+      {
+        "temperature": 0.6,
+        "nll": 0.04257332354960485,
+        "brier": 0.010806428244406993,
+        "ece_10_bins": 0.001704982236192533
+      },
+      {
+        "temperature": 0.8,
+        "nll": 0.03855271109265935,
+        "brier": 0.010950874550217805,
+        "ece_10_bins": 0.003883043402698312
+      },
+      {
+        "temperature": 1.0,
+        "nll": 0.04045357757709369,
+        "brier": 0.011850520954231775,
+        "ece_10_bins": 0.010185460960931394
+      },
+      {
+        "temperature": 1.2,
+        "nll": 0.045948711943770953,
+        "brier": 0.013661085798345041,
+        "ece_10_bins": 0.0185277383669054
+      },
+      {
+        "temperature": 1.5,
+        "nll": 0.05835176655293069,
+        "brier": 0.018077717565801104,
+        "ece_10_bins": 0.03282123465632171
+      },
+      {
+        "temperature": 2.0,
+        "nll": 0.08552102727663481,
+        "brier": 0.029053478623074547,
+        "ece_10_bins": 0.05912126237852181
+      },
+      {
+        "temperature": 3.0,
+        "nll": 0.1539305661227719,
+        "brier": 0.058144662453891494,
+        "ece_10_bins": 0.11755754872801123
+      },
+      {
+        "temperature": 4.0,
+        "nll": 0.2337235814036359,
+        "brier": 0.0918413806440471,
+        "ece_10_bins": 0.18120783776209615
+      }
+    ],
+    "threshold_trials": [
+      {
+        "threshold": 0.0,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5544,
+        "wrong_emissions": 168,
+        "emitted_frames": 5712,
+        "withheld_frames": 0,
+        "frame_accuracy": 0.9934375,
+        "correct_response_coverage": 0.9833274210713019,
+        "wrong_emission_rate": 0.029411764705882353,
+        "false_speech_frames": 95,
+        "false_speech_rate": 0.004101545635091961,
+        "interruptions": 971,
+        "yield_rate": 0.9691040164778579,
+        "exact_onset_rate": 0.9783783783783784
+      },
+      {
+        "threshold": 0.5,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5544,
+        "wrong_emissions": 163,
+        "emitted_frames": 5707,
+        "withheld_frames": 8,
+        "frame_accuracy": 0.9933680555555555,
+        "correct_response_coverage": 0.9833274210713019,
+        "wrong_emission_rate": 0.028561415805151567,
+        "false_speech_frames": 97,
+        "false_speech_rate": 0.004187893964251792,
+        "interruptions": 971,
+        "yield_rate": 0.9691040164778579,
+        "exact_onset_rate": 0.975975975975976
+      },
+      {
+        "threshold": 0.6,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5525,
+        "wrong_emissions": 141,
+        "emitted_frames": 5666,
+        "withheld_frames": 57,
+        "frame_accuracy": 0.9932986111111111,
+        "correct_response_coverage": 0.9799574317133736,
+        "wrong_emission_rate": 0.024885280621249558,
+        "false_speech_frames": 80,
+        "false_speech_rate": 0.00345393316639323,
+        "interruptions": 971,
+        "yield_rate": 0.98043254376931,
+        "exact_onset_rate": 0.9675675675675676
+      },
+      {
+        "threshold": 0.7,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5497,
+        "wrong_emissions": 117,
+        "emitted_frames": 5614,
+        "withheld_frames": 108,
+        "frame_accuracy": 0.9929166666666667,
+        "correct_response_coverage": 0.9749911316069528,
+        "wrong_emission_rate": 0.02084075525472034,
+        "false_speech_frames": 63,
+        "false_speech_rate": 0.0027199723685346687,
+        "interruptions": 971,
+        "yield_rate": 0.9855818743563337,
+        "exact_onset_rate": 0.960960960960961
+      },
+      {
+        "threshold": 0.8,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5404,
+        "wrong_emissions": 110,
+        "emitted_frames": 5514,
+        "withheld_frames": 192,
+        "frame_accuracy": 0.9896875,
+        "correct_response_coverage": 0.9584959205391983,
+        "wrong_emission_rate": 0.01994922016684802,
+        "false_speech_frames": 63,
+        "false_speech_rate": 0.0027199723685346687,
+        "interruptions": 971,
+        "yield_rate": 0.9897013388259527,
+        "exact_onset_rate": 0.9429429429429429
+      },
+      {
+        "threshold": 0.85,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5318,
+        "wrong_emissions": 130,
+        "emitted_frames": 5448,
+        "withheld_frames": 274,
+        "frame_accuracy": 0.9856597222222222,
+        "correct_response_coverage": 0.9432422844980489,
+        "wrong_emission_rate": 0.023861967694566815,
+        "false_speech_frames": 93,
+        "false_speech_rate": 0.00401519730593213,
+        "interruptions": 971,
+        "yield_rate": 0.9917610710607621,
+        "exact_onset_rate": 0.9255255255255255
+      },
+      {
+        "threshold": 0.9,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5103,
+        "wrong_emissions": 131,
+        "emitted_frames": 5234,
+        "withheld_frames": 490,
+        "frame_accuracy": 0.9773958333333334,
+        "correct_response_coverage": 0.9051081943951756,
+        "wrong_emission_rate": 0.025028658769583493,
+        "false_speech_frames": 116,
+        "false_speech_rate": 0.005008203091270184,
+        "interruptions": 971,
+        "yield_rate": 0.9979402677651905,
+        "exact_onset_rate": 0.8906906906906907
+      },
+      {
+        "threshold": 0.95,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 4139,
+        "wrong_emissions": 123,
+        "emitted_frames": 4262,
+        "withheld_frames": 1327,
+        "frame_accuracy": 0.9439236111111111,
+        "correct_response_coverage": 0.7341255764455481,
+        "wrong_emission_rate": 0.028859690286250586,
+        "false_speech_frames": 116,
+        "false_speech_rate": 0.005008203091270184,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8222222222222222
+      },
+      {
+        "threshold": 0.97,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 2279,
+        "wrong_emissions": 195,
+        "emitted_frames": 2474,
+        "withheld_frames": 2709,
+        "frame_accuracy": 0.8766666666666667,
+        "correct_response_coverage": 0.4042213550904576,
+        "wrong_emission_rate": 0.0788197251414713,
+        "false_speech_frames": 193,
+        "false_speech_rate": 0.008332613763923668,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.7135135135135136
+      },
+      {
+        "threshold": 0.99,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 427,
+        "wrong_emissions": 91,
+        "emitted_frames": 518,
+        "withheld_frames": 4440,
+        "frame_accuracy": 0.8159027777777778,
+        "correct_response_coverage": 0.07573607662291593,
+        "wrong_emission_rate": 0.17567567567567569,
+        "false_speech_frames": 91,
+        "false_speech_rate": 0.0039288489767723,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.25225225225225223
+      }
+    ],
+    "raw_threshold_trials": [
+      {
+        "threshold": 0.0,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5544,
+        "wrong_emissions": 168,
+        "emitted_frames": 5712,
+        "withheld_frames": 0,
+        "frame_accuracy": 0.9934375,
+        "correct_response_coverage": 0.9833274210713019,
+        "wrong_emission_rate": 0.029411764705882353,
+        "false_speech_frames": 95,
+        "false_speech_rate": 0.004101545635091961,
+        "interruptions": 971,
+        "yield_rate": 0.9691040164778579,
+        "exact_onset_rate": 0.9783783783783784
+      },
+      {
+        "threshold": 0.5,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5533,
+        "wrong_emissions": 171,
+        "emitted_frames": 5704,
+        "withheld_frames": 14,
+        "frame_accuracy": 0.9929513888888889,
+        "correct_response_coverage": 0.9813763746009223,
+        "wrong_emission_rate": 0.029978962131837306,
+        "false_speech_frames": 98,
+        "false_speech_rate": 0.004231068128831707,
+        "interruptions": 971,
+        "yield_rate": 0.9691040164778579,
+        "exact_onset_rate": 0.972972972972973
+      },
+      {
+        "threshold": 0.6,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5516,
+        "wrong_emissions": 137,
+        "emitted_frames": 5653,
+        "withheld_frames": 70,
+        "frame_accuracy": 0.993125,
+        "correct_response_coverage": 0.9783611209648811,
+        "wrong_emission_rate": 0.024234919511763667,
+        "false_speech_frames": 76,
+        "false_speech_rate": 0.0032812365080735688,
+        "interruptions": 971,
+        "yield_rate": 0.98043254376931,
+        "exact_onset_rate": 0.9651651651651652
+      },
+      {
+        "threshold": 0.7,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5450,
+        "wrong_emissions": 113,
+        "emitted_frames": 5563,
+        "withheld_frames": 151,
+        "frame_accuracy": 0.9912847222222222,
+        "correct_response_coverage": 0.9666548421426038,
+        "wrong_emission_rate": 0.020312780873629338,
+        "false_speech_frames": 63,
+        "false_speech_rate": 0.0027199723685346687,
+        "interruptions": 971,
+        "yield_rate": 0.9866117404737385,
+        "exact_onset_rate": 0.9513513513513514
+      },
+      {
+        "threshold": 0.8,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5282,
+        "wrong_emissions": 134,
+        "emitted_frames": 5416,
+        "withheld_frames": 303,
+        "frame_accuracy": 0.9840625,
+        "correct_response_coverage": 0.9368570415040794,
+        "wrong_emission_rate": 0.024741506646971934,
+        "false_speech_frames": 103,
+        "false_speech_rate": 0.004446938951731284,
+        "interruptions": 971,
+        "yield_rate": 0.9917610710607621,
+        "exact_onset_rate": 0.9165165165165166
+      },
+      {
+        "threshold": 0.85,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 5076,
+        "wrong_emissions": 150,
+        "emitted_frames": 5226,
+        "withheld_frames": 505,
+        "frame_accuracy": 0.9757986111111111,
+        "correct_response_coverage": 0.9003192621496985,
+        "wrong_emission_rate": 0.02870264064293915,
+        "false_speech_frames": 135,
+        "false_speech_rate": 0.005828512218288576,
+        "interruptions": 971,
+        "yield_rate": 0.9979402677651905,
+        "exact_onset_rate": 0.8864864864864865
+      },
+      {
+        "threshold": 0.9,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 4681,
+        "wrong_emissions": 126,
+        "emitted_frames": 4807,
+        "withheld_frames": 892,
+        "frame_accuracy": 0.9626388888888889,
+        "correct_response_coverage": 0.8302589570769776,
+        "wrong_emission_rate": 0.026211774495527355,
+        "false_speech_frames": 119,
+        "false_speech_rate": 0.00513772558500993,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.833033033033033
+      },
+      {
+        "threshold": 0.95,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 1602,
+        "wrong_emissions": 220,
+        "emitted_frames": 1822,
+        "withheld_frames": 3167,
+        "frame_accuracy": 0.8522916666666667,
+        "correct_response_coverage": 0.28414331323164244,
+        "wrong_emission_rate": 0.1207464324917673,
+        "false_speech_frames": 218,
+        "false_speech_rate": 0.009411967878421553,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.6108108108108108
+      },
+      {
+        "threshold": 0.97,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 568,
+        "wrong_emissions": 148,
+        "emitted_frames": 716,
+        "withheld_frames": 4214,
+        "frame_accuracy": 0.8188194444444444,
+        "correct_response_coverage": 0.10074494501596311,
+        "wrong_emission_rate": 0.20670391061452514,
+        "false_speech_frames": 148,
+        "false_speech_rate": 0.006389776357827476,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.3153153153153153
+      },
+      {
+        "threshold": 0.99,
+        "frames": 28800,
+        "response_frames": 5638,
+        "correct_response_frames": 6,
+        "wrong_emissions": 0,
+        "emitted_frames": 6,
+        "withheld_frames": 5104,
+        "frame_accuracy": 0.8044444444444444,
+        "correct_response_coverage": 0.001064207165661582,
+        "wrong_emission_rate": 0.0,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 971,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0036036036036036037
+      }
+    ]
+  },
+  "selected": {
+    "temperature": 0.8,
+    "threshold": 0.8
+  },
+  "raw_gate_threshold": 0.7,
+  "heldout": {
+    "sequences": 600,
+    "seeds": [
+      9201,
+      9202,
+      9203
+    ],
+    "argmax": {
+      "frames": 28800,
+      "response_frames": 5581,
+      "correct_response_frames": 5518,
+      "wrong_emissions": 140,
+      "emitted_frames": 5658,
+      "withheld_frames": 0,
+      "frame_accuracy": 0.9946875,
+      "correct_response_coverage": 0.9887117004121125,
+      "wrong_emission_rate": 0.024743725698126547,
+      "false_speech_frames": 90,
+      "false_speech_rate": 0.0038761359231663725,
+      "interruptions": 1020,
+      "yield_rate": 0.9735294117647059,
+      "exact_onset_rate": 0.9893428063943162
+    },
+    "raw_gate": {
+      "frames": 28800,
+      "response_frames": 5581,
+      "correct_response_frames": 5427,
+      "wrong_emissions": 87,
+      "emitted_frames": 5514,
+      "withheld_frames": 145,
+      "frame_accuracy": 0.9923611111111111,
+      "correct_response_coverage": 0.9724063787851639,
+      "wrong_emission_rate": 0.015778019586507073,
+      "false_speech_frames": 66,
+      "false_speech_rate": 0.002842499676988673,
+      "interruptions": 1020,
+      "yield_rate": 0.9892156862745098,
+      "exact_onset_rate": 0.9621077560686797
+    },
+    "gate": {
+      "frames": 28800,
+      "response_frames": 5581,
+      "correct_response_frames": 5367,
+      "wrong_emissions": 86,
+      "emitted_frames": 5453,
+      "withheld_frames": 197,
+      "frame_accuracy": 0.9902083333333334,
+      "correct_response_coverage": 0.9616556172728902,
+      "wrong_emission_rate": 0.01577113515496057,
+      "false_speech_frames": 68,
+      "false_speech_rate": 0.0029286360308368145,
+      "interruptions": 1020,
+      "yield_rate": 0.9931372549019608,
+      "exact_onset_rate": 0.9502664298401421
+    },
+    "confidence_on_identical_argmax_trajectory": {
+      "uncalibrated": {
+        "nll": 0.03797031913269361,
+        "brier": 0.009988126080370831,
+        "ece_10_bins": 0.011141583206807928
+      },
+      "calibrated": {
+        "nll": 0.035704524909143616,
+        "brier": 0.009027153232255643,
+        "ece_10_bins": 0.004249339319545914
+      }
+    }
+  },
+  "unknown_challenges": {
+    "novel_tones": {
+      "argmax": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.20569444444444446,
+        "withheld_frames": 0
+      },
+      "raw_gate": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.1725,
+        "withheld_frames": 462
+      },
+      "gate": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 298,
+        "unsolicited_frame_rate": 0.16451388888888888,
+        "withheld_frames": 585
+      }
+    },
+    "overlapping_tones": {
+      "argmax": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.20118055555555556,
+        "withheld_frames": 0
+      },
+      "raw_gate": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 298,
+        "unsolicited_frame_rate": 0.18569444444444444,
+        "withheld_frames": 211
+      },
+      "gate": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 296,
+        "unsolicited_frame_rate": 0.18041666666666667,
+        "withheld_frames": 263
+      }
+    }
+  }
+}
