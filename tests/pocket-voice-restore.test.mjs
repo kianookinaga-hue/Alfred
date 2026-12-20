@@ -123,11 +123,12 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const assets=await readFile(new URL("../.assetsignore",import.meta.url),"utf8");
  const worker=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
- assert.match(html,/function currentVoiceProvider\(\) \{ return "local"; \}/);
+ assert.match(html,/function currentVoiceProvider\(\)/);
+ assert.match(html,/selectedMossProfile\(\)\?"moss":"local"/);
  assert.doesNotMatch(html,/<option value="elevenlabs">/);
  assert.match(html,/id="test-original-voice"/);
  assert.match(html,/id="approve-original-voice" hidden/);
- assert.match(html,/unlockCloneAudio\(\);\s*return speakOriginal\(t,cloneEpoch\)/);
+ assert.match(html,/return speakOriginal\(t,cloneEpoch\)/);
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
@@ -139,7 +140,7 @@ test("ordinary replies use the local engine without a confirmation and never ret
  const source=html.slice(html.indexOf('function speak(t,previousText='),html.indexOf('let greetingStarted='));
  let calls=[],muted=false,fail=false;
  const scope={latestSpeech:"",holding:false,cloneEpoch:7,localStorage:{getItem:()=>muted?"1":null},
-  unlockCloneAudio:()=>calls.push("unlock"),
+  unlockCloneAudio:()=>calls.push("unlock"),currentVoiceProvider:()=>"local",
   speakOriginal:async(text,epoch)=>{calls.push([text,epoch]);return !fail;},
   fastSpeechQueue:{enqueueReply:()=>assert.fail("Paid cloud speech must never be called")}};
  vm.createContext(scope);vm.runInContext(source,scope);

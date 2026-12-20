@@ -9,9 +9,10 @@ RUN chown -R app:app /opt/moss
 USER app
 WORKDIR /home/app
 ENV PYTHONPATH=/opt/moss
-COPY --chown=app:app engine.py server.py reference.mp3 ./
+COPY --chown=app:app engine.py server.py model_profile.py reference.mp3 ./
 RUN ffmpeg -v error -y -i reference.mp3 -t 10 -ac 1 -ar 48000 reference.wav && rm reference.mp3
 # Public model weights only; the private reference is never sent to model publishers.
-RUN python -c "from onnx_tts_runtime import ensure_browser_onnx_model_dir; print(ensure_browser_onnx_model_dir())"
+RUN python model_profile.py
 EXPOSE 7860
 CMD ["uvicorn","server:app","--host","0.0.0.0","--port","7860"]
+

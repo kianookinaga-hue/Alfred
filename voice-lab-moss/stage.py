@@ -20,8 +20,9 @@ if hardware not in (None,"cpu-basic") or requested not in (None,"cpu-basic"):
 token=secrets.token_urlsafe(32)
 api.add_space_secret(repo, key="ALFRED_LAB_TOKEN", value=token)
 api.upload_folder(repo_id=repo,repo_type="space", folder_path="voice-lab-moss",
-                  allow_patterns=["Dockerfile","engine.py","server.py","README.md","reference.mp3"])
+                  allow_patterns=["Dockerfile","engine.py","server.py","model_profile.py","README.md","reference.mp3"])
 url="https://vengeance2004-alfred-voice-moss-lab.hf.space"
 env=dict(os.environ,ALFRED_LAB_TOKEN=token,HF_STAGE_AUTH=os.environ["HF_TOKEN"])
 subprocess.run([sys.executable,"voice-lab-moss/smoke.py","--url",url,"--wait","720"],env=env,check=True)
 print("Private CPU staging inference verified; live Alfred unchanged.")
+

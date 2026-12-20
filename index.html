@@ -588,8 +588,12 @@ style="display:none">
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
       <option value="local">Original cloned voice (on device)</option>
+      <option value="moss" disabled>Dedicated fast voice (MOSS)</option>
     </select>
     <button type="button" id="test-voice">Test current voice</button>
+    <button type="button" id="test-moss-voice">Listen to dedicated fast voice</button>
+    <button type="button" id="approve-moss-voice" hidden>Use this dedicated voice</button>
+    <p id="moss-voice-status" role="status" aria-live="polite"></p>
     <button type="button" id="test-original-voice">Restore and listen to original voice</button>
     <button type="button" id="approve-original-voice" hidden>Confirm this original voice</button>
     <button type="button" id="revert-original-voice" hidden>Reset voice confirmation</button>
@@ -667,7 +671,7 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=5"></script>
-<script src="pocket-voice-core.js?v=5"></script>
+<script src="pocket-voice-core.js?v=6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -689,6 +693,7 @@ function cancelClone() {
   elevenRequest?.abort();
   fastSpeechQueue.cancel();
   pocketEngine.cancel();
+  mossEngine.cancel();
   for(const input of pocketInputs)input.cancel();
   pocketPlayer?.cancel();
   pocketUtterances.length=0;
@@ -701,9 +706,14 @@ function cancelClone() {
 }
 let remoteSocket,remoteJob=null,remoteRole=null,remoteRetry=null;
 const speechCoreMode = false;
-function currentVoiceProvider() { return "local"; }
+function selectedMossProfile(){
+  try{const p=localStorage.getItem("alfred-moss-approved-profile")||"";return /^[a-f0-9]{64}$/.test(p)?p:null;}catch{return null;}
+}
+function currentVoiceProvider() {
+  try{return localStorage.getItem("alfred-speech-provider")==="moss"&&selectedMossProfile()?"moss":"local";}catch{return "local";}
+}
 const remoteMode = () => currentVoiceProvider() === "remote";
-const voiceNames = { local: "Original voice" };
+const voiceNames = { local: "Original voice", moss: "Dedicated fast voice" };
 
 function scheduleSpeech(buffer, startTime) {
   const node = cloneContext.createBufferSource();
@@ -902,7 +912,11 @@ const pocketEngine=new AlfredPocketVoice.PocketEngine({
  makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=55"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
-// The owner requested the original clone as the only spoken-reply engine.
+// Dedicated inference is optional. No user text is sent until the owner
+// deliberately previews or selects and approves the exact server profile.
+const mossEngine=new AlfredPocketVoice.MossEngine({getHeaders:()=>({Authorization:"Bearer "+(localStorage.getItem("alfred-key")||getAccessKey())})});
+let mossPreviewProfile=null,mossWarm=null;
+// Keep the original clone as the default and always available selection.
 function warmOriginalVoice(){
  const approval=AlfredPocketVoice.approved();
  if(pocketReference&&(!approval||(pocketReference.sourceId===approval.sourceId&&pocketReference.digest===approval.digest))){
@@ -923,7 +937,7 @@ function warmOriginalVoice(){
  promise.finally(()=>{if(originalWarm===promise)originalWarm=null;}).catch(()=>{});
  return promise;
 }
-function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null){
+function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provider="local",expectedMossProfile=null){
  const item={get text(){return input?input.text:text;},epoch};
  if(input)pocketInputs.add(input);
  pocketUtterances.push(item);
@@ -933,8 +947,9 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null){
    speaking=true;
    try{
      unlockCloneAudio();
-     const ref=preview||await warmOriginalVoice();
-     if(preview)await pocketEngine.warm(ref);
+     const dedicated=provider==="moss";
+     const ref=dedicated?{label:"Dedicated fast voice"}:preview||await warmOriginalVoice();
+     if(!dedicated&&preview)await pocketEngine.warm(ref);
      if(epoch!==cloneEpoch)return false;
      if(!cloneContext)throw Error("Audio is unavailable on this device.");
      await cloneContext.resume();
@@ -943,28 +958,29 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null){
      const started=performance.now();
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       adaptive:true,
-       onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+Math.max(0,at-cloneContext.currentTime)*1000);voiceStatus.textContent="Speaking with original voice";}
+       adaptive:true,rate:dedicated?48000:24000,
+       onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+Math.max(0,at-cloneContext.currentTime)*1000);voiceStatus.textContent=dedicated?"Speaking with dedicated fast voice":"Speaking with original voice";}
      });
      pocketPlayer=player;
-     voiceStatus.textContent="Generating original voice…";
+     voiceStatus.textContent=dedicated?"Connecting dedicated voice…":"Generating original voice…";
      // Generate each finalized segment while prior PCM is still playing.
      // The single player is drained only after the text producer seals the turn.
-     let totalAudio=0, generationMs=0;
+     let totalAudio=0, generationMs=0, profile=expectedMossProfile;
+     const maxLength=dedicated?600:4000;
      let segment=input?await input.next():text;
      while(segment&&epoch===cloneEpoch&&!input?.cancelled){
       let rest=String(segment).trim();
       while(rest&&epoch===cloneEpoch&&!input?.cancelled){
-       let length=Math.min(4000,rest.length);
+       let length=Math.min(maxLength,rest.length);
        if(rest.length>length){
          const space=rest.lastIndexOf(" ",length);
-         if(space>2000)length=space;
+         if(space>maxLength/2)length=space;
          else if(/[\uD800-\uDBFF]/.test(rest.charAt(length-1)))length--;
        }
        const line=rest.slice(0,length).trim();rest=rest.slice(length).trimStart();
-       const result=await pocketEngine.generate(line,pcm=>{
-         if(epoch===cloneEpoch&&!input?.cancelled)player.push(pcm);
-       });
+       const onChunk=pcm=>{if(epoch===cloneEpoch&&!input?.cancelled)player.push(pcm);};
+       const result=dedicated?await mossEngine.generate(line,onChunk,profile):await pocketEngine.generate(line,onChunk);
+       if(dedicated&&result.profile)profile=result.profile;
        if(!result.ok||epoch!==cloneEpoch||input?.cancelled){player.cancel();return false;}
        totalAudio+=result.audioSeconds;generationMs+=result.generatedMs;
       }
@@ -975,12 +991,12 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null){
      }
      if(epoch!==cloneEpoch||input?.cancelled){player.cancel();return false;}
      if(!(await player.drain())||epoch!==cloneEpoch||input?.cancelled)return false;
-     voiceStatus.textContent=ref.label+" ready"+(AlfredPocketVoice.approved()?"":" — listening confirmation pending");
-     onMetrics({firstScheduledMs, audioSeconds:totalAudio, generationMs:Math.round(generationMs),underruns:player.underruns});
+     voiceStatus.textContent=ref.label+" ready"+(dedicated?"":AlfredPocketVoice.approved()?"":" — listening confirmation pending");
+     onMetrics({firstScheduledMs,audioSeconds:totalAudio,generationMs:Math.round(generationMs),underruns:player.underruns,profile});
      return true;
    }catch(e){
      player?.cancel();
-     if(epoch===cloneEpoch)voiceStatus.textContent="Original voice: "+e.message;
+     if(epoch===cloneEpoch)voiceStatus.textContent=(provider==="moss"?"Dedicated voice: ":"Original voice: ")+e.message;
      return false;
    }finally{
      if(pocketPlayer===player)pocketPlayer=null;
@@ -995,6 +1011,7 @@ function speak(t,previousText=""){
  latestSpeech=t; if(holding)return Promise.resolve(false);
  if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
  unlockCloneAudio();
+ if(currentVoiceProvider()==="moss")return speakOriginal(t,cloneEpoch,null,()=>{},null,"moss",selectedMossProfile());
  return speakOriginal(t,cloneEpoch);
 }
 
@@ -1002,7 +1019,20 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;queueMicrotask(()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
+let speaking=false;function prewarmVoice(){
+ if(currentVoiceProvider()!=="moss")return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});
+ // No phone-side ONNX model loading when an explicitly approved remote profile is selected.
+ // Avoid prompting for access or contacting a service before the owner unlocks.
+ if(!localStorage.getItem("alfred-key"))return Promise.resolve();
+ if(mossWarm)return mossWarm;
+ const epoch=cloneEpoch;
+ mossWarm=mossEngine.probe().then(info=>{
+   if(epoch!==cloneEpoch||currentVoiceProvider()!=="moss"||speaking)return;
+   voiceStatus.textContent=info.profile===selectedMossProfile()?"Dedicated fast voice ready":"Dedicated voice has changed. Listen and approve again.";
+ }).catch(e=>{if(epoch===cloneEpoch&&currentVoiceProvider()==="moss"&&!speaking)voiceStatus.textContent=e.message;});
+ mossWarm.finally(()=>{mossWarm=null;}).catch(()=>{});
+ return mossWarm;
+}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;queueMicrotask(()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
 
 (() => {
 
@@ -1855,7 +1885,7 @@ function handleAlfredTranscript(id,text) {
  lastTranscript=q;lastTranscriptAt=now;
  voiceInitiative?.activity();
  if(decision.action==="pause"){
- heldSpeech=(currentVoiceProvider()==="local"?pocketUtterances:fastSpeechQueue.items).map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;el("waveform").classList.remove("speaking");notice("Waiting for you…");return;
+ heldSpeech=pocketUtterances.map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;el("waveform").classList.remove("speaking");notice("Waiting for you…");return;
  }
  if(decision.action==="resume"){
  holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");return;
@@ -1907,7 +1937,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       if(!speechInput)speechInput=new AlfredPocketVoice.SpeechInput();
       if(!speechInput.push(text))return false;
       latestSpeech=speechInput.text;
-      if(!audioTask)audioTask=speakOriginal(text,cloneEpoch,null,()=>{},speechInput);
+      if(!audioTask)audioTask=speakOriginal(text,cloneEpoch,null,()=>{},speechInput,currentVoiceProvider(),selectedMossProfile());
       return audioTask;
     });
     const reply = await (direct || brain.respond(heard,true,controller.signal,full=>early.update(full)));
@@ -2014,17 +2044,51 @@ window.addEventListener("offline",()=>{voiceSession.suspend();notice("Network of
 window.addEventListener("online",()=>{void voiceSession.refresh();});
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
-document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Alfred uses the original on-device voice. Listen to verify the voice matches your original clone.':'This module is not connected to the replicated intelligence engine.'});
+document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Choose the original local voice or listen to the private dedicated fast voice before selecting it.':'This module is not connected to the replicated intelligence engine.'});
 
 const voiceProvider = el("voice-provider");
 voiceProvider.value = currentVoiceProvider();
-voiceProvider.disabled = true;
+voiceProvider.disabled = false;
+voiceProvider.onchange=()=>{
+  const chosen=voiceProvider.value;
+  if(chosen==="moss"&&!selectedMossProfile()){voiceProvider.value="local";return;}
+  interruptVoiceTurn();cancelClone();localStorage.setItem("alfred-speech-provider",chosen==="moss"?"moss":"local");
+  refreshOriginalProvider();prewarmVoice();
+};
 function refreshOriginalProvider(){
+  voiceProvider.querySelector('option[value="moss"]').disabled=!selectedMossProfile();
   voiceProvider.value=currentVoiceProvider();
   if(rows[2])rows[2].textContent=voiceNames[currentVoiceProvider()].toUpperCase();
   el("revert-original-voice").hidden=!AlfredPocketVoice.approved();
 }
 refreshOriginalProvider();
+el("test-moss-voice").onclick=async()=>{
+  const button=el("test-moss-voice"),status=el("moss-voice-status");
+  button.disabled=true;el("approve-moss-voice").hidden=true;mossPreviewProfile=null;
+  interruptVoiceTurn();cancelClone();const epoch=cloneEpoch;
+  unlockCloneAudio();
+  if(!active)setVoiceAudioSession("playback");
+  status.textContent="Connecting to the private dedicated voice…";
+  try{
+    let metrics;const phrase="Good evening, Kiano. I'm here. How may I help you?";
+    latestSpeech=phrase;
+    const ok=await speakOriginal(phrase,epoch,null,value=>{metrics=value;},null,"moss");
+    if(!ok||epoch!==cloneEpoch){status.textContent=voiceStatus.textContent||"Dedicated voice unavailable.";return;}
+    mossPreviewProfile=metrics.profile;
+    status.textContent="Listen for voice quality. First audio scheduled for "+metrics.firstScheduledMs+" ms; "+metrics.underruns+" scheduling gaps.";
+    el("approve-moss-voice").hidden=false;
+  }catch(e){status.textContent=e.message;}
+  finally{button.disabled=false;if(!active)setVoiceAudioSession("auto");}
+};
+el("approve-moss-voice").onclick=()=>{
+  if(!/^[a-f0-9]{64}$/.test(mossPreviewProfile||""))return;
+  interruptVoiceTurn();cancelClone();
+  localStorage.setItem("alfred-moss-approved-profile",mossPreviewProfile);
+  localStorage.setItem("alfred-speech-provider","moss");
+  mossPreviewProfile=null;el("approve-moss-voice").hidden=true;
+  refreshOriginalProvider();el("moss-voice-status").textContent="Dedicated voice selected. Alfred will not load his voice models on this phone.";
+  prewarmVoice();
+};
 el("test-original-voice").onclick=async()=>{
   const button=el("test-original-voice"),status=el("original-voice-status");
   el("approve-original-voice").hidden=true;pocketPreview=null;
@@ -2053,6 +2117,7 @@ el("approve-original-voice").onclick=()=>{
   if(!pocketPreview)return;
   try{
     AlfredPocketVoice.approve(pocketPreview);
+    localStorage.setItem("alfred-speech-provider","local");
     pocketReference=pocketPreview;
     pocketPreview=null;
     el("approve-original-voice").hidden=true;
@@ -2068,6 +2133,7 @@ el("revert-original-voice").onclick=async()=>{
     await speechQueue.catch(()=>{});
     await originalWarm?.catch(()=>{});
     AlfredPocketVoice.revoke();pocketReference=null;pocketPreview=null;
+    localStorage.setItem("alfred-speech-provider","local");
     // This database contains only a derived single-reference cache, not the original saved voice.
     try{indexedDB.deleteDatabase("alfred-voice-conditioning-v1");}catch{}
     el("approve-original-voice").hidden=true;
@@ -2086,7 +2152,7 @@ el("test-voice").onclick = async () => {
   unlockCloneAudio();
   try {
     const played = await speak("Alfred here. Ready when you are, sir.");
-    status.textContent = played ? "Original voice ready." : (voiceStatus.textContent || "Local voice playback failed.");
+    status.textContent = played ? voiceNames[currentVoiceProvider()]+" ready." : (voiceStatus.textContent || "Voice playback failed.");
   } finally {
     button.disabled = false;
     if(!active)setVoiceAudioSession("auto");

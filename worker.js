@@ -1,3 +1,4 @@
+import {mossSpeech} from "./moss-speech.js";
 import {collectCognitiveContext} from "./cognitive-context.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -275,6 +276,10 @@ export default {
         }
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
+
+        if (url.pathname === "/api/moss/speech" || url.pathname === "/api/moss/status") {
+          return mossSpeech(request, env);
+        }
 
         if (url.pathname === "/api/voice") {
           if (request.headers.get("Origin") !== url.origin) {

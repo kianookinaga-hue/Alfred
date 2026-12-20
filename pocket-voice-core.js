@@ -287,8 +287,8 @@
   // Quality-first: queue a small amount of unmodified PCM before speaking.
   // A single gentle gain/compressor chain smooths volume across the entire reply.
   class StreamPlayer {
-    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false}={}) {
-      this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.tempo=tempo;
+    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,rate=RATE}={}) {
+      this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.rate=rate===48000?48000:RATE;this.tempo=this.rate===RATE?tempo:1;
       this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
       this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
       this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
@@ -317,7 +317,7 @@
       const c=this.context;
       const buffered=this.next-c.currentTime;
       const playable=(!this.first||buffered>=this.lead)?fasterPCM(pcm,this.tempo):pcm;
-      const b=c.createBuffer(1,playable.length,RATE);
+      const b=c.createBuffer(1,playable.length,this.rate);
       b.getChannelData(0).set(playable);
       const n=c.createBufferSource();n.buffer=b;n.connect(this.destination());
       const now=c.currentTime;
@@ -347,13 +347,13 @@
         // Retain the conservative refill policy if the producer is uneven.
         this.fastIntervals=interval>0&&interval<=this.previousDuration*.60?this.fastIntervals+1:0;
       }
-      this.previousArrival=now;this.previousDuration=pcm.length/RATE;
+      this.previousArrival=now;this.previousDuration=pcm.length/this.rate;
       if(!this.first||this.rebuffering||this.next<now){
         if(this.first&&!this.rebuffering){this.underruns++;this.rebuffering=true;}
         this.pending.push(pcm);this.pendingSamples+=pcm.length;
         const threshold=this.adaptive&&!this.first&&this.fastIntervals>=1
           ? Math.min(this.prebuffer,.48):this.prebuffer;
-        if(this.pendingSamples/RATE+1e-9>=threshold)this.flush();
+        if(this.pendingSamples/this.rate+1e-9>=threshold)this.flush();
       }else this.schedule(pcm);
     }
     async drain(){
@@ -367,6 +367,78 @@
       this.cancelled=true;this.pending=[];this.pendingSamples=0;
       for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}
       this.releaseOutput();
+    }
+  }
+
+  const MOSS_RATE=48000, MOSS_PROFILE=/^[a-f0-9]{64}$/;
+  class PCM16Decoder {
+    constructor(){this.carry=-1;}
+    push(bytes){
+      const pcm=new Float32Array(Math.floor((bytes.length+(this.carry>=0?1:0))/2));
+      let i=0,out=0;
+      const sample=(lo,hi)=>{const n=(hi<<8)|lo;return (n>32767?n-65536:n)/32768;};
+      if(this.carry>=0&&bytes.length){pcm[out++]=sample(this.carry,bytes[i++]);this.carry=-1;}
+      for(;i+1<bytes.length;i+=2)pcm[out++]=sample(bytes[i],bytes[i+1]);
+      if(i<bytes.length)this.carry=bytes[i];
+      return pcm;
+    }
+    finish(){if(this.carry>=0)throw err("Truncated dedicated PCM stream.");}
+  }
+  class MossEngine {
+    constructor({fetcher=(...a)=>fetch(...a),getHeaders=()=>({}),clock=()=>performance.now(),timeout=15000}={}){
+      Object.assign(this,{fetcher,getHeaders,clock,timeout});this.controller=null;
+    }
+    cancel(){this.controller?.abort();}
+    async deadline(operation,controller){
+      let timer,listener;
+      try{
+        return await Promise.race([operation,new Promise((_,reject)=>{
+          listener=()=>reject(err("Dedicated voice interrupted."));
+          if(controller.signal.aborted){listener();return;}
+          controller.signal.addEventListener("abort",listener,{once:true});
+          timer=setTimeout(()=>{reject(err("Dedicated voice connection stalled."));controller.abort();},this.timeout);
+        })]);
+      }finally{clearTimeout(timer);if(listener)controller.signal.removeEventListener("abort",listener);}
+    }
+    async probe(){
+      const controller=new AbortController();
+      const response=await this.deadline(this.fetcher("/api/moss/status",{method:"POST",headers:this.getHeaders(),signal:controller.signal}),controller);
+      if(!response.ok)throw err((await this.deadline(response.json().catch(()=>null),controller))?.error||"Dedicated voice unavailable.");
+      const info=await this.deadline(response.json(),controller);
+      if(info?.ready!==true||!MOSS_PROFILE.test(info.profile)||info.sampleRate!==MOSS_RATE)throw err("Dedicated voice identity unavailable.");
+      return info;
+    }
+    async generate(text,onChunk,expectedProfile=null){
+      if(typeof text!=="string"||!text.trim()||text.length>600)throw err("Dedicated speech requires 1 to 600 characters.");
+      if(this.controller)throw err("Dedicated voice is busy.");
+      const controller=new AbortController();this.controller=controller;
+      const started=this.clock();let firstMs=null,samples=0,bytes=0,reader=null,profile=null;
+      try{
+        const response=await this.deadline(this.fetcher("/api/moss/speech",{method:"POST",
+          headers:{...this.getHeaders(),"Content-Type":"application/json"},
+          body:JSON.stringify({text}),signal:controller.signal}),controller);
+        if(!response.ok)throw err((await this.deadline(response.json().catch(()=>null),controller))?.error||"Dedicated voice unavailable.");
+        profile=response.headers.get("X-Alfred-Voice-Profile");
+        if(!MOSS_PROFILE.test(profile||"")||(expectedProfile&&profile!==expectedProfile)){
+          await response.body?.cancel();throw err("Dedicated voice profile has changed. Listen and approve it again.");
+        }
+        if(response.headers.get("X-Sample-Rate")!=="48000"||response.headers.get("X-PCM-Format")!=="s16le"||response.headers.get("X-Channels")!=="1"||response.headers.get("Content-Type")?.split(";")[0]!=="audio/pcm"){
+          await response.body?.cancel();throw err("Unsupported dedicated voice audio.");
+        }
+        reader=response.body?.getReader();if(!reader)throw err("Missing dedicated voice audio.");
+        const decoder=new PCM16Decoder();
+        while(!controller.signal.aborted){
+          const {value,done}=await this.deadline(reader.read(),controller);
+          if(done)break;
+          bytes+=value.byteLength;if(bytes>MOSS_RATE*2*60)throw err("Dedicated voice exceeded audio limit.");
+          const pcm=decoder.push(value);
+          if(pcm.length){if(firstMs===null)firstMs=this.clock()-started;samples+=pcm.length;onChunk(pcm);}
+        }
+        if(controller.signal.aborted)return {ok:false};
+        decoder.finish();if(!samples)throw err("Dedicated voice returned no audio.");
+        return {ok:true,firstMs,generatedMs:this.clock()-started,audioSeconds:samples/MOSS_RATE,profile};
+      }catch(e){if(controller.signal.aborted&&e.message!=="Dedicated voice connection stalled.")return {ok:false};throw e;}
+      finally{if(reader){reader.cancel().catch(()=>{});try{reader.releaseLock();}catch{}}if(this.controller===controller)this.controller=null;}
     }
   }
 
@@ -392,6 +464,6 @@
     cancel(){this.cancelled=true;this.items=[];this.seal();}
   }
 
-  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,SpeechInput,fasterPCM,SPEECH_TEMPO};
+  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,SpeechInput,MossEngine,PCM16Decoder,MOSS_RATE,fasterPCM,SPEECH_TEMPO};
 })(globalThis);
 
