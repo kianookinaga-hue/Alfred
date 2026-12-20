@@ -1,8 +1,9 @@
+import {recognizedSpeech} from "./transcript-text.mjs";
 // Shared local microphone intake and reply lifecycle. Rejected audio never
 // reaches recognition or interruption. Partial text is UI-only.
 export function createDuplexEngine({
  recognize,verify,route=text=>text,respond,interrupt=()=>{},onPartial=()=>{},
- onError=()=>{},onOverflow=()=>{},maxPending=3
+ onError=()=>{},onOverflow=()=>{},onNoSpeech=()=>{},maxPending=3
 }){
  let epoch=0,active=false,queue=[],draining=false,reply=null;
  const current=generation=>active&&generation===epoch;
@@ -12,8 +13,10 @@ export function createDuplexEngine({
   for(const job of queue.splice(0))job.resolve(false);
  }
  function publish(text,metadata,generation){
-  if(!current(generation)||typeof text!=="string"||!text.trim())return false;
-  const accepted=route(text.trim(),metadata);
+  if(!current(generation))return false;
+  const heard=recognizedSpeech(text);
+  if(!heard){onNoSpeech();return false;}
+  const accepted=route(heard,metadata);
   if(typeof accepted!=="string"||!accepted.trim()||!current(generation))return false;
   reply?.abort();interrupt();
   const controller=new AbortController();reply=controller;
@@ -47,7 +50,7 @@ export function createDuplexEngine({
   get recognitionPending(){return draining||queue.length>0;},
   start(){reset();active=true;},
   stop(){active=false;reset();},
-  partial(text){if(active&&typeof text==="string"&&text.trim())onPartial(text.trim());},
+  partial(text){const heard=recognizedSpeech(text);if(active&&heard)onPartial(heard);},
   submit(audio){
    if(!active)return Promise.resolve(false);
    if(queue.length>=maxPending){onOverflow();return Promise.resolve(false);}
