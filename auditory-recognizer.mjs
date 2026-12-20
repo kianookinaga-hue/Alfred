@@ -1,3 +1,4 @@
+import {recognizedSpeech} from "./transcript-text.mjs";
 // Local model adapter for createAuditoryCore; no speech API or automatic fallback.
 export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
  let worker=null, pending=null, ready=false, loading=null;
@@ -24,7 +25,7 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
    if(data.type!=="ready"&&data.type!=="result")return;
    const p=pending;pending=null;clearTimeout(p.timer);
    if(data.type==="ready"){ready=true;p.resolve();}
-   else if(typeof data.text==="string")p.resolve(data.text.trim());
+   else if(typeof data.text==="string")p.resolve(recognizedSpeech(data.text));
    else p.reject(new Error("Invalid transcript"));
   };
   loading=request("load",null,loadTimeout);return loading;

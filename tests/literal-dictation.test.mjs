@@ -14,7 +14,7 @@ test("interpretation uses context rather than rewriting raw words",()=>{
  assert.match(worker,/Spoken-input understanding/);
  assert.match(worker,/Do not turn uncertain speech into a tool action/);
  assert.match(worker,/Ask a brief clarification before any ambiguous operation/);
- assert.match(html,/respond:\(text,signal\)=>submitVoiceTurn\(id,async\(\)=>text,signal\)/);
+ assert.match(html,/respond:\(text,signal,metadata\)=>submitVoiceTurn\(id,async\(\)=>text,signal,metadata\.timing\)/);
  assert.match(html,/brain.respond\(heard,true/);
 });
 test("capture retains quiet onset and longer pauses",()=>{
