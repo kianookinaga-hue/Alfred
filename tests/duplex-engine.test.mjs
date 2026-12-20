@@ -30,3 +30,12 @@ test("audio backlog is bounded and a revoked session cannot publish delayed veri
  assert.deepEqual(seen,["first","fresh"]);release.shift()(true);
  assert.equal(await fresh,true);assert.deepEqual(responses,["fresh"]);
 });
+
+test("voice intake timings distinguish verification, local recognition, and backlog without exposing audio",async()=>{
+ let now=100;const seen=[];let unblock;
+ const engine=createDuplexEngine({clock:()=>now,verify:async audio=>{if(audio==="first"){await new Promise(r=>{unblock=r});}now+=25;return {matched:true}},recognize:async audio=>{now+=90;return audio},respond:async(text,signal,meta)=>seen.push(meta)});
+ engine.start();const a=engine.submit("first");now=110;const b=engine.submit("second");now=120;unblock();
+ assert.equal(await a,true);assert.equal(await b,true);
+ assert.deepEqual(seen,[{ownerVerified:true,timing:{queueMs:0,verificationMs:45,recognitionMs:90}},{ownerVerified:true,timing:{queueMs:125,verificationMs:25,recognitionMs:90}}]);
+ engine.stop();
+});

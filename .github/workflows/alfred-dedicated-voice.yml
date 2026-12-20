@@ -1,0 +1,33 @@
+name: Alfred dedicated voice integration
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: alfred-dedicated-voice
+  cancel-in-progress: true
+jobs:
+  real-model:
+    if: github.head_ref == 'research/alfred-dedicated-voice-20261219' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build isolated model and compute artifact identity
+        run: |
+          cp alfred-voice.mp3.mp3 voice-lab-moss/reference.mp3
+          docker build -t alfred-moss-integrated voice-lab-moss
+      - name: End-to-end authenticated model, Worker proxy, and PCM decoding benchmark
+        run: |
+          token=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+          echo "::add-mask::$token"
+          docker run -d --name alfred-moss-integration -p 127.0.0.1:7860:7860 -e ALFRED_LAB_TOKEN="$token" alfred-moss-integrated
+          ALFRED_LAB_TOKEN="$token" node voice-lab-moss/integration-smoke.mjs
+      - name: Cleanup
+        if: always()
+        run: docker rm -f alfred-moss-integration || true

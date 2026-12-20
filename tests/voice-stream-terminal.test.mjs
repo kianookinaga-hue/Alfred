@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFile} from "node:fs/promises";
+const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+const begin=html.indexOf('"use strict";\n\n(() => {\n\n  const KEY = "wayne-alfred-memory-v1"');
+const end=html.indexOf("</script>",begin);
+assert.ok(begin>=0&&end>begin);
+test("terminal speech text is available before server EOF without cancelling the server memory flush",async()=>{
+ let upstream,cancelled=false,settled=false;const saved=new Map(),events=[];
+ const ctx=vm.createContext({window:{},localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)},AbortController,AbortSignal,TextDecoder,setTimeout,clearTimeout,console,getAccessKey:()=>"test",fetch:async()=>new Response(new ReadableStream({start(c){upstream=c;},cancel(){cancelled=true;}}),{headers:{"Content-Type":"text/event-stream"}})});
+ vm.runInContext(html.slice(begin,end),ctx);
+ const signal=new AbortController(),reply=ctx.window.WayneBrain.respond("Tell me a story",true,signal.signal,(text,done)=>events.push([text,done===true])).then(r=>{settled=true;return r;});
+ await new Promise(r=>setImmediate(r));
+ const emit=value=>upstream.enqueue(new TextEncoder().encode(value));
+ emit('data: {"response":"First sentence. "}\n\ndata: {"response":"Second sentence."}\n\ndata: [DONE]\n\n');
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(events.at(-1),["First sentence. Second sentence.",true]);
+ assert.equal(settled,false);assert.equal(cancelled,false);
+ upstream.close();assert.equal(await reply,"First sentence. Second sentence.");assert.equal(cancelled,false);
+});
