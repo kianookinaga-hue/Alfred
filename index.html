@@ -1703,9 +1703,9 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs"),import("./voice-initiative.mjs")]);
+    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=2"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
-    const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+    const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs?v=2"),import("./whisper-local.js")]);
     if(!active||id!==session)return;
     const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
     speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
@@ -1727,6 +1727,7 @@ async function startBarge({gesture=false}={}) {
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>notice(error.message),
+      onNoSpeech:()=>{if(!processing&&!speaking&&!fastSpeechQueue.running&&!holding)notice("No clear speech. Listening…");},
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
