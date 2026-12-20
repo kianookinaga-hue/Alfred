@@ -1,0 +1,28 @@
+# Alfred integrated assistant core — startup and bounded context
+
+Date: 2026-12-19 (HST). Base: c804e03391c11d8a0eaa033dda09a2bae8f89d0f, previously verified voice pipeline. This is a compatible new orchestration layer, not an attempted recreation of a fictional system or a replacement of the existing model.
+
+## Research-informed design
+- [Kyutai Pocket TTS export voice](https://github.com/kyutai-labs/pocket-tts/blob/main/docs/CLI%20Commands/export_voice.md): model conditioning can be reused on later generation. Alfred caches the smaller exact reference embedding (not the full transformer KV state), then rebuilds the conditioned state from it.
+- [ONNX Runtime Web performance diagnosis](https://onnxruntime.ai/docs/tutorials/web/performance-diagnosis.html): lightweight models and browser-specific constraints matter. Keep the same four synthesis sessions and the existing memory-sensitive iOS configuration; do not create all sessions simultaneously.
+- [OpenAI realtime conversation guidance](https://developers.openai.com/api/docs/guides/realtime-conversations): fast speech comes from reducing dependencies across the listening, reasoning, and audio stages. Alfred retains the local streaming voice and explicit interrupt policy rather than enabling a new provider.
+- [Park et al., Generative Agents (UIST 2023)](https://arxiv.org/abs/2304.03442): experience, retrieval, reflection and planning can be integrated for more coherent functional behavior.
+- [Yao et al., ReAct (ICLR 2023)](https://arxiv.org/abs/2210.03629): reason with observations and verified tool results rather than making unsupported claims of action.
+- [Butlin et al., Consciousness in Artificial Intelligence (2023)](https://arxiv.org/abs/2308.08708): research indicators are not a definitive test of consciousness. This work measures operational behavior only.
+
+## Core layers and existing functionality
+1. Perception: existing authorized microphone, speech detection, barge-in and echo suppression, typed input and explicitly supplied app events.
+2. Startup: independent model preparation and exact reference loading via shared single-flight promises; generation cannot begin without verified voice conditioning.
+3. Memory and awareness: existing persistent runtime, user facts, conversation continuity, notifications, metacognition, and Batcomputer status. New read-only context coordinator retrieves observations in one bounded wave. Required mutable-memory reads fail closed to avoid overwriting data; optional observations time out with an evidence-availability note. No new tool or external source, no background surveillance, no change to owner-access policy.
+4. Reasoning and tools: existing conversation-model provider, decision core, workspace, calendar, notes, Batcomputer bridge, public research. Confirmed results and safety gates remain unchanged. This update does not train or replace the reasoning foundation model.
+5. Voice: native-rate local Pocket synthesis, continuous playback, adaptive startup prebuffer, cancellation. No preset voice or paid speech fallback.
+
+## Hypotheses and tests
+Previous startup serialized reference access then model load, and loaded/run the Mimi reference encoder on every process restart. New startup overlaps independent preparation and reference access and stores one bounded derived embedding in a separate on-device IndexedDB database keyed by SHA-256 of the precise reference and model metadata/cache version; checksum and shape validation, exact-match restore, automatic re-encoding on miss or error. Original saved voices untouched; owner reset clears the separate cache. No network upload. First-ever launch still has to download and initialize all models. A repeat launch with a cache hit skips one model session creation and reference encoder execution. Flow conditioning and four synthesis sessions still initialize; browser eviction or an upstream model-version update may require re-encoding. Model cache namespace must change when model artifacts change. Actual latency and voice similarity require iPhone tests.
+
+Previous chat context read history, facts, live/public info, organizer and awareness concurrently, then sequentially awaited Batcomputer and duty review. The new broker starts all providers together; optional internal reads have 1.8 s deadlines, public feeds 6.5 s, required write-associated memory reads 4.5 s. Required failures do not permit empty-memory replacement; optional failures cannot be described as confirmed. Read-only tasks that do not honor cancellation may finish after the deadline but do not mutate state.
+
+Reproduce with `node --test tests/startup-core.test.mjs` and `npm test`. Synthetic reference and fake worker/clock/storage tests verify first startup encodes once, repeat startup encodes zero times, cache invalidation, corruption, unavailable storage, model rejection, no generation before conditioning, simultaneous context read initiation, deadlines and required-read fail-closed. These are logic tests, not real model latency measurements. Real end-to-end latency baseline remains to be collected with cold and warm app opens on iPhone, including repeat startup conditioning cache hit/miss, first audio time, p50/p95, underruns and subjective listening ratings. No sapience claim.
+
+## Next engineering gate
+Use actual start-to-ready timing on the owner device, not synthetic numbers, and benchmark the independent MOSS CPU model before any model change. Then evaluate task-completion quality with grounded, synthetic cross-app tasks, including unavailable tools, memory correction, permission denial and safe interruption. No automatic production release.

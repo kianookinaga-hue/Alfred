@@ -1,0 +1,48 @@
+name: Alfred voice latency lab
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: alfred-moss-cpu-lab
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  assistant-check:
+    if: github.head_ref == 'research/alfred-moss-cpu-lab-20261219' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
+  benchmark:
+    if: github.head_ref == 'research/alfred-moss-cpu-lab-20261219' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests on synthetic PCM
+        run: |
+          python -m pip install numpy==2.2.6
+          python -m unittest discover -s voice-lab-moss -p 'test_*.py'
+      - name: Build isolated CPU model
+        run: |
+          cp alfred-voice.mp3.mp3 voice-lab-moss/reference.mp3
+          docker build -t alfred-moss-lab voice-lab-moss
+      - name: Run authenticated actual inference test
+        run: |
+          token=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+          echo "::add-mask::$token"
+          docker run -d --name alfred-moss-lab -p 127.0.0.1:7860:7860 -e ALFRED_LAB_TOKEN="$token" alfred-moss-lab
+          ALFRED_LAB_TOKEN="$token" python voice-lab-moss/smoke.py --wait 180
+      - name: Cleanup
+        if: always()
+        run: docker rm -f alfred-moss-lab || true
