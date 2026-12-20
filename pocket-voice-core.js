@@ -286,11 +286,13 @@
 
   // Quality-first: queue a small amount of unmodified PCM before speaking.
   // A single gentle gain/compressor chain smooths volume across the entire reply.
+  const NORMAL_OUTPUT_GAIN=1.18, DUCKED_OUTPUT_GAIN=.16;
   class StreamPlayer {
     constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,rate=RATE}={}) {
       this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.rate=rate===48000?48000:RATE;this.tempo=this.rate===RATE?tempo:1;
       this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
       this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
+      this.ducked=false;
       this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
     }
     destination() {
@@ -299,7 +301,7 @@
       if(typeof c.createGain!=="function"||typeof c.createDynamicsCompressor!=="function")return c.destination;
       const gain=c.createGain(), compressor=c.createDynamicsCompressor();
       try{
-        gain.gain.value=1.18;
+        gain.gain.value=this.ducked?DUCKED_OUTPUT_GAIN:NORMAL_OUTPUT_GAIN;
         compressor.threshold.value=-12;compressor.knee.value=12;compressor.ratio.value=3;
         compressor.attack.value=.003;compressor.release.value=.18;
         gain.connect(compressor);compressor.connect(c.destination);
@@ -308,6 +310,20 @@
         try{gain.disconnect();compressor.disconnect();}catch{}
         return c.destination;
       }
+    }
+    setDucked(ducked) {
+      if(this.cancelled||this.ducked===!!ducked)return;
+      this.ducked=!!ducked;
+      const param=this.output?.gain;
+      if(!param)return;
+      const value=this.ducked?DUCKED_OUTPUT_GAIN:NORMAL_OUTPUT_GAIN;
+      try {
+        if(typeof param.cancelScheduledValues==="function"&&typeof param.setTargetAtTime==="function"){
+          const now=this.context.currentTime;
+          param.cancelScheduledValues(now);
+          param.setTargetAtTime(value,now,.025);
+        }else param.value=value;
+      }catch{param.value=value;}
     }
     releaseOutput() {
       for(const n of this.masterNodes){try{n.disconnect();}catch{}}

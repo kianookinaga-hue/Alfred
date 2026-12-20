@@ -672,9 +672,9 @@ style="display:none">
 
 <script src="spoken-text.js?v=2"></script>
 <script src="speech-queue.js?v=6"></script>
-<script src="pocket-voice-core.js?v=6"></script>
+<script src="pocket-voice-core.js?v=7"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=9"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1703,6 +1703,12 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
+    // Never use acoustic ducking when the browser explicitly reports echo
+    // cancellation disabled. It is only a short, reversible listening aid.
+    const acousticDucking=stream.getAudioTracks().every(track=>track.getSettings?.().echoCancellation!==false);
+    const bargeDucking=createBargeDucking({getPlayer:()=>pocketPlayer});
+    speakerAbort.signal.addEventListener("abort",()=>bargeDucking.reset(),{once:true});
+    let duckToken=null,duckAttempted=false;
     const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=2"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
     const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs?v=2"),import("./whisper-local.js")]);
@@ -1770,10 +1776,23 @@ async function startBarge({gesture=false}={}) {
       // Detect local speech activity in every mode to avoid talking over the owner.
       // This is a local silence veto only, never a second transcription path.
       const wasHearing=detector.speaking;
-      const utterance=detector.push(frame.slice());
+      const utterance=detector.push(frame.slice(),{interrupting:processing||speaking||fastSpeechQueue.running});
       if(detector.speaking||utterance)lastInputAt=performance.now();
-      if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
-      if(utterance)void duplex.submit(utterance);
+      if(!wasHearing&&detector.speaking){
+        duckAttempted=false;duckToken=null;
+        if(!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
+      }
+      // Sustained acoustic activity can turn down the current voice quickly,
+      // but never cancels it or acts on unverified/undirected speech.
+      if(acousticDucking&&!duckAttempted&&detector.speaking&&detector.voicedSeconds>=.16&&speaking&&pocketPlayer&&!voiceFocusMode&&!conversationAttention.aside){
+        duckAttempted=true;duckToken=bargeDucking.begin();
+      }
+      if(utterance){
+        const token=duckToken;duckToken=null;duckAttempted=false;
+        void duplex.submit(utterance).finally(()=>bargeDucking.finish(token));
+      }else if(wasHearing&&!detector.speaking){
+        bargeDucking.finish(duckToken);duckToken=null;duckAttempted=false;
+      }
     }
 
     let node;

@@ -7,17 +7,20 @@ function createUtteranceDetector(sampleRate) {
   let quiet = 0;
   let elapsed = 0;
   let noiseFloor = 0.006;
+  let barge = false;
 
   function reset() {
     prefix = [];
     frames = [];
     voiced = quiet = elapsed = 0;
+    barge = false;
   }
 
   return {
     reset,
     get speaking() { return frames.length > 0; },
-    push(frame) {
+    get voicedSeconds() { return voiced; },
+    push(frame,{interrupting=false}={}) {
       const seconds = frame.length / sampleRate;
       let energy = 0;
       for (const value of frame) energy += value * value;
@@ -29,6 +32,7 @@ function createUtteranceDetector(sampleRate) {
         prefix.push(frame);
         if (prefix.length > Math.ceil(0.45 / seconds)) prefix.shift();
         if (!loud) return null;
+        barge = interrupting === true;
         frames = prefix;
         prefix = [];
         elapsed = frames.length * seconds;
@@ -45,13 +49,41 @@ function createUtteranceDetector(sampleRate) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.85 : 0.70) && elapsed < 20) return null;
+      // Short replies and interruptions need less trailing silence; give
+      // longer utterances extra room for pauses. Keep level, voiced minimum,
+      // pre-roll and trailing audio preservation unchanged.
+      const endpoint = barge ? (voiced > 1.3 ? 0.55 : 0.34) : (voiced > 1.3 ? 0.65 : 0.44);
+      if (quiet < endpoint && elapsed < 20) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
       reset();
       return utterance;
     },
   };
+}
+
+// Acoustic activity is not proof of a command or an owner match. Briefly
+// duck only the current player; verified/directed transcript routing remains
+// the sole authority to stop a reply. A stale recognition result cannot
+// restore or change a different player's volume.
+function createBargeDucking({getPlayer,setTimer=setTimeout,clearTimer=clearTimeout,maxMs=3000}){
+ let current=null;
+ function finish(token){
+  if(!current||current.token!==token)return false;
+  const {player,timer}=current;current=null;clearTimer(timer);
+  player.setDucked(false);return true;
+ }
+ return {
+  begin(){
+   const player=getPlayer();
+   if(!player||player.cancelled||typeof player.setDucked!=="function")return null;
+   if(current){if(current.player===player){clearTimer(current.timer);current=null;}else finish(current.token);}
+   const token={};player.setDucked(true);
+   current={player,token,timer:setTimer(()=>finish(token),maxMs)};return token;
+  },
+  finish,
+  reset(){if(current)finish(current.token);}
+ };
 }
 
 // Transcript-level barge-in guard; not biometric speaker verification.
