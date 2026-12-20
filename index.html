@@ -1062,7 +1062,8 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
 
   let memory = {
     facts: [],
-    history: []
+    history: [],
+    quietUntil: 0
   };
 
   let busy = null;
@@ -1080,6 +1081,7 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
     memory.history = Array.isArray(saved.history)
       ? saved.history
       : [];
+    memory.quietUntil=Number.isFinite(saved.quietUntil)?saved.quietUntil:0;
 
   } catch {}
 
@@ -1160,13 +1162,14 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
 
   }
 
-  function addHistory(role, content) {
+  function addHistory(role, content, metadata={}) {
 
     memory.history.push({
 
       role,
       content,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      ...metadata
 
     });
 
@@ -1529,7 +1532,7 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
 
           addHistory("user", message);
 
-          addHistory("assistant", local);
+          addHistory("assistant", local,streamReply?{voiceDelivered:false}:{});
 
         }
 
@@ -1543,7 +1546,7 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
       addHistory("user", message);
       const reply = await pending;
       signal?.throwIfAborted();
-      addHistory("assistant", reply);
+      addHistory("assistant", reply,streamReply?{voiceDelivered:false}:{});
 
       return reply;
 
@@ -1585,9 +1588,13 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
     respond,
     recordExchange(input,reply){
       addHistory("user",input);
-      addHistory("assistant",reply);
+      addHistory("assistant",reply,{voiceDelivered:false});
     },
-    recordInitiative(text){addHistory("assistant",text);},
+    recordInitiative(text,kind){addHistory("assistant",text,{voiceDelivered:true,initiativeKind:kind||"event"});},
+    confirmVoiceDelivery(reply,mark){if(mark(memory.history,reply))saveMemory();},
+    getQuietUntil(){return memory.quietUntil;},
+    quietForReturn(){memory.quietUntil=Date.now()+30*60000;saveMemory();},
+    clearQuietForReturn(){if(memory.quietUntil){memory.quietUntil=0;saveMemory();}},
 
     greeting,
 
@@ -1652,14 +1659,14 @@ function reportRuntimeEvent(kind,data={}){
     void fetch("/api/runtime-event",{method:"POST",headers:{Authorization:"Bearer "+getAccessKey(),"Content-Type":"application/json"},body,keepalive:true,signal:AbortSignal.timeout(30000)}).then(r=>{if(!r.ok)console.warn("Runtime receipt was not confirmed.");}).catch(()=>{});
   }catch{}
 }
-async function speakInitiative(id,text,source){
+async function speakInitiative(id,text,source,kind){
   if(!active||id!==session||document.hidden||holding||voiceFocusMode||processing||speaking||fastSpeechQueue.running)return false;
   const currentTurn=++turn;
   processing=true;el("waveform").classList.add("speaking");
   notice(text);
   try{
     const played=await speak(text);
-    if(played&&active&&id===session&&turn===currentTurn){brain.recordInitiative(text);conversationAttention.spoke(text);reportRuntimeEvent("initiative",{assistant:text,source});notice("Listening…");return true;}
+    if(played&&active&&id===session&&turn===currentTurn){brain.recordInitiative(text,kind);conversationAttention.spoke(text);reportRuntimeEvent("initiative",{assistant:text,source});notice("Listening…");return true;}
     return false;
   }finally{
     if(active&&id===session&&turn===currentTurn){processing=false;el("waveform").classList.remove("speaking");}
@@ -1683,9 +1690,9 @@ async function startBarge({gesture=false}={}) {
     // Start public model preparation and owner-service status together.
     // The microphone is not routed to recognition until owner checks pass.
     const hearingPreparation=(async()=>{
-      const [duplex,initiative,adapter,pcm,startupModule]=await Promise.all([
-        import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs"),
-        import("./auditory-recognizer.mjs?v=3"),import("./whisper-local.js"),import("./startup-hearing.mjs?v=1")
+      const [duplex,initiative,adapter,pcm,startupModule,intent]=await Promise.all([
+        import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs?v=2"),
+        import("./auditory-recognizer.mjs?v=3"),import("./whisper-local.js"),import("./startup-hearing.mjs?v=1"),import("./opening-intent.mjs?v=1")
       ]);
       speakerAbort.signal.throwIfAborted();
       const recognizer=adapter.createAdaptiveRecognizer({
@@ -1694,7 +1701,7 @@ async function startBarge({gesture=false}={}) {
       });
       speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
       const startup=startupModule.createStartupHearing({recognizer,signal:speakerAbort.signal});
-      return {...duplex,...initiative,startup,to16k:pcm.to16k};
+      return {...duplex,...initiative,...intent,startup,to16k:pcm.to16k};
     })();
     hearingPreparation.catch(()=>{});
     notice("Preparing local hearing and owner verification…");
@@ -1740,7 +1747,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const {createDuplexEngine,createVoiceInitiative,startup,to16k}=await hearingPreparation;
+    const {createDuplexEngine,createVoiceInitiative,planOpening,markDelivered,startup,to16k}=await hearingPreparation;
     if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
@@ -1754,7 +1761,7 @@ async function startBarge({gesture=false}={}) {
       recognize:frames=>startup.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
-      respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata.timing),
+      respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata.timing,markDelivered),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>notice(error.message),
       onNoSpeech:()=>{if(!processing&&!speaking&&!fastSpeechQueue.running&&!holding)notice("No clear speech. Listening…");},
@@ -1763,8 +1770,9 @@ async function startBarge({gesture=false}={}) {
     duplex.start();
     const initiative=createVoiceInitiative({
       ready:()=>active&&id===session&&micGraphReady&&startup.ready&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
-      speak:(text,source)=>speakInitiative(id,text,source),
+      speak:(text,source,kind)=>speakInitiative(id,text,source,kind),
       greet:()=>brain.greeting(),
+      openingPlan:()=>planOpening({history:brain.getHistory(),quietUntil:brain.getQuietUntil()}),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
       decideFollowup:async(history,signal)=>(await voiceInitiativeRequest("/api/voice-followup",signal,{history})).text,
       loadSeen:()=>JSON.parse(localStorage.getItem(INITIATIVE_SEEN)||"[]"),
@@ -1930,6 +1938,7 @@ function handleAlfredTranscript(id,text) {
  if(attention.action==="ignore"&&decision.action==="submit"&&decision.text!==text)attention=conversationAttention.inspect(decision.text,options);
  if(attention.action==="ignore"&&attention.cue!=="elsewhere"&&decision.action==="submit"&&options.ownerVerified)attention={action:"direct",cue:"verified-owner"};
  if(attention.action==="aside"){
+   brain.quietForReturn();
    conversationAttention.accept(attention);voiceInitiative?.activity();interruptVoiceTurn();
    notice("Standing by while you talk to someone else.");return;
  }
@@ -1940,11 +1949,14 @@ function handleAlfredTranscript(id,text) {
  lastTranscript=q;lastTranscriptAt=now;
  voiceInitiative?.activity();
  if(decision.action==="pause"){
+ brain.quietForReturn();
  heldSpeech=pocketUtterances.map(item=>item.text).join(" ") || ((speaking||processing)?latestSpeech:"");holding=true;turn++;transcriptionAbort?.abort();cancelClone();processing=false;el("waveform").classList.remove("speaking");notice("Waiting for you…");return;
  }
  if(decision.action==="resume"){
+ brain.clearQuietForReturn();
  holding=false;const saved=heldSpeech;heldSpeech="";if(saved)speak(saved);else notice("Listening…");return;
  }
+ brain.clearQuietForReturn();
  if(holding){holding=false;heldSpeech="";}
  return decision.text;
 }
@@ -1954,7 +1966,7 @@ function interruptVoiceTurn(){
   el("waveform").classList.remove("speaking");
  }
 }
-async function submitVoiceTurn(id, readTranscript, replySignal, intakeTiming=null) {
+async function submitVoiceTurn(id, readTranscript, replySignal, intakeTiming=null, markDelivery=null) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
@@ -2029,6 +2041,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal, intakeTiming=nul
     }
     const played = await queueFinal(reply);
     if (played && isCurrent()){
+      if(markDelivery)brain.confirmVoiceDelivery(reply,markDelivery);
       // Numeric, in-memory diagnostics only. No recording, transcript, storage or new network request.
       if(intakeTiming&&audioMetrics){
         const secs=ms=>(ms/1000).toFixed(2)+"s";

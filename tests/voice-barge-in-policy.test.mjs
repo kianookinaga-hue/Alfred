@@ -119,7 +119,7 @@ vm.runInContext(html.slice(begin,end),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(){
  const calls=[];
- Object.assign(context,{conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},pocketUtterances:[],currentVoiceProvider:()=>"elevenlabs",transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false;context.pocketUtterances.length=0},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
+ Object.assign(context,{brain:{quietForReturn(){},clearQuietForReturn(){}},conversationAttention:context.createConversationAttention(),voiceInitiative:null,voiceFocusMode:false,el:()=>({classList:{remove:()=>{}}}),active:true,session:1,turn:0,speaking:true,processing:true,holding:false,heldSpeech:"",latestSpeech:"An existing reply from Alfred.",lastPlaybackFrame:990,lastTranscript:"",lastTranscriptAt:0,performance:{now:()=>1000},fastSpeechQueue:{running:true,items:[{text:"An existing reply from Alfred."}]},pocketUtterances:[],currentVoiceProvider:()=>"elevenlabs",transcriptionAbort:{abort:()=>calls.push("abort")},cancelClone:()=>{calls.push("cancel");context.speaking=false;context.fastSpeechQueue.running=false;context.pocketUtterances.length=0},notice:()=>{},submitVoiceTurn:(_id,read)=>{calls.push("submit");return read().then(s=>calls.push(s))},speak:s=>calls.push(s)});
  return {calls,deliver(text,id=1,ownerVerified=true){
   if(id!==context.session)return;
   const accepted=context.handleAlfredTranscript(id,text,ownerVerified);
@@ -214,3 +214,4 @@ test("original Pocket Voice pauses and resumes queued text without switching pro
  assert.equal(context.holding,false);
  assert.deepEqual(calls,["abort","cancel","The first part. And the rest."]);
 });
+

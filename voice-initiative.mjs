@@ -2,11 +2,11 @@
 // changes; it is not a schedule of things to say. Each turn can create at most
 // one optional idle decision; silence is a valid outcome.
 export function createVoiceInitiative({
- ready,speak,greet,readEvents,decideFollowup,
+ ready,speak,greet,readEvents,decideFollowup,openingPlan=()=>({kind:"greet"}),
  loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
  setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
 }){
- let running=false,opening=false,openingAttempts=0,events=[],desktop=null,desktopEvent=null;
+ let running=false,opening=false,openingAttempts=0,openingDecision=null,quietUntilAddressed=false,events=[],desktop=null,desktopEvent=null;
  let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
  let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
  const seen=new Map(),attempts=new Map();
@@ -28,13 +28,13 @@ export function createVoiceInitiative({
  function cancelDecision(){
   revision++;pending=null;decisionAbort?.abort();decisionAbort=null;
  }
- async function say(text,source){
+ async function say(text,source,kind){
   lastSpoke=now();
-  try{return await speak(text,source)===true;}catch{return false;}
+  try{return await speak(text,source,kind)===true;}catch{return false;}
   finally{lastSpoke=now();}
  }
  async function step(){
-  if(!running||working)return;
+  if(!running||working||quietUntilAddressed)return;
   events=events.filter(valid);
   if(!valid(desktopEvent))desktopEvent=null;
   const nextEvent=events[0]||desktopEvent;
@@ -48,9 +48,9 @@ export function createVoiceInitiative({
     opening=false;openingAttempts++;
     const event=nextEvent,token=revision,attemptSession=sessionAbort;
     claim(event);
-    const prefix=greet();
+    const prefix=openingDecision?.text||greet();
     const text=event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
-    const played=await say(text,event?.id);
+    const played=await say(text,event?.id,"opening");
     if(played&&event&&running&&sessionAbort===attemptSession)remember(event.id);
     // A failed greeting may retry once in a quiet window. If it included an
     // event, retry only the useful event (not the whole greeting).
@@ -61,7 +61,7 @@ export function createVoiceInitiative({
     claim(nextEvent);const attemptSession=sessionAbort;
     // An attempted playback is not a heard event. Retry at most once after
     // another safe quiet window, and persist the receipt only on completion.
-    if(await say(nextEvent.text,nextEvent.id)&&running&&sessionAbort===attemptSession)remember(nextEvent.id);
+    if(await say(nextEvent.text,nextEvent.id,"event")&&running&&sessionAbort===attemptSession)remember(nextEvent.id);
     return;
    }
    if(pending){
@@ -74,7 +74,7 @@ export function createVoiceInitiative({
     decisionAbort=controller;
     try{
      const text=await decideFollowup(due.history,controller.signal);
-     if(running&&revision===token&&!controller.signal.aborted&&ready()&&typeof text==="string"&&text.trim()&&text.length<=160)await say(text.trim());
+     if(running&&revision===token&&!controller.signal.aborted&&ready()&&typeof text==="string"&&text.trim()&&text.length<=160)await say(text.trim(),undefined,"followup");
     }catch{}finally{if(decisionAbort===controller)decisionAbort=null;}
    }
   }finally{
@@ -83,7 +83,7 @@ export function createVoiceInitiative({
   }
  }
  async function sample(){
-  if(!running||reading)return;
+  if(!running||reading||quietUntilAddressed)return;
   reading=true;
   try{
    const result=await readEvents(sessionAbort.signal);
@@ -110,21 +110,27 @@ export function createVoiceInitiative({
  return {
   start(){
    if(running)return;
-   running=true;opening=true;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
-   wake(400);void sample();
+   running=true;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
+   try{openingDecision=openingPlan()||{kind:"greet"};}catch{openingDecision={kind:"silent"};}
+   quietUntilAddressed=openingDecision.kind==="quiet";
+   opening=!quietUntilAddressed&&openingDecision.kind!=="silent";
+   if(!quietUntilAddressed){wake(400);void sample();}
   },
   stop(){
-   running=false;opening=false;events=[];desktopEvent=null;cancelDecision();sessionAbort?.abort();
+   running=false;opening=false;quietUntilAddressed=false;events=[];desktopEvent=null;cancelDecision();sessionAbort?.abort();
    if(wakeTimer!==null)clearTimer(wakeTimer);if(pollTimer!==null)clearTimer(pollTimer);wakeTimer=pollTimer=null;
   },
   // Acoustic activity is just a local veto. No raw audio goes to this agent.
   sound(){cancelDecision();},
-  activity(){opening=false;cancelDecision();},
+  activity(){opening=false;cancelDecision();if(quietUntilAddressed){quietUntilAddressed=false;if(running)void sample();}},
   // Only actual completed owner-initiated replies create a possible follow-up.
   replied(history){
    if(!running)return;
    lastSpoke=now();cancelDecision();
-   if(Array.isArray(history)&&history.length>=2)pending={history:history.slice(-4),at:now()+quietMs};
+   // An unanswered assistant question already hands the conversational turn
+   // to the owner; do not spend a model request asking another question.
+   const last=Array.isArray(history)?history.at(-1):null;
+   if(Array.isArray(history)&&history.length>=2&&!(last?.role==="assistant"&&/\?\s*$/.test(String(last.content||""))))pending={history:history.slice(-4),at:now()+quietMs};
    wake(0);
   },
   refresh(){if(running)void sample();},
