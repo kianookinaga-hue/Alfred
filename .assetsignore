@@ -37,3 +37,7 @@
 !/duplex-engine.mjs
 !/voice-initiative.mjs
 !/pocket-voice-core.js
+
+
+!/spoken-text.js
+!/transcript-text.mjs

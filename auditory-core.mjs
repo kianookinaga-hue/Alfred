@@ -1,3 +1,4 @@
+import {recognizedSpeech} from "./transcript-text.mjs";
 // Provider-independent streaming session controller. Inject local recognizer and owner gate.
 export function createAuditoryCore({recognizer,verify,onFinal,onError=()=>{},maxSamples=320000}){
  if(!recognizer?.recognize||typeof verify!=="function"||typeof onFinal!=="function")throw Error("Missing auditory dependency");
@@ -9,7 +10,8 @@ export function createAuditoryCore({recognizer,verify,onFinal,onError=()=>{},max
    try{
     if(await verify(job.audio)!==true||!active||job.generation!==generation)continue;
     const result=await recognizer.recognize(job.audio);
-    if(active&&job.generation===generation&&typeof result==="string"&&result.trim())onFinal(result.trim());
+    const text=recognizedSpeech(result);
+    if(active&&job.generation===generation&&text)onFinal(text);
    }catch(e){if(active&&job.generation===generation)onError(e);}
   }}finally{busy=false;}
  }
