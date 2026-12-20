@@ -62,30 +62,6 @@ function createUtteranceDetector(sampleRate) {
   };
 }
 
-// Acoustic activity is not proof of a command or an owner match. Briefly
-// duck only the current player; verified/directed transcript routing remains
-// the sole authority to stop a reply. A stale recognition result cannot
-// restore or change a different player's volume.
-function createBargeDucking({getPlayer,setTimer=setTimeout,clearTimer=clearTimeout,maxMs=3000}){
- let current=null;
- function finish(token){
-  if(!current||current.token!==token)return false;
-  const {player,timer}=current;current=null;clearTimer(timer);
-  player.setDucked(false);return true;
- }
- return {
-  begin(){
-   const player=getPlayer();
-   if(!player||player.cancelled||typeof player.setDucked!=="function")return null;
-   if(current){if(current.player===player){clearTimer(current.timer);current=null;}else finish(current.token);}
-   const token={};player.setDucked(true);
-   current={player,token,timer:setTimer(()=>finish(token),maxMs)};return token;
-  },
-  finish,
-  reset(){if(current)finish(current.token);}
- };
-}
-
 // Transcript-level barge-in guard; not biometric speaker verification.
 function classifyAlfredTurn(input,{protectedPlayback=false,recentPlayback=false,holding=false,spoken=[],ownerVerified=false,directedCue=false}={}){
  const text=String(input||"").trim();

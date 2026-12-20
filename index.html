@@ -671,10 +671,10 @@ style="display:none">
 </main>
 
 <script src="spoken-text.js?v=2"></script>
-<script src="speech-queue.js?v=6"></script>
-<script src="pocket-voice-core.js?v=7"></script>
+<script src="speech-queue.js?v=7"></script>
+<script src="pocket-voice-core.js?v=8"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=9"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=10"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -939,6 +939,7 @@ function warmOriginalVoice(){
  return promise;
 }
 function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provider="local",expectedMossProfile=null){
+ const queuedAt=performance.now();
  const item={get text(){return input?input.text:text;},epoch};
  if(input)pocketInputs.add(input);
  pocketUtterances.push(item);
@@ -957,10 +958,10 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
      if(epoch!==cloneEpoch)return false;
      if(cloneContext.state!=="running")throw Error("Tap Test voice to unlock audio.");
      const started=performance.now();
-     let firstScheduledMs=null;
+     let firstScheduledMs=null,firstScheduledFromQueueMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        adaptive:true,rate:dedicated?48000:24000,
-       onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+Math.max(0,at-cloneContext.currentTime)*1000);voiceStatus.textContent=dedicated?"Speaking with dedicated fast voice":"Speaking with original voice";}
+       onFirst:at=>{const leadMs=Math.max(0,at-cloneContext.currentTime)*1000;firstScheduledMs=Math.round(performance.now()-started+leadMs);firstScheduledFromQueueMs=Math.round(performance.now()-queuedAt+leadMs);voiceStatus.textContent=dedicated?"Speaking with dedicated fast voice":"Speaking with original voice";}
      });
      pocketPlayer=player;
      voiceStatus.textContent=dedicated?"Connecting dedicated voice…":"Generating original voice…";
@@ -986,14 +987,14 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
        totalAudio+=result.audioSeconds;generationMs+=result.generatedMs;
       }
       if(!input)break;
-      // A short completed sentence need not wait for more text to become audible.
-      if(!player.first)player.flush();
+      // Keep the startup buffer intact across partial text segments. Drain
+      // still plays a short complete answer as soon as its input seals.
       segment=await input.next();
      }
      if(epoch!==cloneEpoch||input?.cancelled){player.cancel();return false;}
      if(!(await player.drain())||epoch!==cloneEpoch||input?.cancelled)return false;
      voiceStatus.textContent=ref.label+" ready"+(dedicated?"":AlfredPocketVoice.approved()?"":" — listening confirmation pending");
-     onMetrics({firstScheduledMs,audioSeconds:totalAudio,generationMs:Math.round(generationMs),underruns:player.underruns,profile});
+     onMetrics({firstScheduledMs,firstScheduledFromQueueMs,audioSeconds:totalAudio,generationMs:Math.round(generationMs),underruns:player.underruns,profile});
      return true;
    }catch(e){
      player?.cancel();
@@ -1424,6 +1425,7 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
         const decoder = new TextDecoder();
         let pending = "";
         let full = "";
+        let terminal = false;
         try {
           while (true) {
             const { value, done } = await reader.read();
@@ -1434,7 +1436,13 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
               const line = raw.trim();
               if (!line.startsWith("data:")) continue;
               const data = line.slice(5).trim();
-              if (!data || data === "[DONE]") continue;
+              if (!data) continue;
+              if(data==="[DONE]"){
+                // Let speech consume the completed answer immediately. Keep
+                // reading to EOF so server-side memory persistence can finish.
+                if(!terminal&&full.trim()&&!externalSignal?.aborted){terminal=true;onProgress?.(full,true);}
+                continue;
+              }
               let text;
               try {
                 const event=JSON.parse(data);
@@ -1445,6 +1453,7 @@ function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prew
                 continue;
               }
               if (typeof text !== "string") continue;
+              if(terminal&&text)throw new Error("Unexpected text after completed response");
               full += text;
               if(!externalSignal?.aborted)onProgress?.(full);
             }
@@ -1703,13 +1712,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    // Never use acoustic ducking when the browser explicitly reports echo
-    // cancellation disabled. It is only a short, reversible listening aid.
-    const acousticDucking=stream.getAudioTracks().every(track=>track.getSettings?.().echoCancellation!==false);
-    const bargeDucking=createBargeDucking({getPlayer:()=>pocketPlayer});
-    speakerAbort.signal.addEventListener("abort",()=>bargeDucking.reset(),{once:true});
-    let duckToken=null,duckAttempted=false;
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=2"),import("./voice-initiative.mjs")]);
+    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=3"),import("./voice-initiative.mjs")]);
     if(!active||id!==session)return;
     const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs?v=2"),import("./whisper-local.js")]);
     if(!active||id!==session)return;
@@ -1730,7 +1733,7 @@ async function startBarge({gesture=false}={}) {
       recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
-      respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
+      respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata.timing),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>notice(error.message),
       onNoSpeech:()=>{if(!processing&&!speaking&&!fastSpeechQueue.running&&!holding)notice("No clear speech. Listening…");},
@@ -1778,21 +1781,8 @@ async function startBarge({gesture=false}={}) {
       const wasHearing=detector.speaking;
       const utterance=detector.push(frame.slice(),{interrupting:processing||speaking||fastSpeechQueue.running});
       if(detector.speaking||utterance)lastInputAt=performance.now();
-      if(!wasHearing&&detector.speaking){
-        duckAttempted=false;duckToken=null;
-        if(!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
-      }
-      // Sustained acoustic activity can turn down the current voice quickly,
-      // but never cancels it or acts on unverified/undirected speech.
-      if(acousticDucking&&!duckAttempted&&detector.speaking&&detector.voicedSeconds>=.16&&speaking&&pocketPlayer&&!voiceFocusMode&&!conversationAttention.aside){
-        duckAttempted=true;duckToken=bargeDucking.begin();
-      }
-      if(utterance){
-        const token=duckToken;duckToken=null;duckAttempted=false;
-        void duplex.submit(utterance).finally(()=>bargeDucking.finish(token));
-      }else if(wasHearing&&!detector.speaking){
-        bargeDucking.finish(duckToken);duckToken=null;duckAttempted=false;
-      }
+      if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
+      if(utterance)void duplex.submit(utterance);
     }
 
     let node;
@@ -1930,7 +1920,7 @@ function interruptVoiceTurn(){
   el("waveform").classList.remove("speaking");
  }
 }
-async function submitVoiceTurn(id, readTranscript, replySignal) {
+async function submitVoiceTurn(id, readTranscript, replySignal, intakeTiming=null) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
@@ -1945,7 +1935,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     if(active&&id===session&&currentTurn===turn){cancelClone();notice("Response timed out. Listening again…");}
   }, 75000);
   const isCurrent = () => active && id === session && currentTurn === turn && !controller.signal.aborted;
-  let speechInput=null, audioTask=null;
+  let speechInput=null, audioTask=null,firstTextMs=null,audioMetrics=null,ttsDispatchedMs=null;
   const abortSpeech=()=>{if(speechInput&&id===session&&currentTurn===turn)cancelClone();};
   controller.signal.addEventListener("abort",abortSpeech,{once:true});
 
@@ -1968,11 +1958,28 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       if(!speechInput)speechInput=new AlfredPocketVoice.SpeechInput();
       if(!speechInput.push(text))return false;
       latestSpeech=speechInput.text;
-      if(!audioTask)audioTask=speakOriginal(text,cloneEpoch,null,()=>{},speechInput,currentVoiceProvider(),selectedMossProfile());
+      if(!audioTask){ttsDispatchedMs=performance.now()-beganAt;audioTask=speakOriginal(text,cloneEpoch,null,metrics=>{audioMetrics=metrics;},speechInput,currentVoiceProvider(),selectedMossProfile());}
       return audioTask;
     });
-    const reply = await (direct || brain.respond(heard,true,controller.signal,full=>early.update(full)));
+    let finalPlayback=null,finalText=null;
+    const queueFinal=full=>{
+      if(finalPlayback)return finalPlayback;
+      finalText=String(full||"").trim();
+      finalPlayback=early.finish(finalText).catch(()=>false);
+      if(speechInput){
+        if(early.committed&&!finalText.startsWith(early.committed))cancelClone();
+        else speechInput.seal();
+      }
+      return finalPlayback;
+    };
+    const reply = await (direct || brain.respond(heard,true,controller.signal,(full,done)=>{
+      if(!isCurrent())return;
+      if(firstTextMs===null&&full.trim())firstTextMs=performance.now()-beganAt;
+      if(done){if(!full.includes("Diagnostic:"))queueFinal(full);}
+      else early.update(full);
+    }));
     if (!isCurrent()) return;
+    if(firstTextMs===null&&String(reply||"").trim())firstTextMs=performance.now()-beganAt;
     if(direct)brain.recordExchange(heard,reply);
     if (reply.includes("Diagnostic:")) {
       cancelClone();
@@ -1981,15 +1988,20 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     }
 
     el("waveform").classList.add("speaking");
-    // finish() synchronously queues the remaining final text before awaiting playback.
-    // Seal the input now, not after the consumer drains, to avoid a deadlock.
-    const finished=early.finish(reply);
-    if(speechInput){
-      if(early.first&&!String(reply||"").trim().startsWith(early.first))cancelClone();
-      else speechInput.seal();
+    // A terminal stream event can queue the remainder before server memory
+    // writes finish. The EOF fallback handles providers without that event.
+    if(finalText!==null&&finalText!==String(reply||"").trim()){
+      cancelClone();throw Error("Completed response changed unexpectedly.");
     }
-    const played = await finished;
+    const played = await queueFinal(reply);
     if (played && isCurrent()){
+      // Numeric, in-memory diagnostics only. No recording, transcript, storage or new network request.
+      if(intakeTiming&&audioMetrics){
+        const secs=ms=>(ms/1000).toFixed(2)+"s";
+        const hearing=intakeTiming.queueMs+intakeTiming.verificationMs+intakeTiming.recognitionMs;
+        const scheduled=audioMetrics.firstScheduledFromQueueMs;
+        voiceStatus.textContent+=" · Hearing "+secs(hearing)+" (STT "+secs(intakeTiming.recognitionMs)+") · First text "+secs(firstTextMs)+" · Capture to scheduled audio "+(scheduled===null?"unavailable":secs(hearing+ttsDispatchedMs+scheduled))+" · Audio gaps "+audioMetrics.underruns;
+      }
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
       voiceInitiative?.replied(brain.getHistory());

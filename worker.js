@@ -817,10 +817,11 @@ const replica = {
       // Memory that will be written later is required so a failed read cannot
       // silently replace stored facts/history. Optional observations are bounded.
       const webQuery=isWebQuery(message);
+      const interactiveVoice=body.stream===true&&!webQuery&&!dedicatedRequested(env);
       const gathered=await collectCognitiveContext({
         shared:{read:()=>env.MEMORY.get("alfred-unified-history","json"),required:true,timeoutMs:4500},
         priorFacts:{read:()=>env.MEMORY.get("alfred-unified-facts","json"),required:true,timeoutMs:4500},
-        live:{read:()=>webQuery?"":livePublicInfo(message),timeoutMs:6500,fallback:"\nLive public information unavailable; do not claim it was verified."},
+        live:{read:()=>webQuery?"":livePublicInfo(message),timeoutMs:interactiveVoice?900:6500,fallback:"\nLive public information unavailable; do not claim it was verified."},
         publicIntel:{read:()=>webQuery?"":publicIntelContext(env),fallback:""},
         organizerRows:{read:()=>needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):null,required:needsSchedule,timeoutMs:4500},
         selfAwareness:{read:()=>readAwareness(env)},
@@ -829,7 +830,7 @@ const replica = {
         notifications:{read:()=>readNotificationHistory(env)},
         desktop:{read:()=>desktopConnectionContext(env),fallback:"\nBatcomputer connection status could not be verified."},
         duty:{read:()=>dutyContext(env),fallback:""}
-      });
+      },{defaultTimeoutMs:interactiveVoice?650:1800});
       const {shared,priorFacts,live,publicIntel,organizerRows,selfAwareness,metacognition,runtime,notifications,desktop,duty}=gathered.values;
       const liveInfo=live+"\n"+publicIntel;
       const conversation = recentConversation(shared,body.history);
@@ -895,7 +896,8 @@ Both interfaces share this intelligence. Only claim application actions when con
           max_tokens: simple?60:detailed ? 600 : 180,
 
           temperature: 0.2,
-          stream: streaming
+          stream: streaming,
+          interactiveVoice
 
         }
 

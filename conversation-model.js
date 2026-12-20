@@ -36,37 +36,47 @@ function searchUnavailable(options,reason){
  return new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n"));c.close();}});
 }
 
+// Reuse the existing approved Workers AI binding without a Gemini catalog
+// request on the interactive path. Keep the same selected fallback model.
+async function runWorkersAI(env,workersModel,options){
+ const result=await env.AI.run(workersModel,options);
+ if(options.stream){
+  if(typeof result?.getReader!=="function")throw Error("Workers AI returned no response stream.");
+  return result;
+ }
+ const response=typeof result?.response==="string"?result.response:result?.choices?.[0]?.message?.content;
+ if(typeof response!=="string"||!response.trim())throw Error("Workers AI returned no response.");
+ return {response,model:workersModel,grounding:null};
+}
 export async function runConversation(env, workersModel, options) {
   const latest=options.messages.filter(m=>m.role==="user").at(-1)?.content||"";
-  const { privateWriting = false, ...providerOptions } = options;
+  const {privateWriting=false,interactiveVoice=false,...providerOptions}=options;
   options=providerOptions;
-  const search=!privateWriting && (options.forceSearch === true || isWebQuery(latest));
+  const search=!privateWriting && (options.forceSearch===true||isWebQuery(latest));
   if(search)return routePublicResearch(env,options,latest);
-  if(dedicatedRequested(env)) {
-    // No silent cloud fallback for ordinary conversation in dedicated mode.
+  if(dedicatedRequested(env)){
     const result=await dedicatedReply(env,options);
     return publicReply(result,options.stream);
   }
-  try {
-    if(Date.now()<catalogCooldownUntil||Date.now()<(search?searchCooldownUntil:conversationCooldownUntil)) {
-      if(search)return searchUnavailable(options,"Gemini is in a quota cooldown.");
-      throw Error("Gemini is in a quota cooldown");
+  // The user's existing voice conversation may use either configured provider.
+  // This experimental provider preference is owner-configured, not controlled
+  // by a request. Keep the existing default until quota and quality are measured.
+  // No new paid services; never affect private writing, tools or public research.
+  const direct=env.ALFRED_VOICE_WORKERS_FIRST==="1"&&interactiveVoice===true&&options.stream===true&&!privateWriting&&!!env.AI;
+  if(direct){
+    try{return await runWorkersAI(env,workersModel,options);}
+    catch(error){
+      if(!env.GEMINI_API_KEY)throw error;
+      console.warn("Workers AI voice conversation unavailable; using existing Gemini fallback");
     }
-    return await runGemini(env, options, search);
-  } catch (error) {
-    if(search)return searchUnavailable(options, "The search provider could not complete the request.");
-    if(!env.AI)throw error;
+  }
+  try{
+    if(Date.now()<catalogCooldownUntil||Date.now()<conversationCooldownUntil)throw Error("Gemini is in a quota cooldown");
+    return await runGemini(env,options,false);
+  }catch(error){
+    if(!env.AI||direct)throw error; // no duplicate attempt at a failed provider
     console.warn("Gemini conversation unavailable; using Workers AI");
-    const result = await env.AI.run(workersModel, options);
-    if (options.stream) {
-      if (typeof result?.getReader !== "function") throw new Error("Workers AI returned no response stream.");
-      return result;
-    }
-    const response = typeof result?.response === "string"
-      ? result.response
-      : result?.choices?.[0]?.message?.content;
-    if (typeof response !== "string" || !response.trim()) throw new Error("Workers AI returned no response.");
-    return { response, model: workersModel, grounding: null };
+    return runWorkersAI(env,workersModel,options);
   }
 }
 

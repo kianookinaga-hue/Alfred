@@ -92,3 +92,14 @@ test("actual local speech path removes written citations and markup before gener
  assert.deepEqual(calls.map(c=>c.text),["Right. Your appointment is at 3:30 PM."]);
  assert.match(original,/Sources: Calendar/);
 });
+test("a tiny partial segment is not prematurely flushed before the rest of the sentence arrives",async()=>{
+ const {c,scope,players}=await liveFunction(),input=new P.SpeechInput();
+ let generated=0;
+ scope.pocketEngine.generate=async(_text,onChunk)=>{generated++;c.currentTime+=.12;onChunk(chunk());return{ok:true,audioSeconds:.24,generatedMs:120};};
+ input.push("First.");
+ const done=scope.speakOriginal("First.",1,null,()=>{},input);
+ for(let i=0;i<20&&!input.waiter;i++)await Promise.resolve();
+ assert.equal(generated,1);assert.equal(c.nodes.length,0);assert.equal(players[0].pendingSamples,5760);
+ input.push("The rest.");input.seal();assert.equal(await done,true);
+ assert.equal(generated,2);assert.equal(c.nodes.length,2);assert.equal(players[0].underruns,0);
+});

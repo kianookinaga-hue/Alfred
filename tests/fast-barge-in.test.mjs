@@ -34,43 +34,26 @@ test("short noise still fails voiced minimum and ordinary within-sentence pause 
  let result=null;for(let i=0;i<9;i++)result=e.push(frame(0))||result;
  assert.equal(result.filter(x=>x[0]>.02).length,16);
 });
-function timers(){
- let next=0;const jobs=new Map();
- return {jobs,setTimer(fn,ms){assert.equal(ms,3000);jobs.set(++next,fn);return next;},clearTimer(id){jobs.delete(id);},expire(){for(const [id,fn] of [...jobs]){jobs.delete(id);fn();}}};
-}
-test("ducking is bounded, reversible and stale results cannot touch the newer player",()=>{
- const t=timers(),events=[];
- const a={setDucked:x=>events.push(["a",x])},b={setDucked:x=>events.push(["b",x])};let player=a;
- const d=context.createBargeDucking({getPlayer:()=>player,...t});
- const one=d.begin();assert.deepEqual(events,[["a",true]]);
- const renewed=d.begin();assert.equal(d.finish(one),false);assert.equal(t.jobs.size,1);
- player=b;const two=d.begin();assert.deepEqual(events,[["a",true],["a",true],["a",false],["b",true]]);
- assert.equal(d.finish(renewed),false);t.expire();assert.deepEqual(events.at(-1),["b",false]);assert.equal(d.finish(two),false);
- const three=d.begin();assert.equal(d.finish(three),true);assert.equal(t.jobs.size,0);
-});
-test("player gain drops promptly without stopping PCM and restores baseline on rejection",()=>{
- const nodes=[],targets=[];let gain;
- const c={currentTime:1,destination:{},createBuffer(_c,n,r){return {duration:n/r,getChannelData:()=>new Float32Array(n)};},createBufferSource(){const node={connect(){},disconnect(){},start(at){this.at=at},stop(){this.stopped=true}};nodes.push(node);return node;},createGain(){gain={gain:{value:0,cancelScheduledValues(){},setTargetAtTime(v,at,time){targets.push([v,at,time]);}},connect(){},disconnect(){}};return gain;},createDynamicsCompressor(){return {threshold:{},knee:{},ratio:{},attack:{},release:{},connect(){},disconnect(){}};}};
+test("steady playback never changes gain or pauses on acoustic activity",()=>{
+ const nodes=[];let gain;
+ const c={currentTime:1,destination:{},createBuffer(_c,n,r){return {duration:n/r,getChannelData:()=>new Float32Array(n)};},createBufferSource(){const node={connect(){},disconnect(){},start(at){this.at=at},stop(){this.stopped=true}};nodes.push(node);return node;},createGain(){gain={gain:{value:0},connect(){},disconnect(){}};return gain;},createDynamicsCompressor(){return {threshold:{},knee:{},ratio:{},attack:{},release:{},connect(){},disconnect(){}};}};
  const player=new P.StreamPlayer(c,{prebuffer:0});
  player.push(frame(.2));assert.equal(gain.gain.value,1.18);const before=player.next;
- player.setDucked(true);assert.deepEqual(targets,[[.16,1,.025]]);
- assert.equal(player.next,before);assert.equal(nodes[0].stopped,undefined);player.push(frame(.2));
- player.setDucked(false);assert.deepEqual(targets.at(-1),[1.18,1,.025]);assert.equal(nodes[1].stopped,undefined);
- player.cancel();assert.ok(nodes.every(x=>x.stopped));player.setDucked(true);assert.equal(targets.length,2);
+ assert.equal(player.setDucked,undefined);
+ player.push(frame(.2));assert.equal(gain.gain.value,1.18);
+ assert.equal(nodes[1].at,before);assert.ok(nodes.every(x=>!x.stopped));
+ player.cancel();assert.ok(nodes.every(x=>x.stopped));
 });
-test("actual microphone capture ducks before recognition, then restores on ignored speech without cancelling",async()=>{
+test("actual microphone capture never lowers volume or cancels another reply on acoustic activity",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const begin=html.indexOf("    function capture(frame) {"),end=html.indexOf("\n\n    let node;",begin);assert.ok(begin>=0&&end>begin);
- const events=[],t=timers(),player={setDucked:x=>events.push(["duck",x])};let release;
- const s=vm.createContext({active:true,id:1,session:1,speaking:true,processing:true,verifiedMode:false,detector:context.createUtteranceDetector(rate),performance:{now:()=>1000},fastSpeechQueue:{running:false},pocketPlayer:player,acousticDucking:true,duckAttempted:false,duckToken:null,bargeDucking:context.createBargeDucking({getPlayer:()=>player,...t}),conversationAttention:{aside:false},voiceFocusMode:false,initiative:{sound(){events.push(["initiative"])}},duplex:{submit(){events.push(["submit"]);return new Promise(r=>release=r);}}});
+ const events=[];const player={setDucked:()=>assert.fail("volume change")};
+ const s=vm.createContext({active:true,id:1,session:1,speaking:true,processing:true,verifiedMode:false,detector:context.createUtteranceDetector(rate),performance:{now:()=>1000},fastSpeechQueue:{running:false},pocketPlayer:player,initiative:{sound(){events.push("initiative")}},duplex:{submit(){events.push("submit");return Promise.resolve(false);}},cancelClone:()=>assert.fail("acoustic cancellation")});
  vm.runInContext(html.slice(begin,end),s);
- for(let i=0;i<3;i++)s.capture(frame(.04));
- assert.deepEqual(events,[["duck",true]]);
- for(let i=0;i<6;i++)s.capture(frame(0));
- assert.deepEqual(events,[["duck",true],["submit"]]);
- release(false);await new Promise(r=>setImmediate(r));assert.deepEqual(events,[["duck",true],["submit"],["duck",false]]);
- assert.equal(t.jobs.size,0);
- assert.match(html,/voice-capture\.js\?v=9/);assert.match(html,/pocket-voice-core\.js\?v=7/);
+ for(let i=0;i<3;i++)s.capture(frame(.04));assert.deepEqual(events,[]);
+ for(let i=0;i<6;i++)s.capture(frame(0));assert.deepEqual(events,["submit"]);
+ assert.doesNotMatch(html,/bargeDucking|setDucked|duckToken/);
+ assert.match(html,/voice-capture\.js\?v=10/);assert.match(html,/pocket-voice-core\.js\?v=8/);
  assert.match(html,/verify:frames=>verifiedMode\?ownerSpeakerRequest\("turn"/);
  assert.match(html,/route:\(text,metadata\)=>handleAlfredTranscript\(id,text,metadata.ownerVerified\)/);
 });
