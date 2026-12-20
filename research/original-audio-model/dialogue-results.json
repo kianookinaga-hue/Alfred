@@ -1,0 +1,42 @@
+{
+  "experiment": "artificial tone dialogue; no language or human voice",
+  "parameters": 4084,
+  "train_sequences": 2800,
+  "test_sequences": 700,
+  "frames_per_sequence": 48,
+  "steps": 900,
+  "training_seconds": 5.081,
+  "ordinary_neural_loss": {
+    "frame_accuracy": 0.9895,
+    "response_class_accuracy": 0.9868,
+    "false_speech_on_target_silence": 0.0098,
+    "interruptions": 1182,
+    "yield_on_interruption": 0.8553,
+    "exact_response_onset": 0.9814
+  },
+  "interrupt_loss_weight": 10.0,
+  "untrained": {
+    "frame_accuracy": 0.1442,
+    "response_class_accuracy": 0.3184,
+    "false_speech_on_target_silence": 0.8991,
+    "interruptions": 1182,
+    "yield_on_interruption": 0.0,
+    "exact_response_onset": 0.3161
+  },
+  "naive_immediate_endpointer": {
+    "frame_accuracy": 0.6637,
+    "response_class_accuracy": 0.5409,
+    "false_speech_on_target_silence": 0.3058,
+    "interruptions": 1182,
+    "yield_on_interruption": 1.0,
+    "exact_response_onset": 1.0
+  },
+  "trained": {
+    "frame_accuracy": 0.9955,
+    "response_class_accuracy": 0.9877,
+    "false_speech_on_target_silence": 0.0026,
+    "interruptions": 1182,
+    "yield_on_interruption": 0.9797,
+    "exact_response_onset": 0.9839
+  }
+}
