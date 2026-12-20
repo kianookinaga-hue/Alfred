@@ -670,7 +670,8 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=5"></script>
+<script src="spoken-text.js?v=1"></script>
+<script src="speech-queue.js?v=6"></script>
 <script src="pocket-voice-core.js?v=6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
@@ -969,7 +970,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
      const maxLength=dedicated?600:4000;
      let segment=input?await input.next():text;
      while(segment&&epoch===cloneEpoch&&!input?.cancelled){
-      let rest=String(segment).trim();
+      let rest=AlfredSpokenText(String(segment));
       while(rest&&epoch===cloneEpoch&&!input?.cancelled){
        let length=Math.min(maxLength,rest.length);
        if(rest.length>length){

@@ -95,6 +95,10 @@ globalThis.AlfredEarlySpeech = class {
       const end=boundary.index+1;
       if(end<10||end>220)continue;
       const first=text.slice(0,end).trim();
+      // Rich text may contain an incomplete label, link, code fence or
+      // emphasis marker. Keep ordinary sentences fast; wait for the final
+      // response if the initial text isn't plain spoken prose.
+      if(/^(?:#{1,6}\s|[-*+]\s|>)/.test(first)||/[\[\]`]|\*\*|__/.test(first))return;
       if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
       this.first=first;
       this.pending.push(Promise.resolve(this.enqueue(first,"")));
@@ -113,3 +117,4 @@ globalThis.AlfredEarlySpeech = class {
     return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
   }
 };
+

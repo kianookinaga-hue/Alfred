@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import vm from "node:vm";
 import "../pocket-voice-core.js";
 import "../speech-queue.js";
+import "../spoken-text.js";
 const P=globalThis.AlfredPocketVoice;
 function context() {
   const nodes=[];
@@ -55,7 +56,7 @@ async function liveFunction(){
  const c=context(),calls=[],players=[];
  const fakeEngine={async generate(text,onChunk){calls.push({text,at:c.currentTime,scheduled:c.nodes.length});for(let i=0;i<4;i++){c.currentTime+=.12;onChunk(chunk());}return{ok:true,audioSeconds:.96,generatedMs:480};}};
  class TestPlayer extends P.StreamPlayer{constructor(...args){super(...args);players.push(this)}async drain(){this.flush();this.drained=true;return true;}}
- const scope={AlfredPocketVoice:{...P,StreamPlayer:TestPlayer,approved:()=>null},cloneContext:c,cloneEpoch:1,pocketEngine:fakeEngine,pocketPlayer:null,pocketUtterances:[],pocketInputs:new Set(),speechQueue:Promise.resolve(),speaking:false,voiceStatus:{},performance:{now:()=>c.currentTime*1000},unlockCloneAudio:()=>{},warmOriginalVoice:async()=>({label:"Original"}),holding:false,localStorage:{getItem:()=>null}};
+ const scope={AlfredSpokenText:globalThis.AlfredSpokenText,AlfredPocketVoice:{...P,StreamPlayer:TestPlayer,approved:()=>null},cloneContext:c,cloneEpoch:1,pocketEngine:fakeEngine,pocketPlayer:null,pocketUtterances:[],pocketInputs:new Set(),speechQueue:Promise.resolve(),speaking:false,voiceStatus:{},performance:{now:()=>c.currentTime*1000},unlockCloneAudio:()=>{},warmOriginalVoice:async()=>({label:"Original"}),holding:false,localStorage:{getItem:()=>null}};
  vm.createContext(scope);vm.runInContext(html.slice(html.indexOf("function speakOriginal("),html.indexOf("let greetingStarted=")),scope);
  return {c,calls,players,scope,html};
 }
@@ -83,4 +84,11 @@ test("actual app function stops when a waiting input is cancelled",async()=>{
  input.cancel();
  assert.equal(await done,false);assert.equal(calls.length,1);assert.equal(players[0].cancelled,true);
  assert.equal(input.push("Stale"),false);
+});
+test("actual local speech path removes written citations and markup before generating; no extra voice request",async()=>{
+ const {calls,scope}=await liveFunction();
+ const original="**Right.** Your appointment is at 3:30 PM [1].\nSources: Calendar";
+ assert.equal(await scope.speakOriginal(original,1),true);
+ assert.deepEqual(calls.map(c=>c.text),["Right. Your appointment is at 3:30 PM."]);
+ assert.match(original,/Sources: Calendar/);
 });
