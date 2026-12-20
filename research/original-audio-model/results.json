@@ -1,0 +1,82 @@
+{
+  "experiment": "original synthetic PCM neural codec; not a human speech model",
+  "sample_rate": 24000,
+  "frame_samples": 480,
+  "bits_per_frame": 64,
+  "bitrate_bps": 3200,
+  "parameters": 95920,
+  "steps": 1600,
+  "train_frames": 6000,
+  "heldout_frames": 1200,
+  "train_seed": 120,
+  "test_seed": 320,
+  "initial_seed": 20261220,
+  "separate_procedural_profiles": true,
+  "untrained": {
+    "mse": 0.02837911,
+    "snr_db": -0.734,
+    "band_energy_error_db": 12.474,
+    "silence_rms": 0.0
+  },
+  "fixed_dct": {
+    "mse": 0.01416792,
+    "snr_db": 2.283,
+    "band_energy_error_db": 43.833,
+    "silence_rms": 0.0
+  },
+  "learned_with_biases": {
+    "mse": 0.01421902,
+    "snr_db": 2.268,
+    "band_energy_error_db": 13.968,
+    "silence_rms": 0.012296
+  },
+  "trained": {
+    "mse": 0.01418095,
+    "snr_db": 2.279,
+    "band_energy_error_db": 16.063,
+    "silence_rms": 0.0
+  },
+  "training_seconds": 4.457,
+  "host_encode_decode_ms": {
+    "p50": 0.0323,
+    "p95": 0.4052
+  },
+  "losses": [
+    {
+      "step": 1,
+      "batch_mse": 0.02313901
+    },
+    {
+      "step": 200,
+      "batch_mse": 0.01344894
+    },
+    {
+      "step": 400,
+      "batch_mse": 0.0129499
+    },
+    {
+      "step": 600,
+      "batch_mse": 0.01049813
+    },
+    {
+      "step": 800,
+      "batch_mse": 0.01029494
+    },
+    {
+      "step": 1000,
+      "batch_mse": 0.00997868
+    },
+    {
+      "step": 1200,
+      "batch_mse": 0.01056162
+    },
+    {
+      "step": 1400,
+      "batch_mse": 0.01117017
+    },
+    {
+      "step": 1600,
+      "batch_mse": 0.01166759
+    }
+  ]
+}
