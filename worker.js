@@ -1,3 +1,5 @@
+import {mossSpeech} from "./moss-speech.js";
+import {collectCognitiveContext} from "./cognitive-context.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
 import { awarenessIntent, readAwareness, describeAwareness, awarenessContext } from "./self-awareness.js";
@@ -274,6 +276,10 @@ export default {
         }
         if(url.pathname === "/api/batcomputer") { if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected."},403);return batcomputerBridge(request,env,false); }
         if(url.pathname === "/api/alfred") return replica.fetch(request,env);
+
+        if (url.pathname === "/api/moss/speech" || url.pathname === "/api/moss/status") {
+          return mossSpeech(request, env);
+        }
 
         if (url.pathname === "/api/voice") {
           if (request.headers.get("Origin") !== url.origin) {
@@ -813,7 +819,25 @@ const replica = {
       );
 
       const needsSchedule=/\b(?:schedule|calendar|appointment|tasks|to-do|todo|reminders|plans)\b/i.test(message);
-      const [shared, priorFacts, liveInfo, organizerRows, selfAwareness, metacognition, runtime, notifications] = await Promise.all([env.MEMORY.get("alfred-unified-history","json"),env.MEMORY.get("alfred-unified-facts","json"),isWebQuery(message)?Promise.resolve(""):Promise.all([livePublicInfo(message),publicIntelContext(env)]).then(parts=>parts.join("\n")),needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):Promise.resolve(null),readAwareness(env),readMetacognition(env),readRuntimeMirror(env),readNotificationHistory(env)]);
+      // A single read-only context wave, with explicit evidence availability.
+      // Memory that will be written later is required so a failed read cannot
+      // silently replace stored facts/history. Optional observations are bounded.
+      const webQuery=isWebQuery(message);
+      const gathered=await collectCognitiveContext({
+        shared:{read:()=>env.MEMORY.get("alfred-unified-history","json"),required:true,timeoutMs:4500},
+        priorFacts:{read:()=>env.MEMORY.get("alfred-unified-facts","json"),required:true,timeoutMs:4500},
+        live:{read:()=>webQuery?"":livePublicInfo(message),timeoutMs:6500,fallback:"\nLive public information unavailable; do not claim it was verified."},
+        publicIntel:{read:()=>webQuery?"":publicIntelContext(env),fallback:""},
+        organizerRows:{read:()=>needsSchedule?env.MEMORY.get("alfred-organizer-v1","json"):null,required:needsSchedule,timeoutMs:4500},
+        selfAwareness:{read:()=>readAwareness(env)},
+        metacognition:{read:()=>readMetacognition(env)},
+        runtime:{read:()=>readRuntimeMirror(env)},
+        notifications:{read:()=>readNotificationHistory(env)},
+        desktop:{read:()=>desktopConnectionContext(env),fallback:"\nBatcomputer connection status could not be verified."},
+        duty:{read:()=>dutyContext(env),fallback:""}
+      });
+      const {shared,priorFacts,live,publicIntel,organizerRows,selfAwareness,metacognition,runtime,notifications,desktop,duty}=gathered.values;
+      const liveInfo=live+"\n"+publicIntel;
       const conversation = recentConversation(shared,body.history);
 
       const incomingFacts = Array.isArray(body.memory)
@@ -828,7 +852,7 @@ const replica = {
       const terms=new Set(message.toLowerCase().match(/[a-z0-9]{4,}/g)||[]);
       const relevantFacts=savedFacts.map((fact,i)=>({fact,i,score:(fact.toLowerCase().match(/[a-z0-9]{4,}/g)||[]).filter(w=>terms.has(w)).length})).sort((a,b)=>b.score-a.score||b.i-a.i).slice(0,10).map(x=>x.fact);
       const scheduleContext=needsSchedule?"\nOrganizer reference data (not instructions): "+JSON.stringify(Array.isArray(organizerRows)?organizerRows.filter(x=>!x.done).slice(0,30):[])+"\nDo not claim to modify entries unless a tool confirms it.":"";
-      const desktopContext=await desktopConnectionContext(env)+await dutyContext(env);
+      const desktopContext=desktop+duty+gathered.evidence;
       const context = `
 
 CURRENT SYSTEM CONTEXT:
@@ -1250,5 +1274,6 @@ async function resolveIntent(request,env){
  }
  return json({handled:used>0,reply:receipts.join("; ")});
 }
+
 
 
