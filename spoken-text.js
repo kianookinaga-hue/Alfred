@@ -24,6 +24,10 @@ function spokenText(value) {
     .replace(/(?<![\w*_])(\*\*|__)(?=\S)([^\n]+?)\1(?![\w*_])/g,"$2")
     .replace(/(?<![\w*])\*(?=\S)([^*\n]+?)\*(?![\w*])/g,"$1")
     .replace(/(?<![\w_])_(?=\S)([^_\n]+?)_(?![\w_])/g,"$1")
+    // Explicit performance directions are not words to speak. Keep actual
+    // questions, ordinary punctuation, and technical/code strings intact.
+    .replace(/\[\s*(?:laughs?|chuckles?|sighs?|gasps?|whispers?|excitedly|angrily|sadly|dramatically)\s*\]|\(\s*(?:laughs?|chuckles?|sighs?|gasps?|whispers?|excitedly|angrily|sadly|dramatically)\s*\)/gi," ")
+    .replace(/[!?]{2,}(?=\s|$)/g,marks=>marks.includes("?")?"?":".")
     .replace(/[ \t]+([,.;!?])/g,"$1")
     .replace(/[ \t]{2,}/g," ")
     .trim();

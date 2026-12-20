@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 56;
+const BUILD = 57;
 const VOICE_CONDITIONING_DB = "alfred-voice-conditioning-v1";
 const MODEL_CACHE_VERSION = "alfred-models-english-v49";
 
@@ -40,6 +40,21 @@ const MODEL_STEMS = {
 const MAX_FRAMES = 500;
 const CHUNK_GAP_SEC = 0.25;
 const LSD_STEPS = 1;
+// Moderate latent sampling for the owner's original custom voice. Preserve
+// other voices, number of flow steps, conditioning, model and playback rate.
+const CUSTOM_VOICE_TEMPERATURE = 0.50;
+const OTHER_VOICE_TEMPERATURE = 0.70;
+
+function sampleVoiceLatent(latent, voiceName, random = Math.random) {
+    const std = Math.sqrt(voiceName === "custom" ? CUSTOM_VOICE_TEMPERATURE : OTHER_VOICE_TEMPERATURE);
+    for (let i = 0; i < latent.length; i++) {
+        let u = 0, v = 0;
+        while (u === 0) u = random();
+        while (v === 0) v = random();
+        latent[i] = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v) * std;
+    }
+    return latent;
+}
 
 let runtime = null;
 let runtimeReady = false;
@@ -1809,20 +1824,7 @@ async function runGenerationPipeline(
                 currentLatentDim
             );
 
-            const std = Math.sqrt(0.7);
-
-            for (let i = 0; i < latent.length; i++) {
-                let u = 0;
-                let v = 0;
-
-                while (u === 0) u = Math.random();
-                while (v === 0) v = Math.random();
-
-                latent[i] =
-                    Math.sqrt(-2 * Math.log(u)) *
-                    Math.cos(2 * Math.PI * v) *
-                    std;
-            }
+            sampleVoiceLatent(latent, voiceName);
 
             const dt = 1 / LSD_STEPS;
 

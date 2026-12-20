@@ -44,7 +44,7 @@ test("streaming ordinary speech remains fast; rich text waits for final complete
 });
 test("actual app supplies cleaned text to original speech without changing its memory or provider",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
- assert.match(html,/<script src="spoken-text.js\?v=1"><\/script>/);
+ assert.match(html,/<script src="spoken-text.js\?v=2"><\/script>/);
  assert.match(html,/let rest=AlfredSpokenText\(String\(segment\)\)/);
  assert.match(html,/await pocketEngine.generate\(line,onChunk\)/);
  assert.match(html,/const reply = await \(direct \|\| brain.respond\(heard,true,controller.signal,full=>early.update\(full\)\)\)/);
