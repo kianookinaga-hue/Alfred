@@ -31,10 +31,12 @@ test("offline waveform test lab runs eight scenarios through the actual bundled 
   vm.createContext(context);vm.runInContext(script,context,{timeout:10000});
   for(const s of ["clean","weak","floor","offband","noise","noisy","recovery","quiet"]){
    elements.scenario.value=s;elements.scenario.listeners.change();elements.run.listeners.click();
-   assert.match(elements.summary.textContent,/^New gate: /,s);
-   assert.equal(elements.timeline.children.length,4,s);
+   assert.match(elements.summary.textContent,/^Response guard: /,s);
+   assert.equal(elements.timeline.children.length,5,s);
    assert.equal(elements.timeline.children[0].children[1].children.length,48,s);
    assert.equal(elements.listen.disabled,false,s);
+   if(s==="clean")assert.match(elements.summary.textContent,/5\/5 intended reply frames, 0 incorrect emitted frames \(previous: 13\)/);
+   if(s==="quiet")assert.match(elements.summary.textContent,/0\/0 intended reply frames, 0 incorrect emitted frames/);
   }
   elements.scenario.value="recovery";elements.run.listeners.click();
   await elements.listen.listeners.click();await elements.reply.listeners.click();

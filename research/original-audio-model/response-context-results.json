@@ -1,0 +1,1521 @@
+{
+  "experiment": "synthetic response eligibility, not natural speech",
+  "quiet_window": [
+    4,
+    8
+  ],
+  "seeds": {
+    "familiar": [
+      15201,
+      15211,
+      15221
+    ],
+    "unknown": {
+      "remote_tones": 15301,
+      "balanced_overlap": 15401,
+      "broadband_noise": 15501,
+      "nearby_offband": 15601,
+      "weak_overlap": 15701,
+      "near_floor_overlap": 15801
+    },
+    "recovery": {
+      "remote_tones": 16301,
+      "balanced_overlap": 16401,
+      "broadband_noise": 16501,
+      "nearby_offband": 16601,
+      "weak_overlap": 16701,
+      "near_floor_overlap": 16801
+    }
+  },
+  "checkpoint_sha256": {
+    "synthetic-weights.json": "82aa38b2824458228ec2ebe7ba0dd8439cb114c2fa60725796e5a1a9a1cc5cd3",
+    "dialogue-synthetic-weights.json": "5d19799c93d3f58c3d1cb4fc35613cc3d592066e50b959ca5e8f1432d7ffb88a"
+  },
+  "familiar": {
+    "clean": {
+      "raw": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5445,
+        "wrong_emissions": 94,
+        "emitted_frames": 5539,
+        "withheld_frames": 126,
+        "frame_accuracy": 0.991875,
+        "correct_response_coverage": 0.9700694815606627,
+        "wrong_emission_rate": 0.0169705723054703,
+        "false_speech_frames": 66,
+        "false_speech_rate": 0.0028464225643679646,
+        "interruptions": 1011,
+        "yield_rate": 0.9910979228486647,
+        "exact_onset_rate": 0.9604790419161676
+      },
+      "raw_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 4946,
+        "wrong_emissions": 53,
+        "emitted_frames": 4999,
+        "withheld_frames": 378,
+        "frame_accuracy": 0.9768402777777778,
+        "correct_response_coverage": 0.881168715481917,
+        "wrong_emission_rate": 0.010602120424084817,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8550898203592814
+      },
+      "raw_context_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5448,
+        "wrong_emissions": 22,
+        "emitted_frames": 5470,
+        "withheld_frames": 195,
+        "frame_accuracy": 0.9942708333333333,
+        "correct_response_coverage": 0.9706039551042224,
+        "wrong_emission_rate": 0.0040219378427787935,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9604790419161676
+      },
+      "token": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5445,
+        "wrong_emissions": 94,
+        "emitted_frames": 5539,
+        "withheld_frames": 126,
+        "frame_accuracy": 0.991875,
+        "correct_response_coverage": 0.9700694815606627,
+        "wrong_emission_rate": 0.0169705723054703,
+        "false_speech_frames": 66,
+        "false_speech_rate": 0.0028464225643679646,
+        "interruptions": 1011,
+        "yield_rate": 0.9910979228486647,
+        "exact_onset_rate": 0.9604790419161676
+      },
+      "token_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 4946,
+        "wrong_emissions": 53,
+        "emitted_frames": 4999,
+        "withheld_frames": 378,
+        "frame_accuracy": 0.9768402777777778,
+        "correct_response_coverage": 0.881168715481917,
+        "wrong_emission_rate": 0.010602120424084817,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8550898203592814
+      },
+      "token_context_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5448,
+        "wrong_emissions": 22,
+        "emitted_frames": 5470,
+        "withheld_frames": 195,
+        "frame_accuracy": 0.9942708333333333,
+        "correct_response_coverage": 0.9706039551042224,
+        "wrong_emission_rate": 0.0040219378427787935,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9604790419161676
+      },
+      "waveform": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5417,
+        "wrong_emissions": 94,
+        "emitted_frames": 5511,
+        "withheld_frames": 131,
+        "frame_accuracy": 0.9909027777777778,
+        "correct_response_coverage": 0.9650810618207732,
+        "wrong_emission_rate": 0.017056795499909273,
+        "false_speech_frames": 66,
+        "false_speech_rate": 0.0028464225643679646,
+        "interruptions": 1011,
+        "yield_rate": 0.9920870425321464,
+        "exact_onset_rate": 0.9550898203592815
+      },
+      "waveform_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 4918,
+        "wrong_emissions": 53,
+        "emitted_frames": 4971,
+        "withheld_frames": 378,
+        "frame_accuracy": 0.9758680555555556,
+        "correct_response_coverage": 0.8761802957420274,
+        "wrong_emission_rate": 0.010661838664252665,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8497005988023952
+      },
+      "waveform_context_guard": {
+        "frames": 28800,
+        "response_frames": 5613,
+        "correct_response_frames": 5420,
+        "wrong_emissions": 22,
+        "emitted_frames": 5442,
+        "withheld_frames": 200,
+        "frame_accuracy": 0.9932986111111111,
+        "correct_response_coverage": 0.9656155353643328,
+        "wrong_emission_rate": 0.00404263138552003,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1011,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9550898203592815
+      }
+    },
+    "noise_015": {
+      "raw": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5504,
+        "wrong_emissions": 102,
+        "emitted_frames": 5606,
+        "withheld_frames": 142,
+        "frame_accuracy": 0.9922569444444445,
+        "correct_response_coverage": 0.9714084009883516,
+        "wrong_emission_rate": 0.018194791295041028,
+        "false_speech_frames": 61,
+        "false_speech_rate": 0.002636811619261693,
+        "interruptions": 1020,
+        "yield_rate": 0.9911764705882353,
+        "exact_onset_rate": 0.9612220916568742
+      },
+      "raw_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5058,
+        "wrong_emissions": 36,
+        "emitted_frames": 5094,
+        "withheld_frames": 380,
+        "frame_accuracy": 0.9788888888888889,
+        "correct_response_coverage": 0.8926932580303565,
+        "wrong_emission_rate": 0.007067137809187279,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8654524089306698
+      },
+      "raw_context_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5508,
+        "wrong_emissions": 38,
+        "emitted_frames": 5546,
+        "withheld_frames": 197,
+        "frame_accuracy": 0.9945138888888889,
+        "correct_response_coverage": 0.9721143663960466,
+        "wrong_emission_rate": 0.006851785070320952,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9623971797884842
+      },
+      "token": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5488,
+        "wrong_emissions": 103,
+        "emitted_frames": 5591,
+        "withheld_frames": 144,
+        "frame_accuracy": 0.9916666666666667,
+        "correct_response_coverage": 0.9685845393575715,
+        "wrong_emission_rate": 0.018422464675371134,
+        "false_speech_frames": 62,
+        "false_speech_rate": 0.0026800380392495893,
+        "interruptions": 1020,
+        "yield_rate": 0.9911764705882353,
+        "exact_onset_rate": 0.9582843713278496
+      },
+      "token_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5040,
+        "wrong_emissions": 36,
+        "emitted_frames": 5076,
+        "withheld_frames": 381,
+        "frame_accuracy": 0.9782638888888889,
+        "correct_response_coverage": 0.8895164136957289,
+        "wrong_emission_rate": 0.0070921985815602835,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8625146886016452
+      },
+      "token_context_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 5492,
+        "wrong_emissions": 38,
+        "emitted_frames": 5530,
+        "withheld_frames": 200,
+        "frame_accuracy": 0.9939583333333334,
+        "correct_response_coverage": 0.9692905047652665,
+        "wrong_emission_rate": 0.006871609403254973,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9594594594594594
+      },
+      "waveform": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 0,
+        "wrong_emissions": 251,
+        "emitted_frames": 251,
+        "withheld_frames": 917,
+        "frame_accuracy": 0.7945486111111111,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 1.0,
+        "false_speech_frames": 251,
+        "false_speech_rate": 0.010849831416962047,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      },
+      "waveform_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 0,
+        "wrong_emissions": 0,
+        "emitted_frames": 0,
+        "withheld_frames": 243,
+        "frame_accuracy": 0.8032638888888889,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 0.0,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      },
+      "waveform_context_guard": {
+        "frames": 28800,
+        "response_frames": 5666,
+        "correct_response_frames": 0,
+        "wrong_emissions": 0,
+        "emitted_frames": 0,
+        "withheld_frames": 1174,
+        "frame_accuracy": 0.8032638888888889,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 0.0,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1020,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      }
+    },
+    "noise_030": {
+      "raw": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 5502,
+        "wrong_emissions": 112,
+        "emitted_frames": 5614,
+        "withheld_frames": 162,
+        "frame_accuracy": 0.9897222222222222,
+        "correct_response_coverage": 0.959874389392882,
+        "wrong_emission_rate": 0.0199501246882793,
+        "false_speech_frames": 66,
+        "false_speech_rate": 0.002861106294433848,
+        "interruptions": 1015,
+        "yield_rate": 0.9911330049261083,
+        "exact_onset_rate": 0.9422169811320755
+      },
+      "raw_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 4989,
+        "wrong_emissions": 72,
+        "emitted_frames": 5061,
+        "withheld_frames": 424,
+        "frame_accuracy": 0.9742013888888889,
+        "correct_response_coverage": 0.8703768318213538,
+        "wrong_emission_rate": 0.014226437462951986,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8384433962264151
+      },
+      "raw_context_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 5520,
+        "wrong_emissions": 39,
+        "emitted_frames": 5559,
+        "withheld_frames": 215,
+        "frame_accuracy": 0.9926388888888888,
+        "correct_response_coverage": 0.9630146545708305,
+        "wrong_emission_rate": 0.007015650296815974,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9457547169811321
+      },
+      "token": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 5435,
+        "wrong_emissions": 117,
+        "emitted_frames": 5552,
+        "withheld_frames": 170,
+        "frame_accuracy": 0.9872222222222222,
+        "correct_response_coverage": 0.948185624563852,
+        "wrong_emission_rate": 0.021073487031700287,
+        "false_speech_frames": 71,
+        "false_speech_rate": 0.003077856771284897,
+        "interruptions": 1015,
+        "yield_rate": 0.9911330049261083,
+        "exact_onset_rate": 0.9292452830188679
+      },
+      "token_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 4918,
+        "wrong_emissions": 72,
+        "emitted_frames": 4990,
+        "withheld_frames": 426,
+        "frame_accuracy": 0.9717361111111111,
+        "correct_response_coverage": 0.8579902302861131,
+        "wrong_emission_rate": 0.014428857715430862,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.8237028301886793
+      },
+      "token_context_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 5453,
+        "wrong_emissions": 39,
+        "emitted_frames": 5492,
+        "withheld_frames": 227,
+        "frame_accuracy": 0.9903125,
+        "correct_response_coverage": 0.9513258897418004,
+        "wrong_emission_rate": 0.007101238164603059,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.9327830188679245
+      },
+      "waveform": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 0,
+        "wrong_emissions": 238,
+        "emitted_frames": 238,
+        "withheld_frames": 860,
+        "frame_accuracy": 0.7927083333333333,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 1.0,
+        "false_speech_frames": 238,
+        "false_speech_rate": 0.010317322698109936,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      },
+      "waveform_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 0,
+        "wrong_emissions": 0,
+        "emitted_frames": 0,
+        "withheld_frames": 176,
+        "frame_accuracy": 0.8009722222222222,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 0.0,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      },
+      "waveform_context_guard": {
+        "frames": 28800,
+        "response_frames": 5732,
+        "correct_response_frames": 0,
+        "wrong_emissions": 0,
+        "emitted_frames": 0,
+        "withheld_frames": 1093,
+        "frame_accuracy": 0.8009722222222222,
+        "correct_response_coverage": 0.0,
+        "wrong_emission_rate": 0.0,
+        "false_speech_frames": 0,
+        "false_speech_rate": 0.0,
+        "interruptions": 1015,
+        "yield_rate": 1.0,
+        "exact_onset_rate": 0.0
+      }
+    }
+  },
+  "unknown": {
+    "remote_tones": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.17180555555555554,
+        "withheld_frames": 478
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 292,
+        "unsolicited_frame_rate": 0.13291666666666666,
+        "withheld_frames": 782
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 293,
+        "unsolicited_frame_rate": 0.14694444444444443,
+        "withheld_frames": 796
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 113,
+        "unsolicited_frame_rate": 0.010347222222222223,
+        "withheld_frames": 740
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 2,
+        "unsolicited_frame_rate": 0.0005555555555555556,
+        "withheld_frames": 454
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 5,
+        "unsolicited_frame_rate": 0.0009722222222222222,
+        "withheld_frames": 899
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 110,
+        "unsolicited_frame_rate": 0.009166666666666667,
+        "withheld_frames": 738
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 450
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 897
+      }
+    },
+    "balanced_overlap": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1825,
+        "withheld_frames": 207
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 297,
+        "unsolicited_frame_rate": 0.16416666666666666,
+        "withheld_frames": 322
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.17756944444444445,
+        "withheld_frames": 281
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 123,
+        "unsolicited_frame_rate": 0.014930555555555556,
+        "withheld_frames": 382
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 17,
+        "unsolicited_frame_rate": 0.004166666666666667,
+        "withheld_frames": 48
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 26,
+        "unsolicited_frame_rate": 0.006458333333333333,
+        "withheld_frames": 504
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 104,
+        "unsolicited_frame_rate": 0.008402777777777778,
+        "withheld_frames": 378
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 24
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 500
+      }
+    },
+    "broadband_noise": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.3059722222222222,
+        "withheld_frames": 766
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 296,
+        "unsolicited_frame_rate": 0.14819444444444443,
+        "withheld_frames": 2434
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 298,
+        "unsolicited_frame_rate": 0.17243055555555556,
+        "withheld_frames": 2729
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 93,
+        "unsolicited_frame_rate": 0.009930555555555555,
+        "withheld_frames": 511
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 5
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 2,
+        "unsolicited_frame_rate": 0.0004861111111111111,
+        "withheld_frames": 732
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 91,
+        "unsolicited_frame_rate": 0.0077083333333333335,
+        "withheld_frames": 499
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 696
+      }
+    },
+    "nearby_offband": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 297,
+        "unsolicited_frame_rate": 0.1597222222222222,
+        "withheld_frames": 497
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 293,
+        "unsolicited_frame_rate": 0.135,
+        "withheld_frames": 658
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 296,
+        "unsolicited_frame_rate": 0.1465972222222222,
+        "withheld_frames": 669
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 177,
+        "unsolicited_frame_rate": 0.041041666666666664,
+        "withheld_frames": 488
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 89,
+        "unsolicited_frame_rate": 0.022083333333333333,
+        "withheld_frames": 518
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 113,
+        "unsolicited_frame_rate": 0.031875,
+        "withheld_frames": 795
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 110,
+        "unsolicited_frame_rate": 0.008541666666666666,
+        "withheld_frames": 539
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 436
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 856
+      }
+    },
+    "weak_overlap": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.19243055555555555,
+        "withheld_frames": 75
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.17569444444444443,
+        "withheld_frames": 194
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1904861111111111,
+        "withheld_frames": 106
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 289,
+        "unsolicited_frame_rate": 0.1438888888888889,
+        "withheld_frames": 165
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 279,
+        "unsolicited_frame_rate": 0.124375,
+        "withheld_frames": 200
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 285,
+        "unsolicited_frame_rate": 0.14097222222222222,
+        "withheld_frames": 212
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 102,
+        "unsolicited_frame_rate": 0.008055555555555555,
+        "withheld_frames": 414
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 87
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 0,
+        "unsolicited_frame_rate": 0.0,
+        "withheld_frames": 531
+      }
+    },
+    "near_floor_overlap": {
+      "raw": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1922222222222222,
+        "withheld_frames": 56
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.16951388888888888,
+        "withheld_frames": 217
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1897222222222222,
+        "withheld_frames": 95
+      },
+      "token": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1922222222222222,
+        "withheld_frames": 56
+      },
+      "token_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 299,
+        "unsolicited_frame_rate": 0.16951388888888888,
+        "withheld_frames": 217
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 300,
+        "unsolicited_frame_rate": 0.1897222222222222,
+        "withheld_frames": 95
+      },
+      "waveform": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 181,
+        "unsolicited_frame_rate": 0.03833333333333333,
+        "withheld_frames": 398
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 76,
+        "unsolicited_frame_rate": 0.017986111111111112,
+        "withheld_frames": 173
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "frames": 14400,
+        "sequences_with_unsolicited_output": 111,
+        "unsolicited_frame_rate": 0.03,
+        "withheld_frames": 532
+      }
+    }
+  },
+  "recovery": {
+    "remote_tones": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 284,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 16,
+        "correct_reply_frames": 1494,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 282,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 18,
+        "correct_reply_frames": 1494,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 282,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 18,
+        "correct_reply_frames": 1494,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 1,
+        "recovered_in_target_window": 296,
+        "clean_recovery": 295,
+        "correct_reply_frames": 1473,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 295,
+        "clean_recovery": 295,
+        "correct_reply_frames": 1470,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 296,
+        "clean_recovery": 296,
+        "correct_reply_frames": 1474,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 1,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 299,
+        "correct_reply_frames": 1493,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 299,
+        "correct_reply_frames": 1490,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1494,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    },
+    "balanced_overlap": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 296,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 4,
+        "correct_reply_frames": 1493,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 296,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 4,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 296,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 4,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 2,
+        "recovered_in_target_window": 295,
+        "clean_recovery": 293,
+        "correct_reply_frames": 1469,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 1,
+        "recovered_in_target_window": 296,
+        "clean_recovery": 295,
+        "correct_reply_frames": 1473,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 1,
+        "recovered_in_target_window": 295,
+        "clean_recovery": 294,
+        "correct_reply_frames": 1470,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 1,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 298,
+        "correct_reply_frames": 1489,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1493,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 299,
+        "correct_reply_frames": 1490,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    },
+    "broadband_noise": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1499,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1499,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 297,
+        "clean_recovery": 297,
+        "correct_reply_frames": 1483,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 297,
+        "clean_recovery": 297,
+        "correct_reply_frames": 1483,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 297,
+        "clean_recovery": 297,
+        "correct_reply_frames": 1483,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1497,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    },
+    "nearby_offband": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 272,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 28,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 258,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 42,
+        "correct_reply_frames": 1491,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 271,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 29,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 39,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 261,
+        "correct_reply_frames": 1492,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 39,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 260,
+        "correct_reply_frames": 1486,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 39,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 261,
+        "correct_reply_frames": 1492,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 298,
+        "clean_recovery": 298,
+        "correct_reply_frames": 1482,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 297,
+        "clean_recovery": 297,
+        "correct_reply_frames": 1476,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 298,
+        "clean_recovery": 298,
+        "correct_reply_frames": 1482,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    },
+    "weak_overlap": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 299,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 1,
+        "correct_reply_frames": 1500,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 298,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 2,
+        "correct_reply_frames": 1500,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 299,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 1,
+        "correct_reply_frames": 1500,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 201,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 98,
+        "correct_reply_frames": 1491,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 201,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 98,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 201,
+        "recovered_in_target_window": 299,
+        "clean_recovery": 98,
+        "correct_reply_frames": 1491,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 0,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 300,
+        "correct_reply_frames": 1495,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    },
+    "near_floor_overlap": {
+      "raw": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1496,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "raw_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1496,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "token_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 300,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 0,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform": {
+        "sequences": 300,
+        "premature_sequences": 11,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 289,
+        "correct_reply_frames": 1496,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_guard": {
+        "sequences": 300,
+        "premature_sequences": 9,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 291,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      },
+      "waveform_context_guard": {
+        "sequences": 300,
+        "premature_sequences": 9,
+        "recovered_in_target_window": 300,
+        "clean_recovery": 291,
+        "correct_reply_frames": 1498,
+        "target_reply_frames": 1500,
+        "median_delay_ms": 0.0,
+        "p95_delay_ms": 0.0
+      }
+    }
+  },
+  "idle": {
+    "48": {
+      "raw": 640,
+      "raw_guard": 0,
+      "raw_context_guard": 0,
+      "token": 640,
+      "token_guard": 0,
+      "token_context_guard": 0,
+      "waveform": 640,
+      "waveform_guard": 0,
+      "waveform_context_guard": 0
+    },
+    "512": {
+      "raw": 252,
+      "raw_guard": 0,
+      "raw_context_guard": 0,
+      "token": 252,
+      "token_guard": 0,
+      "token_context_guard": 0,
+      "waveform": 252,
+      "waveform_guard": 0,
+      "waveform_context_guard": 0
+    }
+  },
+  "criteria": {
+    "raw_context_guard": {
+      "silence_pass": true,
+      "clean_retention": 1.0005509641873278,
+      "clean_retention_pass": true,
+      "unknown_pass": {
+        "remote_tones": false,
+        "balanced_overlap": false,
+        "broadband_noise": false,
+        "nearby_offband": false,
+        "weak_overlap": false,
+        "near_floor_overlap": false
+      },
+      "recovery_pass": {
+        "remote_tones": false,
+        "balanced_overlap": false,
+        "broadband_noise": false,
+        "nearby_offband": false,
+        "weak_overlap": false,
+        "near_floor_overlap": false
+      },
+      "noisy_retention_vs_raw": {
+        "noise_015": 1.0007267441860466,
+        "noise_030": 1.0032715376226826
+      }
+    },
+    "token_context_guard": {
+      "silence_pass": true,
+      "clean_retention": 1.0005509641873278,
+      "clean_retention_pass": true,
+      "unknown_pass": {
+        "remote_tones": true,
+        "balanced_overlap": false,
+        "broadband_noise": true,
+        "nearby_offband": false,
+        "weak_overlap": false,
+        "near_floor_overlap": false
+      },
+      "recovery_pass": {
+        "remote_tones": true,
+        "balanced_overlap": true,
+        "broadband_noise": true,
+        "nearby_offband": false,
+        "weak_overlap": false,
+        "near_floor_overlap": false
+      },
+      "noisy_retention_vs_raw": {
+        "noise_015": 0.9978197674418605,
+        "noise_030": 0.9910941475826972
+      }
+    },
+    "waveform_context_guard": {
+      "silence_pass": true,
+      "clean_retention": 1.0005538120731032,
+      "clean_retention_pass": true,
+      "unknown_pass": {
+        "remote_tones": true,
+        "balanced_overlap": true,
+        "broadband_noise": true,
+        "nearby_offband": true,
+        "weak_overlap": true,
+        "near_floor_overlap": false
+      },
+      "recovery_pass": {
+        "remote_tones": true,
+        "balanced_overlap": true,
+        "broadband_noise": true,
+        "nearby_offband": true,
+        "weak_overlap": true,
+        "near_floor_overlap": true
+      },
+      "noisy_retention_vs_raw": {
+        "noise_015": 0.0,
+        "noise_030": 0.0
+      }
+    }
+  }
+}
