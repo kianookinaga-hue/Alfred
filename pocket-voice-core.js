@@ -227,17 +227,60 @@
     }
   }
 
+  // Pitch-preserving, bounded waveform-similarity overlap/add for decoded PCM.
+  // Keep the first and last waveform samples intact at streaming boundaries.
+  const SPEECH_TEMPO = 1.10;
+  function fasterPCM(pcm, tempo=SPEECH_TEMPO) {
+    const frame=768, hop=384, search=144;
+    if(!Number.isFinite(tempo)||tempo<=1||tempo>1.15||pcm.length<frame*3||!pcm.some(x=>Math.abs(x)>0.00001))return pcm;
+    const target=Math.round(pcm.length/tempo);
+    const output=new Float32Array(target);
+    output.set(pcm.subarray(0,frame));
+    let filled=frame;
+    for(let pos=hop;filled<target;pos+=hop){
+      pos=Math.min(pos,target-frame);
+      const overlap=filled-pos;
+      const final=pos===target-frame;
+      const expected=Math.round(pos*(pcm.length-frame)/(target-frame));
+      let best=final?pcm.length-frame:expected;
+      if(!final){
+        let bestScore=-Infinity;
+        const low=Math.max(0,expected-search), high=Math.min(pcm.length-frame,expected+search);
+        for(let at=low;at<=high;at+=2){
+          let dot=0,a=0,b=0;
+          for(let j=0;j<overlap;j+=4){
+            const x=output[pos+j],y=pcm[at+j];
+            dot+=x*y;a+=x*x;b+=y*y;
+          }
+          const score=dot/Math.sqrt(a*b+1e-12)-0.0001*Math.abs(at-expected);
+          if(score>bestScore){bestScore=score;best=at;}
+        }
+      }
+      for(let j=0;j<frame;j++){
+        if(j<overlap){
+          const weight=(j+1)/overlap;
+          output[pos+j]=output[pos+j]*(1-weight)+pcm[best+j]*weight;
+        }else output[pos+j]=pcm[best+j];
+      }
+      filled=pos+frame;
+    }
+    return output;
+  }
+
   class StreamPlayer {
-    constructor(context,{lead=0.35,onFirst=()=>{}}={}) {
-      this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
+    constructor(context,{lead=0.35,onFirst=()=>{},tempo=SPEECH_TEMPO}={}) {
+      this.context=context;this.lead=lead;this.onFirst=onFirst;this.tempo=tempo;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
     push(pcm) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
       const c=this.context;
-      const b=c.createBuffer(1,pcm.length,RATE);
-      b.getChannelData(0).set(pcm);
+      // Never race a slow decoder: retain the original tempo when the queue is thin.
+      const buffered=this.next-c.currentTime;
+      const playable=(!this.first||buffered>=this.lead)?fasterPCM(pcm,this.tempo):pcm;
+      const b=c.createBuffer(1,playable.length,RATE);
+      b.getChannelData(0).set(playable);
       const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
       const now=c.currentTime;
       if(this.first && this.next<now){this.underruns++;}
@@ -254,5 +297,5 @@
     cancel(){this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 
-  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
+  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,fasterPCM,SPEECH_TEMPO};
 })(globalThis);

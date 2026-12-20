@@ -667,7 +667,7 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=5"></script>
-<script src="pocket-voice-core.js?v=1"></script>
+<script src="pocket-voice-core.js?v=2"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -896,8 +896,8 @@ const pocketUtterances=[];
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=53"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=53"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=54"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=54"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.

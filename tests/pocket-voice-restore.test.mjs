@@ -114,9 +114,9 @@ function context(){
 }
 test("playback starts on first model chunk, schedules continuous audio, and stops at once",async()=>{
  const c=context();let first=0;
- const player=new P.StreamPlayer(c,{onFirst:()=>first++});
- player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.045);
- player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.285)<1e-8);
+ const player=new P.StreamPlayer(c,{onFirst:()=>first++,tempo:1});
+ player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.35);
+ player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.59)<1e-8);
  const drained=player.drain();player.cancel();assert.equal(await drained,false);assert.ok(c.nodes.every(n=>n.stopped));
 });
 test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=53"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=54"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -178,4 +178,33 @@ test("worker decode batches adapt to estimated playback buffer without changing 
  assert.equal(threshold(true,true,0),3);assert.equal(threshold(false,true,.2),3);
  assert.equal(threshold(false,true,.8),6);assert.equal(threshold(false,true,1.3),12);
  assert.equal(threshold(false,false,0),12);
+});
+
+test("faster PCM shortens speech without resampling pitch or losing boundary samples",()=>{
+ const input=Float32Array.from({length:24000},(_,i)=>.6*Math.sin(2*Math.PI*137*i/24000));
+ const result=P.fasterPCM(input);
+ assert.equal(result.length,Math.round(input.length/1.1));
+ assert.equal(result[0],input[0]);assert.equal(result.at(-1),input.at(-1));
+ assert.ok(result.every(x=>Number.isFinite(x)&&Math.abs(x)<=.601));
+ // Fundamental remains close to 137 Hz rather than rising to 150.7 Hz.
+ let crossings=0;for(let i=1;i<result.length;i++)if(result[i-1]<=0&&result[i]>0)crossings++;
+ assert.ok(Math.abs(crossings*24000/result.length-137)<4);
+ assert.equal(P.fasterPCM(input,1),input);
+ const short=input.slice(0,1000);assert.equal(P.fasterPCM(short),short);
+ const silence=new Float32Array(6000);assert.equal(P.fasterPCM(silence),silence);
+});
+test("faster speech keeps scheduling lead, continuous boundaries, and falls back on thin buffers",async()=>{
+ const c=context();const player=new P.StreamPlayer(c);
+ const pcm=new Float32Array(5760).fill(.2);
+ player.push(pcm);
+ const compressed=Math.round(pcm.length/1.1)/24000;
+ assert.equal(c.nodes[0].when,10.35);
+ assert.ok(Math.abs(player.next-(10.35+compressed))<1e-8);
+ player.push(pcm);
+ assert.ok(Math.abs(c.nodes[1].when-(10.35+compressed))<1e-8);
+ c.currentTime=player.next-.1;
+ const at=player.next;player.push(pcm);
+ assert.equal(c.nodes[2].when,at);assert.ok(Math.abs(player.next-at-.24)<1e-8);
+ assert.equal(player.underruns,0);
+ const drained=player.drain();player.cancel();assert.equal(await drained,false);
 });
