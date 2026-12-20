@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=54"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=55"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -158,7 +158,7 @@ test("local warm-up reads the original recording before confirmation, preserves 
  const ref={sourceId:"original",digest:"a".repeat(64),label:"Original recording"};
  const scope={pocketReference:null,originalWarm:null,voiceStatus:{},
   AlfredPocketVoice:{approved:()=>approval,loadReference:async({approval:a})=>{reads.push(a);if(a?.sourceId==="missing")throw Error("missing");return ref;}},
-  pocketEngine:{warm:async r=>warms.push(r)}};
+  pocketEngine:{prepare:async()=>{},warm:async r=>warms.push(r)}};
  vm.createContext(scope);vm.runInContext(source,scope);
  const first=scope.warmOriginalVoice(),second=scope.warmOriginalVoice();
  assert.equal(first,second);
@@ -252,3 +252,5 @@ test("quality preset trades startup delay for fewer gaps on a reproducible uneve
  assert.equal(quality.count,fast.count);assert.equal(quality.count,arrivals.length);
  assert.ok(quality.start>fast.start);
 });
+
+

@@ -119,6 +119,7 @@
       Object.assign(this,{makeWorker,makeCompatibilityWorker,onStatus,clock,timeout,cancelGrace});
       this.compatibilitySpent=false;
       this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;
+      this.modelReady=false;this.preparing=null;this.startupMetrics=null;
     }
     create(compatibility=false) {
       const worker=(compatibility ? this.makeCompatibilityWorker : this.makeWorker)();
@@ -131,7 +132,7 @@
     break(error) {
       const job=this.pending;this.pending=null;
       if(job){clearTimeout(job.timer);job.reject(error);}
-      const worker=this.worker;this.worker=null;this.readyDigest=null;
+      const worker=this.worker;this.worker=null;this.readyDigest=null;this.modelReady=false;
       try{worker?.terminate();}catch{}
     }
     arm(job) {
@@ -170,7 +171,7 @@
           firstMs:job.firstMs,generatedMs:this.clock()-job.started,audioSeconds:job.samples/RATE};
         this.complete(job,result,job.error);return;
       }
-      if(message.type===job.expected)this.complete(job,true);
+      if(message.type===job.expected)this.complete(job,job.type==="encode_voice"?{cached:message.cached===true}:true);
     }
     command(type,data,expected,onChunk=()=>{},transfer=[]) {
       if(this.pending) return Promise.reject(err("The original voice is already busy."));
@@ -181,31 +182,47 @@
         try {this.worker.postMessage({type,data},transfer);} catch(e) {this.break(e);}
       });
     }
+    // Readiness is separate from voice identity: the heavy model can start
+    // while the original reference is being read, but no speech is enabled
+    // until conditioning has succeeded for that exact reference.
+    prepare() {
+      if(this.modelReady&&this.worker)return Promise.resolve();
+      if(this.preparing)return this.preparing;
+      if(this.pending)return Promise.reject(err("The original voice is busy."));
+      const started=this.clock();
+      const promise=(async()=>{
+        try {
+          try{await this.command("load",{customOnly:true},"loaded");}
+          catch(error){
+            if(!this.makeCompatibilityWorker||this.compatibilitySpent)throw error;
+            this.compatibilitySpent=true;
+            this.onStatus("Retrying the same model in iPhone compatibility mode…");
+            this.create(true);
+            await this.command("load",{customOnly:true},"loaded");
+          }
+          this.modelReady=true;
+          this.startupMetrics={modelMs:Math.round(this.clock()-started),conditioningMs:null,cached:false};
+        } catch(e){this.break(e);throw e;}
+      })();
+      this.preparing=promise;
+      promise.finally(()=>{if(this.preparing===promise)this.preparing=null;}).catch(()=>{});
+      return promise;
+    }
     warm(reference) {
       if(this.readyDigest===reference.digest && this.worker) return Promise.resolve();
       if(this.warming){
         if(this.warming.digest!==reference.digest)return Promise.reject(err("Another voice is being restored."));
         return this.warming.promise;
       }
-      if(this.pending)return Promise.reject(err("The original voice is busy."));
+      if(this.pending&&!this.preparing)return Promise.reject(err("The original voice is busy."));
       const promise=(async()=>{
         try {
-          if(!this.worker){
-            try{await this.command("load",{customOnly:true},"loaded");}
-            catch(error){
-              // The original iOS studio used a main-thread compatibility shim.
-              // Retry the SAME model/reference once only when native startup fails.
-              // A failed shim cannot be reloaded safely until page refresh.
-              if(!this.makeCompatibilityWorker||this.compatibilitySpent)throw error;
-              this.compatibilitySpent=true;
-              this.onStatus("Retrying the same model in iPhone compatibility mode…");
-              this.create(true);
-              await this.command("load",{customOnly:true},"loaded");
-            }
-          }
+          await this.prepare();
+          const started=this.clock();
           const audio=new Float32Array(reference.pcm);
-          await this.command("encode_voice",{audio},"voice_encoded",undefined,[audio.buffer]);
+          const result=await this.command("encode_voice",{audio,cacheReference:true},"voice_encoded",undefined,[audio.buffer]);
           this.readyDigest=reference.digest;
+          this.startupMetrics={...this.startupMetrics,conditioningMs:Math.round(this.clock()-started),cached:result.cached===true};
         } catch(e) {this.break(e);throw e;}
       })();
       this.warming={digest:reference.digest,promise};
