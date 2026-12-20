@@ -7,7 +7,9 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 52;
+const BUILD = 56;
+const VOICE_CONDITIONING_DB = "alfred-voice-conditioning-v1";
+const MODEL_CACHE_VERSION = "alfred-models-english-v49";
 
 const ORT_VERSION = "1.18.0";
 
@@ -127,7 +129,7 @@ async function fetchResource(url, label) {
     let modelCache = null;
     try {
         if (typeof caches !== "undefined") {
-            modelCache = await caches.open("alfred-models-english-v49");
+            modelCache = await caches.open(MODEL_CACHE_VERSION);
             const cached = await modelCache.match(url);
             if (cached) return cached;
         }
@@ -931,7 +933,25 @@ async function releaseModels() {
     voiceConditioningCache.clear();
 }
 
-async function loadModel(language, name, number) {
+// Start one independent resource request early. Store rejection as a value so
+// an early network failure cannot become an unhandled promise while ONNX is
+// still initializing. No model/session or voice identity changes.
+function beginStartupResource(url, label) {
+    try {
+        return Promise.resolve(fetchResource(url, label)).then(
+            response => ({response}), error => ({error})
+        );
+    } catch (error) {
+        return Promise.resolve({error});
+    }
+}
+async function takeStartupResource(task) {
+    const entry = await task;
+    if (entry.error) throw entry.error;
+    return entry.response;
+}
+
+async function loadModel(language, name, number, startupResource = null) {
     status(`Loading model ${number}/4...`);
 
     const url = bundlePath(
@@ -946,7 +966,7 @@ async function loadModel(language, name, number) {
 
     try {
         return await runtime.InferenceSession.create(
-            new Uint8Array(await (await fetchResource(url, name)).arrayBuffer()),
+            new Uint8Array(await (await (startupResource ? takeStartupResource(startupResource) : fetchResource(url, name))).arrayBuffer()),
             getSessionOptions()
         );
 
@@ -1035,6 +1055,98 @@ async function encodeVoiceAudio(audioData) {
     }
 }
 
+/* LOCAL VOICE CONDITIONING CACHE
+   A single bounded derived embedding, never raw audio. Cache misses, corrupt
+   records, unsupported storage and model/reference changes always re-encode. */
+async function digestBytes(bytes) {
+    const hash = await self.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2,"0")).join("");
+}
+async function voiceCacheKey(audio) {
+    if (!(audio instanceof Float32Array) || audio.length < 24000 || audio.length > 240000) return null;
+    const model = await digestBytes(new TextEncoder().encode(JSON.stringify({
+        cache: MODEL_CACHE_VERSION, runtime: ORT_VERSION, language: currentLanguage,
+        stems: MODEL_STEMS, metadata: bundleMetadata
+    })));
+    return model + ":" + await digestBytes(audio);
+}
+function validVoiceEmbedding(embedding) {
+    const shape=embedding?.shape, data=embedding?.data;
+    return Array.isArray(shape)&&shape.length===3&&shape[0]===1&&
+        Number.isSafeInteger(shape[1])&&shape[1]>0&&shape[1]<=1024&&
+        shape[2]===currentConditioningDim&&data instanceof Float32Array&&
+        data.length===shape[1]*shape[2]&&data.byteLength<=8*1024*1024&&
+        data.every(Number.isFinite);
+}
+// Optional storage never holds up startup indefinitely, including Safari's
+// suspended/blocked IndexedDB transactions. Only one current record is stored.
+function voiceCacheIO(mode, record) {
+    if (!self.indexedDB) return Promise.resolve(null);
+    return new Promise(resolve=>{
+        let db=null, tx=null, finished=false, result=null;
+        const finish=value=>{
+            if(finished)return;finished=true;clearTimeout(timer);
+            try{db?.close();}catch{}resolve(value);
+        };
+        const timer=setTimeout(()=>{
+            try{tx?.abort();}catch{}finish(null);
+        },1200);
+        try {
+            const req=self.indexedDB.open(VOICE_CONDITIONING_DB,1);
+            req.onupgradeneeded=()=>req.result.createObjectStore("current");
+            req.onerror=req.onblocked=()=>finish(null);
+            req.onsuccess=()=>{
+                db=req.result;
+                if(finished){db.close();return;}
+                try {
+                    tx=db.transaction("current",mode==="read"?"readonly":"readwrite");
+                    const store=tx.objectStore("current");
+                    const action=mode==="read"?store.get("embedding"):
+                        mode==="clear"?store.delete("embedding"):store.put(record,"embedding");
+                    action.onsuccess=()=>{result=mode==="read"?action.result:true;};
+                    action.onerror=()=>finish(null);
+                    tx.oncomplete=()=>finish(result);
+                    tx.onerror=tx.onabort=()=>finish(null);
+                } catch (_) { finish(null); }
+            };
+        } catch (_) {finish(null);}
+    });
+}
+async function restoreVoiceConditioning(audio, useCache, io=voiceCacheIO) {
+    let key=null, cached=null;
+    if(useCache){
+        try {
+            key=await voiceCacheKey(audio);
+            if(key){
+                const record=await io("read");
+                if(record?.key===key&&validVoiceEmbedding(record.embedding)&&
+                    record.checksum===await digestBytes(record.embedding.data)) cached=record.embedding;
+            }
+        }catch (_) {key=null;}
+    }
+    if(cached){
+        try {
+            status("Restoring saved voice conditioning...");
+            customVoiceEmbedding=cached;
+            await ensureCustomVoiceCached({force:true});
+            return true;
+        } catch (_) {
+            voiceConditioningCache.delete("custom");customVoiceEmbedding=null;
+            try{await io("clear");}catch{}
+        }
+    }
+    customVoiceEmbedding=await encodeVoiceAudio(audio);
+    await ensureCustomVoiceCached({force:true});
+    if(key&&validVoiceEmbedding(customVoiceEmbedding)){
+        try{
+            const record={key,embedding:customVoiceEmbedding,checksum:await digestBytes(customVoiceEmbedding.data)};
+            // Cache failure must never invalidate the successfully restored voice.
+            Promise.resolve(io("write",record)).catch(()=>{});
+        }catch(_){}
+    }
+    return false;
+}
+
 /* LANGUAGE BUNDLE */
 
 async function loadBundle(
@@ -1055,14 +1167,17 @@ async function loadBundle(
     isReady = false;
 
     try {
-        await loadOrt();
-
+        // Independent startup dependencies: start metadata retrieval while the
+        // runtime initializes, keeping model session allocation sequential on iOS.
+        const metadataTask=fetchResource(bundlePath(language,"bundle.json"),"Bundle metadata");
+        // Only one heavy model download may overlap metadata/runtime startup,
+        // and only for the initial custom voice load. Never allocate two ONNX
+        // sessions concurrently or prefetch other heavy model files on iOS.
+        const firstModelTask = initialLoad && customOnly
+            ? beginStartupResource(bundlePath(language, MODEL_STEMS.text_conditioner), "text_conditioner")
+            : null;
+        const [metadataResponse]=await Promise.all([metadataTask,loadOrt()]);
         status(`Loading ${language} bundle...`);
-
-        const metadataResponse = await fetchResource(
-            bundlePath(language, "bundle.json"),
-            "Bundle metadata"
-        );
 
         bundleMetadata =
             await metadataResponse.json();
@@ -1103,6 +1218,14 @@ async function loadBundle(
             bundleMetadata.max_token_per_chunk || 50
         );
 
+        // Tokenizer and optional BOS data are independent of the four heavy
+        // session allocations. Start both once validated bundle metadata
+        // is available, and consume at their original use sites.
+        const tokenizerTask=beginStartupResource(bundlePath(language,bundleMetadata.tokenizer_file), "Tokenizer");
+        const bosTask=bundleMetadata.bos_before_voice_file
+            ? beginStartupResource(bundlePath(language,bundleMetadata.bos_before_voice_file), "Voice conditioning data")
+            : null;
+
         await releaseModels();
 
         customVoiceEmbedding = null;
@@ -1110,7 +1233,8 @@ async function loadBundle(
         textConditionerSession = await loadModel(
             language,
             "text_conditioner",
-            1
+            1,
+            firstModelTask
         );
 
 
@@ -1136,13 +1260,7 @@ async function loadBundle(
 
         status("Loading tokenizer...");
 
-        const tokenizerResponse = await fetchResource(
-            bundlePath(
-                language,
-                bundleMetadata.tokenizer_file
-            ),
-            "Tokenizer"
-        );
+        const tokenizerResponse = await takeStartupResource(tokenizerTask);
 
         const tokenizerBuffer =
             await tokenizerResponse.arrayBuffer();
@@ -1158,14 +1276,8 @@ async function loadBundle(
 
         bosBeforeVoice = null;
 
-        if (bundleMetadata.bos_before_voice_file) {
-            const response = await fetchResource(
-                bundlePath(
-                    language,
-                    bundleMetadata.bos_before_voice_file
-                ),
-                "Voice conditioning data"
-            );
+        if (bosTask) {
+            const response = await takeStartupResource(bosTask);
 
             bosBeforeVoice = parseNpyFloat32(
                 await response.arrayBuffer()
@@ -1759,7 +1871,9 @@ async function runGenerationPipeline(
 
             const bufferedSeconds = firstAudioAt === null ? 0 : Math.max(
                 0,
-                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate -
+                // Assume the fastest client tempo when estimating queued time. A slower
+                // client will simply have extra headroom; never overestimate it.
+                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate / (lowLatency ? 1.10 : 1) -
                 (performance.now() - firstAudioAt) / 1000
             );
             const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds);
@@ -1893,17 +2007,12 @@ self.onmessage = async function (event) {
                 );
             }
 
-            customVoiceEmbedding =
-                await encodeVoiceAudio(data.audio);
-
+            const audio=data.audio instanceof Float32Array?data.audio:new Float32Array(data.audio);
+            const cached=await restoreVoiceConditioning(audio,data.cacheReference===true);
             currentVoiceName = "custom";
 
-            await ensureCustomVoiceCached({
-                force: true
-            });
-
             emit("voice_encoded", {
-                voiceName: "custom"
+                voiceName: "custom",cached
             });
 
             status("Ready", "idle");
@@ -1975,3 +2084,4 @@ console.log(
     "ALFRED // GATEWAY:",
     HF_CDN_BASE
 );
+

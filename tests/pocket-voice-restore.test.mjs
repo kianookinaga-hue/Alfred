@@ -114,24 +114,25 @@ function context(){
 }
 test("playback starts on first model chunk, schedules continuous audio, and stops at once",async()=>{
  const c=context();let first=0;
- const player=new P.StreamPlayer(c,{onFirst:()=>first++});
- player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.045);
- player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.285)<1e-8);
+ const player=new P.StreamPlayer(c,{onFirst:()=>first++,tempo:1,prebuffer:0});
+ player.push(new Float32Array(5760).fill(.2));assert.equal(first,1);assert.equal(c.nodes.length,1);assert.equal(c.nodes[0].when,10.35);
+ player.push(new Float32Array(1920).fill(.2));assert.ok(Math.abs(c.nodes[1].when-10.59)<1e-8);
  const drained=player.drain();player.cancel();assert.equal(await drained,false);assert.ok(c.nodes.every(n=>n.stopped));
 });
 test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const assets=await readFile(new URL("../.assetsignore",import.meta.url),"utf8");
  const worker=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
- assert.match(html,/function currentVoiceProvider\(\) \{ return "local"; \}/);
+ assert.match(html,/function currentVoiceProvider\(\)/);
+ assert.match(html,/selectedMossProfile\(\)\?"moss":"local"/);
  assert.doesNotMatch(html,/<option value="elevenlabs">/);
  assert.match(html,/id="test-original-voice"/);
  assert.match(html,/id="approve-original-voice" hidden/);
- assert.match(html,/unlockCloneAudio\(\);\s*return speakOriginal\(t,cloneEpoch\)/);
+ assert.match(html,/return speakOriginal\(t,cloneEpoch\)/);
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=53"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=56"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -139,7 +140,7 @@ test("ordinary replies use the local engine without a confirmation and never ret
  const source=html.slice(html.indexOf('function speak(t,previousText='),html.indexOf('let greetingStarted='));
  let calls=[],muted=false,fail=false;
  const scope={latestSpeech:"",holding:false,cloneEpoch:7,localStorage:{getItem:()=>muted?"1":null},
-  unlockCloneAudio:()=>calls.push("unlock"),
+  unlockCloneAudio:()=>calls.push("unlock"),currentVoiceProvider:()=>"local",
   speakOriginal:async(text,epoch)=>{calls.push([text,epoch]);return !fail;},
   fastSpeechQueue:{enqueueReply:()=>assert.fail("Paid cloud speech must never be called")}};
  vm.createContext(scope);vm.runInContext(source,scope);
@@ -158,7 +159,7 @@ test("local warm-up reads the original recording before confirmation, preserves 
  const ref={sourceId:"original",digest:"a".repeat(64),label:"Original recording"};
  const scope={pocketReference:null,originalWarm:null,voiceStatus:{},
   AlfredPocketVoice:{approved:()=>approval,loadReference:async({approval:a})=>{reads.push(a);if(a?.sourceId==="missing")throw Error("missing");return ref;}},
-  pocketEngine:{warm:async r=>warms.push(r)}};
+  pocketEngine:{prepare:async()=>{},warm:async r=>warms.push(r)}};
  vm.createContext(scope);vm.runInContext(source,scope);
  const first=scope.warmOriginalVoice(),second=scope.warmOriginalVoice();
  assert.equal(first,second);
@@ -179,3 +180,78 @@ test("worker decode batches adapt to estimated playback buffer without changing 
  assert.equal(threshold(false,true,.8),6);assert.equal(threshold(false,true,1.3),12);
  assert.equal(threshold(false,false,0),12);
 });
+
+test("faster PCM shortens speech without resampling pitch or losing boundary samples",()=>{
+ const input=Float32Array.from({length:24000},(_,i)=>.6*Math.sin(2*Math.PI*137*i/24000));
+ const result=P.fasterPCM(input);
+ assert.equal(result.length,Math.round(input.length/1.1));
+ assert.equal(result[0],input[0]);assert.equal(result.at(-1),input.at(-1));
+ assert.ok(result.every(x=>Number.isFinite(x)&&Math.abs(x)<=.601));
+ // Fundamental remains close to 137 Hz rather than rising to 150.7 Hz.
+ let crossings=0;for(let i=1;i<result.length;i++)if(result[i-1]<=0&&result[i]>0)crossings++;
+ assert.ok(Math.abs(crossings*24000/result.length-137)<4);
+ assert.equal(P.fasterPCM(input,1),input);
+ const short=input.slice(0,1000);assert.equal(P.fasterPCM(short),short);
+ const silence=new Float32Array(6000);assert.equal(P.fasterPCM(silence),silence);
+});
+test("faster speech keeps scheduling lead, continuous boundaries, and falls back on thin buffers",async()=>{
+ const c=context();const player=new P.StreamPlayer(c,{prebuffer:0,tempo:P.SPEECH_TEMPO});
+ const pcm=new Float32Array(5760).fill(.2);
+ player.push(pcm);
+ const compressed=Math.round(pcm.length/1.1)/24000;
+ assert.equal(c.nodes[0].when,10.35);
+ assert.ok(Math.abs(player.next-(10.35+compressed))<1e-8);
+ player.push(pcm);
+ assert.ok(Math.abs(c.nodes[1].when-(10.35+compressed))<1e-8);
+ c.currentTime=player.next-.1;
+ const at=player.next;player.push(pcm);
+ assert.equal(c.nodes[2].when,at);assert.ok(Math.abs(player.next-at-.24)<1e-8);
+ assert.equal(player.underruns,0);
+ const drained=player.drain();player.cancel();assert.equal(await drained,false);
+});
+
+test("quality player buffers three chunks, schedules native rate and recovers with one buffer refill",async()=>{
+ const c=context();const p=new P.StreamPlayer(c);const pcm=new Float32Array(5760).fill(.2);
+ p.push(pcm);p.push(pcm);assert.equal(c.nodes.length,0);
+ p.push(pcm);assert.equal(c.nodes.length,3);
+ assert.equal(c.nodes[0].when,10.35);
+ assert.ok(Math.abs(c.nodes[1].when-10.59)<1e-8);
+ assert.ok(Math.abs(c.nodes[2].when-10.83)<1e-8);
+ c.currentTime=p.next+.04;p.push(pcm);p.push(pcm);
+ assert.equal(c.nodes.length,3);assert.equal(p.underruns,1);
+ p.push(pcm);assert.equal(c.nodes.length,6);assert.equal(p.underruns,1);
+ const drained=p.drain();p.cancel();assert.equal(await drained,false);
+});
+test("short replies flush on drain, and cancellation discards buffered audio",async()=>{
+ const c=context(), p=new P.StreamPlayer(c);p.push(new Float32Array(1920).fill(.2));
+ assert.equal(c.nodes.length,0);const done=p.drain();assert.equal(c.nodes.length,1);
+ c.nodes[0].onended();assert.equal(await done,true);
+ const q=new P.StreamPlayer(c);q.push(new Float32Array(1920).fill(.2));q.cancel();
+ assert.equal(await q.drain(),false);assert.equal(c.nodes.length,1);
+});
+test("quality player uses one shared modest volume mastering chain and disconnects on cancel",()=>{
+ const c=context();let gainCalls=0,compCalls=0;
+ const gain={gain:{},connect(n){this.target=n},disconnect(){this.disconnected=true}};
+ const comp={threshold:{},knee:{},ratio:{},attack:{},release:{},connect(n){this.target=n},disconnect(){this.disconnected=true}};
+ c.createGain=()=>{gainCalls++;return gain};c.createDynamicsCompressor=()=>{compCalls++;return comp};
+ const p=new P.StreamPlayer(c);const pcm=new Float32Array(5760).fill(.2);
+ p.push(pcm);p.push(pcm);p.push(pcm);p.push(pcm);
+ assert.equal(gainCalls,1);assert.equal(compCalls,1);assert.equal(gain.gain.value,1.18);
+ assert.equal(gain.target,comp);assert.equal(comp.target,c.destination);
+ p.cancel();assert.ok(gain.disconnected&&comp.disconnected);
+});
+
+test("quality preset trades startup delay for fewer gaps on a reproducible uneven decoder trace",()=>{
+ const arrivals=[0,.5,.92,1.33,1.49,1.62,1.83,2.04,2.17,2.4,2.61,2.78];
+ const run=options=>{
+  const c=context();const p=new P.StreamPlayer(c,options);
+  for(const t of arrivals){c.currentTime=10+t;p.push(new Float32Array(5760).fill(.2));}
+  p.flush();const result={gaps:p.underruns,count:c.nodes.length,start:c.nodes[0].when-10};p.cancel();return result;
+ };
+ const fast=run({prebuffer:0,tempo:P.SPEECH_TEMPO}), quality=run({});
+ assert.equal(fast.gaps,1);assert.equal(quality.gaps,0);
+ assert.equal(quality.count,fast.count);assert.equal(quality.count,arrivals.length);
+ assert.ok(quality.start>fast.start);
+});
+
+
