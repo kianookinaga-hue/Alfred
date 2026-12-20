@@ -587,7 +587,7 @@ style="display:none">
   <div id="voice-settings" hidden>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
-      <option value="local">Original cloned voice (on device)</option>
+      <option value="local">Hybrid — original cloned voice (on device)</option>
       <option value="moss" disabled>Dedicated fast voice (MOSS)</option>
     </select>
     <button type="button" id="test-voice">Test current voice</button>
@@ -908,8 +908,8 @@ const pocketInputs=new Set();
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=55"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=55"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=56"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=56"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // Dedicated inference is optional. No user text is sent until the owner
@@ -1032,7 +1032,17 @@ let speaking=false;function prewarmVoice(){
  }).catch(e=>{if(epoch===cloneEpoch&&currentVoiceProvider()==="moss"&&!speaking)voiceStatus.textContent=e.message;});
  mossWarm.finally(()=>{mossWarm=null;}).catch(()=>{});
  return mossWarm;
-}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;queueMicrotask(()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
+}
+// iOS can suspend or discard the local inference worker while the app is
+// backgrounded. Warm the exact selected local voice on foreground return,
+// rather than waiting for the first new response to trigger recovery.
+function resumeHybridVoice(){
+ if(document.hidden||speaking||currentVoiceProvider()!=="local"||new URLSearchParams(location.search).get("speechcore")==="1")return;
+ prewarmVoice();
+}
+document.addEventListener("visibilitychange",resumeHybridVoice);
+window.addEventListener("pageshow",resumeHybridVoice);
+function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;queueMicrotask(()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
 
 (() => {
 

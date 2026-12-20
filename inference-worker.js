@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 52;
+const BUILD = 56;
 const VOICE_CONDITIONING_DB = "alfred-voice-conditioning-v1";
 const MODEL_CACHE_VERSION = "alfred-models-english-v49";
 
@@ -933,7 +933,25 @@ async function releaseModels() {
     voiceConditioningCache.clear();
 }
 
-async function loadModel(language, name, number) {
+// Start one independent resource request early. Store rejection as a value so
+// an early network failure cannot become an unhandled promise while ONNX is
+// still initializing. No model/session or voice identity changes.
+function beginStartupResource(url, label) {
+    try {
+        return Promise.resolve(fetchResource(url, label)).then(
+            response => ({response}), error => ({error})
+        );
+    } catch (error) {
+        return Promise.resolve({error});
+    }
+}
+async function takeStartupResource(task) {
+    const entry = await task;
+    if (entry.error) throw entry.error;
+    return entry.response;
+}
+
+async function loadModel(language, name, number, startupResource = null) {
     status(`Loading model ${number}/4...`);
 
     const url = bundlePath(
@@ -948,7 +966,7 @@ async function loadModel(language, name, number) {
 
     try {
         return await runtime.InferenceSession.create(
-            new Uint8Array(await (await fetchResource(url, name)).arrayBuffer()),
+            new Uint8Array(await (await (startupResource ? takeStartupResource(startupResource) : fetchResource(url, name))).arrayBuffer()),
             getSessionOptions()
         );
 
@@ -1152,6 +1170,12 @@ async function loadBundle(
         // Independent startup dependencies: start metadata retrieval while the
         // runtime initializes, keeping model session allocation sequential on iOS.
         const metadataTask=fetchResource(bundlePath(language,"bundle.json"),"Bundle metadata");
+        // Only one heavy model download may overlap metadata/runtime startup,
+        // and only for the initial custom voice load. Never allocate two ONNX
+        // sessions concurrently or prefetch other heavy model files on iOS.
+        const firstModelTask = initialLoad && customOnly
+            ? beginStartupResource(bundlePath(language, MODEL_STEMS.text_conditioner), "text_conditioner")
+            : null;
         const [metadataResponse]=await Promise.all([metadataTask,loadOrt()]);
         status(`Loading ${language} bundle...`);
 
@@ -1194,6 +1218,14 @@ async function loadBundle(
             bundleMetadata.max_token_per_chunk || 50
         );
 
+        // Tokenizer and optional BOS data are independent of the four heavy
+        // session allocations. Start both once validated bundle metadata
+        // is available, and consume at their original use sites.
+        const tokenizerTask=beginStartupResource(bundlePath(language,bundleMetadata.tokenizer_file), "Tokenizer");
+        const bosTask=bundleMetadata.bos_before_voice_file
+            ? beginStartupResource(bundlePath(language,bundleMetadata.bos_before_voice_file), "Voice conditioning data")
+            : null;
+
         await releaseModels();
 
         customVoiceEmbedding = null;
@@ -1201,7 +1233,8 @@ async function loadBundle(
         textConditionerSession = await loadModel(
             language,
             "text_conditioner",
-            1
+            1,
+            firstModelTask
         );
 
 
@@ -1227,13 +1260,7 @@ async function loadBundle(
 
         status("Loading tokenizer...");
 
-        const tokenizerResponse = await fetchResource(
-            bundlePath(
-                language,
-                bundleMetadata.tokenizer_file
-            ),
-            "Tokenizer"
-        );
+        const tokenizerResponse = await takeStartupResource(tokenizerTask);
 
         const tokenizerBuffer =
             await tokenizerResponse.arrayBuffer();
@@ -1249,14 +1276,8 @@ async function loadBundle(
 
         bosBeforeVoice = null;
 
-        if (bundleMetadata.bos_before_voice_file) {
-            const response = await fetchResource(
-                bundlePath(
-                    language,
-                    bundleMetadata.bos_before_voice_file
-                ),
-                "Voice conditioning data"
-            );
+        if (bosTask) {
+            const response = await takeStartupResource(bosTask);
 
             bosBeforeVoice = parseNpyFloat32(
                 await response.arrayBuffer()
