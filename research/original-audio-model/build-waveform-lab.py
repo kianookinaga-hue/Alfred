@@ -8,6 +8,7 @@ modules=[
  ("selective-runtime.mjs","selectiveRuntime",["selectiveAudioDecision","SelectiveAcousticDialogue"]),
  ("novelty-runtime.mjs","noveltyRuntime",["SyntheticFamiliarity","NoveltyAcousticDialogue"]),
  ("waveform-runtime.mjs","waveformRuntime",["WaveformFamiliarity","WaveformAcousticDialogue"]),
+ ("response-eligibility-runtime.mjs","responseRuntime",["ResponseGuardedDialogue"]),
 ]
 bundle=[]
 names={filename:name for filename,name,_ in modules}
