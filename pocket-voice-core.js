@@ -270,10 +270,11 @@
   // Quality-first: queue a small amount of unmodified PCM before speaking.
   // A single gentle gain/compressor chain smooths volume across the entire reply.
   class StreamPlayer {
-    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1}={}) {
+    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false}={}) {
       this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.tempo=tempo;
       this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
       this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
+      this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
     }
     destination() {
       if(this.output)return this.output;
@@ -303,14 +304,15 @@
       b.getChannelData(0).set(playable);
       const n=c.createBufferSource();n.buffer=b;n.connect(this.destination());
       const now=c.currentTime;
-      const at=(!this.first||this.next<now)?now+this.lead:this.next;
+      const startupLead=this.adaptive&&!this.first&&this.fastIntervals>=1?Math.min(this.lead,.18):this.lead;
+      const at=(!this.first||this.next<now)?now+startupLead:this.next;
       let finish;
       this.last=new Promise(r=>{finish=r;});
       const end=()=>{if(this.nodes.delete(n)){try{n.disconnect();}catch{}finish();}};
       this.nodes.set(n,end);n.onended=end;
       try{n.start(at);}catch(e){end();throw e;}
       this.next=at+b.duration;
-      if(!this.first){this.first=true;this.onFirst(at);}
+      if(!this.first){this.first=true;this.firstAt=at;this.onFirst(at);}
     }
     flush() {
       if(this.cancelled||!this.pending.length)return;
@@ -320,10 +322,21 @@
     push(pcm) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
-      if(!this.first||this.rebuffering||this.next<this.context.currentTime){
+      const now=this.context.currentTime;
+      if(this.firstArrival===null)this.firstArrival=now;
+      if(this.previousArrival!==null){
+        const interval=now-this.previousArrival;
+        // Compare arrival cadence to the duration of the preceding chunk.
+        // Retain the conservative refill policy if the producer is uneven.
+        this.fastIntervals=interval>0&&interval<=this.previousDuration*.60?this.fastIntervals+1:0;
+      }
+      this.previousArrival=now;this.previousDuration=pcm.length/RATE;
+      if(!this.first||this.rebuffering||this.next<now){
         if(this.first&&!this.rebuffering){this.underruns++;this.rebuffering=true;}
         this.pending.push(pcm);this.pendingSamples+=pcm.length;
-        if(this.pendingSamples/RATE>=this.prebuffer)this.flush();
+        const threshold=this.adaptive&&!this.first&&this.fastIntervals>=1
+          ? Math.min(this.prebuffer,.48):this.prebuffer;
+        if(this.pendingSamples/RATE+1e-9>=threshold)this.flush();
       }else this.schedule(pcm);
     }
     async drain(){
@@ -340,5 +353,28 @@
     }
   }
 
-  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,fasterPCM,SPEECH_TEMPO};
+  // One producer-facing input stream per authorized assistant turn. The consumer
+  // keeps the same audio player while the next finalized text segment arrives.
+  class SpeechInput {
+    constructor(){this.items=[];this.waiter=null;this.sealed=false;this.cancelled=false;this.text="";}
+    push(text){
+      if(this.sealed||this.cancelled||typeof text!=="string"||!text.trim())return false;
+      text=text.trim();this.text+=(this.text?" ":"")+text;
+      if(this.waiter){const wake=this.waiter;this.waiter=null;wake(text);}
+      else this.items.push(text);
+      return true;
+    }
+    next(){
+      if(this.cancelled)return Promise.resolve(null);
+      if(this.items.length)return Promise.resolve(this.items.shift());
+      if(this.sealed)return Promise.resolve(null);
+      if(this.waiter)throw err("Speech input already has a consumer.");
+      return new Promise(resolve=>{this.waiter=resolve;});
+    }
+    seal(){this.sealed=true;if(this.waiter){this.waiter(null);this.waiter=null;}}
+    cancel(){this.cancelled=true;this.items=[];this.seal();}
+  }
+
+  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,SpeechInput,fasterPCM,SPEECH_TEMPO};
 })(globalThis);
+

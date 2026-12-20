@@ -1,4 +1,4 @@
-name: Alfred MOSS CPU lab
+name: Alfred voice latency lab
 on:
   pull_request:
     branches: [main]
@@ -9,6 +9,20 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  assistant-check:
+    if: github.head_ref == 'research/alfred-moss-cpu-lab-20261219' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
   benchmark:
     if: github.head_ref == 'research/alfred-moss-cpu-lab-20261219' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -32,18 +46,3 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker rm -f alfred-moss-lab || true
-  stage-private:
-    needs: benchmark
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Hugging Face client
-        run: python -m pip install huggingface_hub==0.34.4
-      - name: Create an isolated private CPU-basic Space and upload verified server
-        env:
-          HF_TOKEN: ${{ secrets.ALFRED_DEPLOY }}
-        run: |
-          test -n "$HF_TOKEN" || { echo "The existing authorized hosting credential is not available"; exit 1; }
-          cp alfred-voice.mp3.mp3 voice-lab-moss/reference.mp3
-          python voice-lab-moss/stage.py
