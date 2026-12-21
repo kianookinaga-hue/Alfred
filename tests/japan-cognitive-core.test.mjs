@@ -11,3 +11,7 @@ test('cooldown',()=>assert.equal(run({lastAction:now-1000}).selected,null));
 test('future observations excluded',()=>assert.equal(run({observations:[{id:'a',goalId:'g',at:now+1}]}).selected,null));
 test('reflection deduplicates',()=>{const o={id:'a',status:'failure',at:now};const s=reflectOnOutcome({},o);assert.equal(reflectOnOutcome(s,o),s);});
 test('invalid outcome rejected',()=>assert.throws(()=>reflectOnOutcome({},{id:'a',status:'fake'})));
+test('duplicate evidence cannot inflate score',()=>{const a=observations[0];const result=run({observations:[a,a,a]});assert.equal(result.selected.score,0.5);assert.deepEqual(result.selected.evidence,['a']);});
+test('missing observation identity excluded',()=>assert.equal(run({observations:[{goalId:'g',at:now-1}]}).selected,null));
+test('stale evidence excluded',()=>assert.equal(run({observations:[{id:'old',goalId:'g',at:now-3600000}]}).selected,null));
+test('reflection history bounded',()=>{let s={};for(let i=0;i<140;i++)s=reflectOnOutcome(s,{id:String(i),status:'success',at:now});assert.equal(s.history.length,128);assert.equal(s.history[0].id,'12');});
