@@ -243,10 +243,10 @@
       promise.finally(()=>{if(this.warming?.promise===promise)this.warming=null;}).catch(()=>{});
       return promise;
     }
-    generate(text,onChunk) {
+    generate(text,onChunk,{auditionSeed}={}) {
       if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
       if(!this.readyDigest||!this.worker)return Promise.reject(err("Original voice is not ready."));
-      return this.command("generate",{text:text.trim(),voice:"custom",lowLatency:true},"stream_ended",onChunk);
+      return this.command("generate",{text:text.trim(),voice:"custom",lowLatency:true,...(Number.isInteger(auditionSeed)?{auditionSeed}:{})},"stream_ended",onChunk);
     }
     cancel() {
       const job=this.pending;
