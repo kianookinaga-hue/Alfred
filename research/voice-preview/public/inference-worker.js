@@ -15,13 +15,17 @@ const ORT_VERSION = "1.18.0";
 
 // Only the isolated research preview requests the threaded runtime.
 const PREVIEW_FAST = /(?:^|[?&])previewFast=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_FAST_START = /(?:^|[?&])fastStart=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_TWO_THREADS = /(?:^|[?&])threads=2(?:&|$)/.test(self.location.search || "");
 const PREVIEW_FIDELITY = /(?:^|[?&])fidelity=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_SAFE = /(?:^|[?&])previewSafe=1(?:&|$)/.test(self.location.search || "");
 const ORT_CDN_BASE = PREVIEW_FAST || PREVIEW_SAFE
     ? self.location.origin + "/runtime/onnx/"
     : `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 function voiceThreadCount() {
-    if (PREVIEW_SAFE || !self.crossOriginIsolated) return 1;
+    if (!self.crossOriginIsolated) return 1;
+    if (PREVIEW_TWO_THREADS) return Math.min(2, navigator.hardwareConcurrency || 2);
+    if (PREVIEW_SAFE) return 1;
     if (PREVIEW_FAST) return Math.max(1, Math.min(navigator.hardwareConcurrency || 2, lowMemoryMode() ? 2 : 4));
     return lowMemoryMode() ? 1 : Math.min(navigator.hardwareConcurrency || 4, 8);
 }
@@ -1149,15 +1153,55 @@ function voiceCacheIO(mode, record) {
         } catch (_) {finish(null);}
     });
 }
+// Candidate 04 caches the actual model-conditioned KV tensors as well as the
+// reference embedding. Reuse only for the identical model and reference.
+// Never persist microphone audio or conversation state.
+const CONDITIONED_STATE_LIMIT = 32 * 1024 * 1024;
+async function packConditionedState(state) {
+    const packed = [];let bytes = 0;
+    for(const entry of bundleMetadata.flow_lm_state_manifest){
+        const tensor=state[entry.input_name],data=tensor?.data,dims=tensor?.dims;
+        if(!data || !Array.isArray(dims) || tensor.type!==entry.dtype)return null;
+        bytes+=data.byteLength;
+        if(bytes>CONDITIONED_STATE_LIMIT)return null;
+        packed.push({name:entry.input_name,dtype:entry.dtype,dims:[...dims],data,checksum:await digestBytes(data)});
+    }
+    return packed;
+}
+async function unpackConditionedState(packed) {
+    const manifest=bundleMetadata.flow_lm_state_manifest;
+    if(!Array.isArray(packed)||packed.length!==manifest.length)return null;
+    let bytes=0;const state={};
+    for(let i=0;i<manifest.length;i++){
+        const m=manifest[i],p=packed[i];
+        if(!p||p.name!==m.input_name||p.dtype!==m.dtype||!Array.isArray(p.dims)||p.dims.length!==m.shape.length||
+           !p.dims.every(n=>Number.isSafeInteger(n)&&n>=0)||p.dims.reduce((a,b)=>a*b,1)!==p.data?.length)return null;
+        const type=m.dtype==="float32"?Float32Array:m.dtype==="int64"?BigInt64Array:m.dtype==="bool"?Uint8Array:null;
+        if(!type||!(p.data instanceof type))return null;
+        bytes+=p.data.byteLength;if(bytes>CONDITIONED_STATE_LIMIT||p.checksum!==await digestBytes(p.data))return null;
+        state[m.input_name]=createTensor(m.dtype,p.data,p.dims);
+    }
+    return state;
+}
+async function saveConditioning(key,embedding,io){
+    if(!key||!validVoiceEmbedding(embedding))return;
+    try{
+        const record={key,embedding,checksum:await digestBytes(embedding.data)};
+        if(PREVIEW_FAST_START)record.conditioned=await packConditionedState(voiceConditioningCache.get("custom"));
+        // Await the bounded local write so a normal reload can reuse it.
+        if(PREVIEW_FAST_START)await io("write",record);
+        else Promise.resolve(io("write",record)).catch(()=>{});
+    }catch(_){}
+}
 async function restoreVoiceConditioning(audio, useCache, io=voiceCacheIO) {
-    let key=null, cached=null;
+    let key=null, cached=null, savedState=null;
     if(useCache){
         try {
             key=await voiceCacheKey(audio);
             if(key){
                 const record=await io("read");
                 if(record?.key===key&&validVoiceEmbedding(record.embedding)&&
-                    record.checksum===await digestBytes(record.embedding.data)) cached=record.embedding;
+                    record.checksum===await digestBytes(record.embedding.data)){cached=record.embedding;savedState=record.conditioned;}
             }
         }catch (_) {key=null;}
     }
@@ -1165,7 +1209,12 @@ async function restoreVoiceConditioning(audio, useCache, io=voiceCacheIO) {
         try {
             status("Restoring saved voice conditioning...");
             customVoiceEmbedding=cached;
+            if(PREVIEW_FAST_START&&savedState){
+                const state=await unpackConditionedState(savedState);
+                if(state){voiceConditioningCache.set("custom",state);status("Restored prepared voice state","idle");return true;}
+            }
             await ensureCustomVoiceCached({force:true});
+            if(PREVIEW_FAST_START)await saveConditioning(key,cached,io);
             return true;
         } catch (_) {
             voiceConditioningCache.delete("custom");customVoiceEmbedding=null;
@@ -1174,13 +1223,7 @@ async function restoreVoiceConditioning(audio, useCache, io=voiceCacheIO) {
     }
     customVoiceEmbedding=await encodeVoiceAudio(audio);
     await ensureCustomVoiceCached({force:true});
-    if(key&&validVoiceEmbedding(customVoiceEmbedding)){
-        try{
-            const record={key,embedding:customVoiceEmbedding,checksum:await digestBytes(customVoiceEmbedding.data)};
-            // Cache failure must never invalidate the successfully restored voice.
-            Promise.resolve(io("write",record)).catch(()=>{});
-        }catch(_){}
-    }
+    await saveConditioning(key,customVoiceEmbedding,io);
     return false;
 }
 
@@ -1267,32 +1310,31 @@ async function loadBundle(
 
         customVoiceEmbedding = null;
 
-        textConditionerSession = await loadModel(
-            language,
-            "text_conditioner",
-            1,
-            firstModelTask
-        );
+        const nextResource = name => PREVIEW_FAST_START && !lowMemoryMode() ? beginStartupResource(bundlePath(language,MODEL_STEMS[name]),name) : null;
+        const mainTask=nextResource("flow_lm_main");
+        textConditionerSession = await loadModel(language,"text_conditioner",1,firstModelTask);
+        const flowTask=nextResource("flow_lm_flow");
 
 
         flowLmMainSession = await loadModel(
             language,
             "flow_lm_main",
-            2
+            2,mainTask
         );
+        const decoderTask=nextResource("mimi_decoder");
 
 
         flowLmFlowSession = await loadModel(
             language,
             "flow_lm_flow",
-            3
+            3,flowTask
         );
 
 
         mimiDecoderSession = await loadModel(
             language,
             "mimi_decoder",
-            4
+            4,decoderTask
         );
 
         status("Loading tokenizer...");
@@ -1635,6 +1677,7 @@ async function startGeneration(text, voiceName, lowLatency = false) {
 // The noninteractive studio path retains its previous batching.
 function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
     if (!lowLatency) return firstAudio ? 3 : 12;
+    if (PREVIEW_FAST_START && PREVIEW_FIDELITY) return 32;
     if (firstAudio || bufferedSeconds < 1.2) return 6;
     return 12;
 }
