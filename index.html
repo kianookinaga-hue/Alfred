@@ -942,12 +942,12 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      const started=performance.now();
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       completeReply:!prepared,
+       completeReply:false,
        onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      pocketPlayer=player;
-     voiceStatus.textContent="Generating original voice…";
-     // Prepared replies are already complete. Hold fresh PCM until generation ends.
+     voiceStatus.textContent="Preparing speech…";
+     // Stream fresh PCM as it arrives; retain adaptive buffering for slow devices.
      let rest=String(text).trim();
      if(prepared){player.push(prepared);rest="";}
      let totalAudio=prepared?prepared.length/AlfredPocketVoice.RATE:0, generationMs=0;
