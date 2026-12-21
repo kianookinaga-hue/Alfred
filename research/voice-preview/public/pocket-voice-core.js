@@ -86,7 +86,7 @@
     return pcmCopy(result);
   }
 
-  async function loadBundled({startSeconds=0,durationSeconds=10,normalize=false}={}) {
+  async function loadBundled({startSeconds=0,durationSeconds=10,normalize=false,offlineDecode=false}={}) {
     if(!Number.isFinite(startSeconds)||startSeconds<0||!Number.isFinite(durationSeconds)||durationSeconds<1||durationSeconds>10)
       throw err("Invalid reference window.");
     const response=await fetch("/alfred-voice.mp3.mp3",{credentials:"same-origin",cache:"default"});
@@ -94,7 +94,8 @@
     const audio=await response.arrayBuffer();
     const Audio=root.AudioContext||root.webkitAudioContext;
     if(!Audio) throw err("This browser cannot decode the original recording.");
-    const ctx=new Audio({sampleRate:RATE});
+    const OfflineDecode=root.OfflineAudioContext||root.webkitOfflineAudioContext;
+    const ctx=offlineDecode&&OfflineDecode?new OfflineDecode(1,1,RATE):new Audio({sampleRate:RATE});
     try {
       const data=await ctx.decodeAudioData(audio);
       // Keep the original studio's ten-second conditioning window.
@@ -107,7 +108,7 @@
       const offline=new Offline(1,samples,RATE), source=offline.createBufferSource();
       source.buffer=data;source.connect(offline.destination);source.start(0,offset/RATE,samples/RATE);
       return conditionReference((await offline.startRendering()).getChannelData(0),normalize);
-    } finally {await ctx.close().catch(()=>{});}
+    } finally {if(typeof ctx.close==="function")await ctx.close().catch(()=>{});}
   }
 
   async function loadReference({approval=null,storage=root.localStorage,readVoices=readSavedVoices,readBundled=loadBundled,hash=fingerprint}={}) {
