@@ -1653,7 +1653,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs"),import("./voice-initiative.mjs?v=6")]);
+    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=parallel1"),import("./voice-initiative.mjs?v=6")]);
     if(!active||id!==session)return;
     const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
     if(!active||id!==session)return;
@@ -1669,6 +1669,7 @@ async function startBarge({gesture=false}={}) {
     }
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
+      parallelLocalRecognition:true,
       // Verification is separate from transcription; Whisper stays on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       recognize:frames=>recognizer.recognize(localAudio(frames)),
