@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import '../research/voice-preview/public/pocket-voice-core.js';
+const {conditionReference,StreamPlayer}=globalThis.AlfredPocketVoice;
+const code=readFileSync(new URL('../research/voice-preview/public/inference-worker.js',import.meta.url),'utf8');
+function inspect(search){const context=vm.createContext({self:{location:{search,origin:'https://preview.test'},postMessage(){}},navigator:{userAgent:'Chrome'}});vm.runInContext(code,context);return JSON.parse(vm.runInContext('JSON.stringify({stems:MODEL_STEMS,steps:LSD_STEPS,temp:CUSTOM_VOICE_TEMPERATURE,decoder:bundlePath(DEFAULT_LANGUAGE,MODEL_STEMS.mimi_decoder),main:bundlePath(DEFAULT_LANGUAGE,MODEL_STEMS.flow_lm_main)})',context));}
+test('recording-match uses explicit precision increase while previous keeps its settings',()=>{const old=inspect('?previewSafe=1');const next=inspect('?previewSafe=1&fidelity=1');assert.equal(old.steps,1);assert.equal(old.temp,.50);assert.match(old.decoder,/mimi_decoder_int8.onnx$/);assert.equal(next.steps,2);assert.equal(next.temp,.65);assert.equal(next.stems.flow_lm_main,old.stems.flow_lm_main);assert.match(next.decoder,/models-fidelity\/onnx\/english_2026-04\/mimi_decoder.onnx$/);assert.equal(next.main,old.main);for(const k of ['mimi_encoder','text_conditioner','flow_lm_flow','mimi_decoder'])assert.equal(next.stems[k],k+'.onnx');});
+test('reference gain is bounded and does not mutate or reshape the source PCM',()=>{const source=new Float32Array(24000).fill(.2);source[40]=-.5;const raw=conditionReference(source);const normalized=conditionReference(source,true);assert.deepEqual(raw,source);assert.notEqual(raw,source);assert.equal(source[40],-.5);assert.ok(Math.abs(normalized[40]+.82)<1e-6);assert.ok(Math.abs(normalized[2]/source[2]-1.64)<1e-6);assert.equal(normalized.length,source.length);});
+test('raw recording and candidate bypass all filters and compression',()=>{const ctx={destination:{},createBiquadFilter(){throw Error('EQ must not run')},createGain(){throw Error('Gain must not run')},createDynamicsCompressor(){throw Error('Compression must not run')}};const p=new StreamPlayer(ctx,{raw:true});assert.equal(p.destination(),ctx.destination);assert.equal(p.tempo,1);});
