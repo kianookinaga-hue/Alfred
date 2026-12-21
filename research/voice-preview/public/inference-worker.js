@@ -15,6 +15,8 @@ const ORT_VERSION = "1.18.0";
 
 // Only the isolated research preview requests the threaded runtime.
 const PREVIEW_FAST = /(?:^|[?&])previewFast=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_EXPRESSIVE = /(?:^|[?&])expressive=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_STUDIO = /(?:^|[?&])studio=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_WIDE_BATCH = /(?:^|[?&])wideBatch=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_FAST_START = /(?:^|[?&])fastStart=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_TWO_THREADS = /(?:^|[?&])threads=2(?:&|$)/.test(self.location.search || "");
@@ -47,7 +49,7 @@ const LANGUAGE_BUNDLES = [
 const MODEL_STEMS = {
     mimi_encoder: PREVIEW_FIDELITY ? "mimi_encoder.onnx" : "mimi_encoder_int8.onnx",
     text_conditioner: PREVIEW_FIDELITY ? "text_conditioner.onnx" : "text_conditioner_int8.onnx",
-    flow_lm_main: "flow_lm_main_int8.onnx",
+    flow_lm_main: PREVIEW_STUDIO && PREVIEW_FIDELITY ? "flow_lm_main.onnx" : "flow_lm_main_int8.onnx",
     flow_lm_flow: PREVIEW_FIDELITY ? "flow_lm_flow.onnx" : "flow_lm_flow_int8.onnx",
     mimi_decoder: PREVIEW_FIDELITY ? "mimi_decoder.onnx" : "mimi_decoder_int8.onnx"
 };
@@ -55,12 +57,18 @@ const MODEL_STEMS = {
 const MAX_FRAMES = 500;
 const CHUNK_GAP_SEC = 0.25;
 const LOW_LATENCY_CUSTOM_GAP_SEC = 0.18;
-const LSD_STEPS = PREVIEW_FIDELITY ? 2 : 1;
+const LSD_STEPS = PREVIEW_EXPRESSIVE && PREVIEW_FIDELITY ? 3 : PREVIEW_FIDELITY ? 2 : 1;
 // Moderate latent sampling for the owner's original custom voice. Preserve
 // other voices, number of flow steps, conditioning, model and playback rate.
-const CUSTOM_VOICE_TEMPERATURE = PREVIEW_FIDELITY ? 0.65 : 0.50;
+const CUSTOM_VOICE_TEMPERATURE = PREVIEW_EXPRESSIVE && PREVIEW_FIDELITY ? 0.76 : PREVIEW_FIDELITY ? 0.65 : 0.50;
 const OTHER_VOICE_TEMPERATURE = 0.70;
 
+// A fixed seed is used only for the explicit A/B audition, not live dialogue.
+function voiceRandom(seed) {
+    if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return Math.random;
+    let state=seed>>>0;
+    return ()=>{state=(state+0x6D2B79F5)>>>0;let t=Math.imul(state^(state>>>15),1|state);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};
+}
 function sampleVoiceLatent(latent, voiceName, random = Math.random) {
     const std = Math.sqrt(voiceName === "custom" ? CUSTOM_VOICE_TEMPERATURE : OTHER_VOICE_TEMPERATURE);
     for (let i = 0; i < latent.length; i++) {
@@ -153,7 +161,7 @@ function lowMemoryMode() {
 
 function bundlePath(language, filename) {
     const fullPrecision = PREVIEW_FIDELITY && language === DEFAULT_LANGUAGE &&
-        /^(?:mimi_encoder|text_conditioner|flow_lm_flow|mimi_decoder)\.onnx$/.test(filename);
+        /^(?:mimi_encoder|text_conditioner|flow_lm_flow|mimi_decoder|flow_lm_main)\.onnx$/.test(filename);
     return `${fullPrecision ? self.location.origin + "/models-fidelity" : HF_CDN_BASE}/onnx/${language}/${filename}`;
 }
 
@@ -1603,7 +1611,7 @@ function splitIntoBestSentences(text, { interactive = false } = {}) {
 
 /* SPEECH GENERATION */
 
-async function startGeneration(text, voiceName, lowLatency = false) {
+async function startGeneration(text, voiceName, lowLatency = false, auditionSeed) {
     if (generationActive) return;
 
     generationActive = true;
@@ -1643,7 +1651,7 @@ async function startGeneration(text, voiceName, lowLatency = false) {
                 voiceName,
                 chunks,
                 framesAfterEos,
-                lowLatency
+                lowLatency,voiceRandom(auditionSeed)
             );
         }
 
@@ -1686,7 +1694,8 @@ async function runGenerationPipeline(
     voiceName,
     chunks,
     framesAfterEos,
-    lowLatency = false
+    lowLatency = false,
+    random = Math.random
 ) {
     const baseFlowState =
         voiceConditioningCache.get(voiceName);
@@ -1902,7 +1911,7 @@ async function runGenerationPipeline(
                 currentLatentDim
             );
 
-            sampleVoiceLatent(latent, voiceName);
+            sampleVoiceLatent(latent, voiceName, random);
 
             const dt = 1 / LSD_STEPS;
             const flowStart = performance.now();
@@ -2139,7 +2148,8 @@ self.onmessage = async function (event) {
             await startGeneration(
                 data.text,
                 data.voice || currentVoiceName,
-                data.lowLatency === true
+                data.lowLatency === true,
+                data.auditionSeed
             );
         }
 
