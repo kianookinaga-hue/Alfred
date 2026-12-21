@@ -2,7 +2,7 @@
 // reaches recognition or interruption. Partial text is UI-only.
 export function createDuplexEngine({
  recognize,verify,route=text=>text,respond,interrupt=()=>{},onPartial=()=>{},
- onError=()=>{},onOverflow=()=>{},maxPending=3
+ onError=()=>{},onOverflow=()=>{},maxPending=3,parallelLocalRecognition=false
 }){
  let epoch=0,active=false,queue=[],draining=false,reply=null;
  const current=generation=>active&&generation===epoch;
@@ -32,9 +32,12 @@ export function createDuplexEngine({
     const job=queue.shift();let accepted=false;
     try{
      if(current(job.generation)){
+      const local=parallelLocalRecognition?Promise.resolve().then(()=>recognize(job.audio)).then(text=>({text}),error=>({error})):null;
       const proof=await verify(job.audio);
+      const result=local?await local:null;
       if(current(job.generation)&&(proof===true||proof?.matched===true)){
-       const text=await recognize(job.audio,proof);
+       if(result?.error)throw result.error;
+       const text=local?result.text:await recognize(job.audio,proof);
        accepted=publish(text,{ownerVerified:proof?.matched===true},job.generation);
       }
      }
