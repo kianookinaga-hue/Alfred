@@ -18,10 +18,10 @@ function entry(role,text){const wrap=document.createElement('div');wrap.classNam
 // single-thread runtime is the default; threaded inference is opt-in research.
 const query=new URLSearchParams(location.search),trialThreads=query.get('runtime')==='fast',twoThreads=query.get('runtime')==='two';
 if(query.get('profile')==='03')profile.value='recording';
-const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'');
+const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(query.get('batch')==='wide'?'&wideBatch=1':'');
 function createEngine(){return new A.PocketEngine({
- makeWorker:()=>new Worker('./inference-worker.js?v=63&'+workerArgs()),
- makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=63&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')):null,
+ makeWorker:()=>new Worker('./inference-worker.js?v=64&'+workerArgs()),
+ makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=64&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')):null,
  onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player&&!reference)setState('load','Preparing original voice',s);}
 });}
 let engine=createEngine();
