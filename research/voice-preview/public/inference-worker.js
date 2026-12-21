@@ -15,6 +15,7 @@ const ORT_VERSION = "1.18.0";
 
 // Only the isolated research preview requests the threaded runtime.
 const PREVIEW_FAST = /(?:^|[?&])previewFast=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_WIDE_BATCH = /(?:^|[?&])wideBatch=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_FAST_START = /(?:^|[?&])fastStart=1(?:&|$)/.test(self.location.search || "");
 const PREVIEW_TWO_THREADS = /(?:^|[?&])threads=2(?:&|$)/.test(self.location.search || "");
 const PREVIEW_FIDELITY = /(?:^|[?&])fidelity=1(?:&|$)/.test(self.location.search || "");
@@ -1188,9 +1189,8 @@ async function saveConditioning(key,embedding,io){
     try{
         const record={key,embedding,checksum:await digestBytes(embedding.data)};
         if(PREVIEW_FAST_START)record.conditioned=await packConditionedState(voiceConditioningCache.get("custom"));
-        // Await the bounded local write so a normal reload can reuse it.
-        if(PREVIEW_FAST_START)await io("write",record);
-        else Promise.resolve(io("write",record)).catch(()=>{});
+        // Do not block voice readiness on the optional local database write.
+        Promise.resolve(io("write",record)).catch(()=>{});
     }catch(_){}
 }
 async function restoreVoiceConditioning(audio, useCache, io=voiceCacheIO) {
@@ -1677,7 +1677,7 @@ async function startGeneration(text, voiceName, lowLatency = false) {
 // The noninteractive studio path retains its previous batching.
 function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
     if (!lowLatency) return firstAudio ? 3 : 12;
-    if (PREVIEW_FAST_START && PREVIEW_FIDELITY) return 32;
+    if (PREVIEW_FAST_START && PREVIEW_FIDELITY && PREVIEW_WIDE_BATCH) return 32;
     if (firstAudio || bufferedSeconds < 1.2) return 6;
     return 12;
 }
