@@ -678,14 +678,14 @@ style="display:none">
 
 <script src="spoken-text.js?v=2"></script>
 <script src="speech-queue.js?v=8"></script>
-<script src="pocket-voice-core.js?v=9"></script>
+<script src="pocket-voice-core.js?v=10"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=10"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
 function exchange(type,data,expected,transfer=[],onChunk=null){return new Promise((resolve,reject)=>{const chunks=[];const timeout=setTimeout(()=>{cloneJob=null;cloneWorker?.terminate?.();cloneWorker=null;cloneReady=null;bootPromise=null;reject(Error('Voice engine timed out'))},90000);cloneJob=m=>{if(m.type==='audio_chunk'){const pcm=new Float32Array(m.data);if(onChunk)onChunk(pcm);else chunks.push(pcm);}if(m.type===expected||m.type==='error'){clearTimeout(timeout);cloneJob=null;m.type==='error'?reject(Error(m.error||'Voice engine error')):resolve(chunks)}};try{cloneWorker.postMessage({type,data},transfer)}catch(e){clearTimeout(timeout);cloneJob=null;reject(e)}})}
-async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=58'):new Worker('./inference-worker.js?v=58');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
+async function prepareClone(voice){if(cloneReady===voice.id)return; if(!cloneWorker){const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);cloneWorker=ios&&typeof MainThreadWorkerShim!=='undefined'?new MainThreadWorkerShim('./inference-worker.js?v=59'):new Worker('./inference-worker.js?v=59');cloneWorker.onmessage=e=>{if(e.data.type==='status')voiceStatus.textContent=e.data.status;cloneJob?.(e.data)};cloneWorker.onerror=e=>cloneJob?.({type:'error',error:e.message});cloneWorker._flushPendingOutbound?.();await exchange('load',{},'loaded')}const pcm=new Float32Array(voice.pcm);await exchange('encode_voice',{audio:pcm},'voice_encoded',[pcm.buffer]);cloneReady=voice.id}
 
 let speechQueue = Promise.resolve();
 const voiceStatus=document.getElementById('voice-status');
@@ -915,8 +915,8 @@ const pocketInputs=new Set();
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=58"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=58"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=59"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=59"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // Dedicated inference is optional. No user text is sent until the owner
@@ -966,14 +966,14 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
      const started=performance.now();
      let firstScheduledMs=null,firstScheduledFromQueueMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       adaptive:true,rate:dedicated?48000:24000,
+       adaptive:true,paceAware:!dedicated,lead:dedicated ? .35 : .18,prebuffer:dedicated ? .72 : .48,rate:dedicated?48000:24000,
        onFirst:at=>{const leadMs=Math.max(0,at-cloneContext.currentTime)*1000;firstScheduledMs=Math.round(performance.now()-started+leadMs);firstScheduledFromQueueMs=Math.round(performance.now()-queuedAt+leadMs);voiceStatus.textContent=dedicated?"Speaking with dedicated fast voice":"Speaking with original voice";}
      });
      pocketPlayer=player;
      voiceStatus.textContent=dedicated?"Connecting dedicated voice…":"Generating original voice…";
      // Generate each finalized segment while prior PCM is still playing.
      // The single player is drained only after the text producer seals the turn.
-     let totalAudio=0, generationMs=0, profile=expectedMossProfile;
+     let totalAudio=0, generationMs=0, firstChunkMs=null, profile=expectedMossProfile;
      const maxLength=dedicated?600:4000;
      let segment=input?await input.next():text;
      while(segment&&epoch===cloneEpoch&&!input?.cancelled){
@@ -986,10 +986,13 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
          else if(/[\uD800-\uDBFF]/.test(rest.charAt(length-1)))length--;
        }
        const line=rest.slice(0,length).trim();rest=rest.slice(length).trimStart();
-       const onChunk=pcm=>{if(epoch===cloneEpoch&&!input?.cancelled)player.push(pcm);};
+       player.beginSegment();
+       const onChunk=(pcm,metrics)=>{if(epoch===cloneEpoch&&!input?.cancelled)player.push(pcm,metrics);};
        const result=dedicated?await mossEngine.generate(line,onChunk,profile):await pocketEngine.generate(line,onChunk);
        if(dedicated&&result.profile)profile=result.profile;
        if(!result.ok||epoch!==cloneEpoch||input?.cancelled){player.cancel();return false;}
+       player.endSegment();
+       if(firstChunkMs===null&&Number.isFinite(result.firstMs))firstChunkMs=Math.round(result.firstMs);
        totalAudio+=result.audioSeconds;generationMs+=result.generatedMs;
       }
       if(!input)break;
@@ -1000,7 +1003,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},input=null,provi
      if(epoch!==cloneEpoch||input?.cancelled){player.cancel();return false;}
      if(!(await player.drain())||epoch!==cloneEpoch||input?.cancelled)return false;
      voiceStatus.textContent=ref.label+" ready"+(dedicated?"":AlfredPocketVoice.approved()?"":" — listening confirmation pending");
-     onMetrics({firstScheduledMs,firstScheduledFromQueueMs,audioSeconds:totalAudio,generationMs:Math.round(generationMs),underruns:player.underruns,profile});
+     onMetrics({firstScheduledMs,firstScheduledFromQueueMs,firstChunkMs,audioSeconds:totalAudio,generationMs:Math.round(generationMs),underruns:player.underruns,paceMode:player.paceMode,profile});
      return true;
    }catch(e){
      player?.cancel();
@@ -2204,7 +2207,7 @@ el("test-original-voice").onclick=async()=>{
     const played=await speakOriginal(phrase,epoch,ref,value=>{metrics=value;});
     if(!played||epoch!==cloneEpoch){status.textContent=voiceStatus.textContent||"Test interrupted. Try again.";return;}
     pocketPreview=ref;
-    status.textContent=ref.label+". Listen for Alfred’s original voice. First audio playback scheduled for "+metrics.firstScheduledMs+" ms after warm model start; "+metrics.underruns+" scheduling gaps.";
+    status.textContent=ref.label+". Listen for Alfred’s original voice. First audio playback scheduled for "+metrics.firstScheduledMs+" ms after warm model start; "+metrics.underruns+" scheduling gaps. "+(metrics.generationMs>0?(metrics.audioSeconds*1000/metrics.generationMs).toFixed(2)+"x real-time generation; ":"")+(metrics.paceMode==="buffered"?"buffered slow neural segment.":"streamed audio.");
     el("approve-original-voice").hidden=false;
   }catch(e){status.textContent=e.message;}
   finally{button.disabled=false;if(!active)setVoiceAudioSession("auto");}
@@ -2265,4 +2268,5 @@ if(speechCoreMode){
 </script><script src="./mobile-workspace.js?v=3"></script><script src="./vengeance-ui.js?v=3"></script>
 <script>VengeanceUI.mount("alfred");</script>
 </body></html>
+
 
