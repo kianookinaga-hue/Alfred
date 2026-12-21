@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluateInitiative,reflectOnOutcome} from '../research/japan-cognitive-core.mjs';
+const now=1000000, goal={id:'g',authorized:true,priority:1}, observations=[{id:'a',goalId:'g',at:now-1},{id:'b',goalId:'g',at:now-2}];
+const run=(overrides={})=>evaluateInitiative({now,goals:[goal],observations,...overrides});
+test('evidence-backed proposal requires approval',()=>assert.deepEqual(run().selected,{goalId:'g',score:1,evidence:['a','b'],action:'propose',requiresApproval:true}));
+test('unauthorized goals excluded',()=>assert.equal(run({goals:[{...goal,authorized:false}]}).selected,null));
+test('completed goals excluded',()=>assert.equal(run({goals:[{...goal,completed:true}]}).selected,null));
+test('no evidence no initiative',()=>assert.equal(run({observations:[]}).selected,null));
+test('cooldown',()=>assert.equal(run({lastAction:now-1000}).selected,null));
+test('future observations excluded',()=>assert.equal(run({observations:[{id:'a',goalId:'g',at:now+1}]}).selected,null));
+test('reflection deduplicates',()=>{const o={id:'a',status:'failure',at:now};const s=reflectOnOutcome({},o);assert.equal(reflectOnOutcome(s,o),s);});
+test('invalid outcome rejected',()=>assert.throws(()=>reflectOnOutcome({},{id:'a',status:'fake'})));
