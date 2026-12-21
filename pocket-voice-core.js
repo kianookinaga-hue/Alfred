@@ -287,11 +287,11 @@
   // Quality-first: queue a small amount of unmodified PCM before speaking.
   // A single gentle gain/compressor chain smooths volume across the entire reply.
   class StreamPlayer {
-    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,paceAware=false,rate=RATE}={}) {
+    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,paceAware=false,rate=RATE,clarity=false}={}) {
       this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.rate=rate===48000?48000:RATE;this.tempo=this.rate===RATE?tempo:1;
       this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
       this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
-      this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
+      this.clarity=clarity;this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
       // Only the original-device research path opts into pace-aware playback.
       // Fast producers stream early; a sub-real-time producer buffers a
       // complete neural segment rather than breaking speech mid-word.
@@ -301,6 +301,23 @@
     destination() {
       if(this.output)return this.output;
       const c=this.context;
+      if(this.clarity && typeof c.createBiquadFilter==="function" && typeof c.createGain==="function"){
+        // Playback-only presence EQ: retain the neural PCM and voice identity.
+        // Remove rumble/mud without heavy compression or pitch manipulation.
+        const hp=c.createBiquadFilter(), low=c.createBiquadFilter(), high=c.createBiquadFilter(), gain=c.createGain();
+        const chain=[hp,low,high,gain];
+        try {
+          hp.type="highpass";hp.frequency.value=75;hp.Q.value=.707;
+          low.type="lowshelf";low.frequency.value=300;low.gain.value=-2.5;
+          high.type="highshelf";high.frequency.value=2600;high.gain.value=3;
+          gain.gain.value=.88;
+          hp.connect(low);low.connect(high);high.connect(gain);gain.connect(c.destination);
+          this.masterNodes=chain;this.output=hp;return hp;
+        } catch {
+          for(const n of chain){try{n.disconnect()}catch{}}
+          return c.destination;
+        }
+      }
       if(typeof c.createGain!=="function"||typeof c.createDynamicsCompressor!=="function")return c.destination;
       const gain=c.createGain(), compressor=c.createDynamicsCompressor();
       try{
