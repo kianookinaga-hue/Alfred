@@ -258,7 +258,8 @@
   }
 
   class StreamPlayer {
-    constructor(context,{lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+    constructor(context,{completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+      this.completeReply=completeReply;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
       if(context.createBiquadFilter){
@@ -274,6 +275,11 @@
     push(pcm) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+      if(this.completeReply){
+        this.held.push(pcm);
+        this.heldSamples+=pcm.length;
+        return;
+      }
       const elapsed=this.clock()-this.started;
       // Probe a second chunk after a slow first pass. A slow model cannot
       // sustain live playback. Queue bounded phrases instead of broken words.
@@ -290,6 +296,16 @@
       this.schedule(pcm);
     }
     flush(){
+      if(this.completeReply){
+        if(this.cancelled||!this.heldSamples)return;
+        // One Web Audio source avoids both starvation and per-chunk timing drift.
+        const samples=new Float32Array(this.heldSamples);
+        let offset=0;
+        for(const chunk of this.held){samples.set(chunk,offset);offset+=chunk.length;}
+        this.held=[];this.heldSamples=0;
+        this.schedule(samples);
+        return;
+      }
       const chunks=this.held;
       this.held=[];this.heldSamples=0;
       for(const chunk of chunks)this.schedule(chunk);
@@ -320,7 +336,7 @@
     }
     disconnect(){for(const node of this.filters||[])node.disconnect();this.filters=[];}
     async drain(){this.flush();await this.last;this.disconnect();return this.first&&!this.cancelled;}
-    cancel(){this.disconnect();this.held=[];this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
+    cancel(){this.disconnect();this.held=[];this.heldSamples=0;this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 
   root.AlfredPocketVoice={conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};

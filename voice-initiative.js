@@ -27,12 +27,18 @@ export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime}
   const label=labels[a.lastCompletedJob];
   if(label)result.push({id:"review:"+a.lastExecutiveAt,expiresAt:a.lastExecutiveAt+30*MIN,text:"I've completed a background review of "+label+", sir."});
  }
+ const presence=fresh(runtime?.observedAt,now,35*MIN)?runtime.presence:null;
+ const hour=new Date(now-10*HOUR).getUTCHours();
+ if(presence?.question&&!presence.paused&&hour>=8&&hour<21&&presence.question.expiresAt>now&&
+    !runtime.voice?.announced?.includes(presence.question.id)&&!result.some(e=>/^(appointment|diagnostic|tasks):/.test(e.id))){
+  result.unshift(presence.question);
+ }
  const research=runtime?.research?.reports?.[0];
  if(fresh(runtime?.observedAt,now,35*MIN)&&fresh(research?.at,now,30*MIN)&&typeof research.label==="string"&&Array.isArray(research.sources)&&research.sources.length){
   result.push({id:"runtime:"+String(research.id).slice(0,88),expiresAt:research.at+30*MIN,text:"I've found public bibliography references on "+research.label+". I can go through them with you if you're interested."});
  }
  const desktopState=fresh(desktop?.updated,now,2*MIN)?"connected":Number.isFinite(desktop?.updated)&&desktop.updated>0&&desktop.updated<=now?"stale":null;
- return {events:result,desktopState};
+ return {events:result,desktopState,...(presence?.paused?{pauseFollowups:true}:{})};
 }
 export async function readVoiceAwareness(env,now=Date.now()){
  const keys={rows:"alfred-organizer-v1",engineering:"engineering:last-report",desktop:"batcomputer-bridge-status-v1",awareness:"alfred-self-awareness-v1",runtime:RUNTIME_MIRROR};

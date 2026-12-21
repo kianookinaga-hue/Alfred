@@ -1,3 +1,4 @@
+import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
 import { awarenessIntent, readAwareness, describeAwareness, awarenessContext } from "./self-awareness.js";
@@ -329,7 +330,7 @@ export default {
             });
           }
 
-          const runtimeReply=await runtimeDecision(body.message,env);
+          const runtimeReply=await runtimeDecision(body.message,env,request);
           const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(body.message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(body.message) ? describeAwareness(await readAwareness(env)) : (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
           if (localReply !== null) {
             try {
@@ -670,7 +671,20 @@ async function runtimeSignal(env,event){
     return r.ok?(await r.json()).view:null;
   }catch{return null;}
 }
-async function runtimeDecision(message,env){
+async function runtimeDecision(message,env,request){
+  const command=parseReminder(message);
+  if(command){
+    if(command.error)return command.error;
+    try{
+      const security=await incidentCall(env,"status");
+      if(!security||incidentDenied(security)||request.headers.get("Origin")!==new URL(request.url).origin||
+         !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))
+        return "Please sign in again to manage reminders.";
+      const response=await centerCall(env,{app:"alfred",action:"voice-reminder",message,epoch:security.revokedBefore||0});
+      if(response.ok)return (await response.json()).reply;
+    }catch{}
+    return "I couldn't confirm that reminder. Please check your pending reminders.";
+  }
   const notification=notificationIntent(message);
   if(notification)return describeNotifications(await readNotificationHistory(env),notification);
   const mode=runtimeIntent(message),topic=runtimeInterestIntent(message);
@@ -771,7 +785,7 @@ const replica = {
       }
       const honoluluIntent=honoluluReadIntent(message);
       if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
-      const runtimeReply=await runtimeDecision(message,env);
+      const runtimeReply=await runtimeDecision(message,env,request);
       const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);

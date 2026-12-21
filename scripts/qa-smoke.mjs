@@ -55,6 +55,13 @@ try{
  r=await post("/api/alfred",{message:"List my notifications"});
  const history=await r.json();
  check("actual persisted push receipts recalled via speech brain",r.status===200&&/Notification test received/.test(history.reply)&&/provider accepted/.test(history.reply)&&/attempt failed/.test(history.reply));
+ const countSuccess=()=>requests.filter(x=>x.host==="web.push.apple.com"&&x.path==="/success").length;
+ const before=countSuccess();
+ r=await post("/api/alfred",{message:"Alfred, remind me in one second to check the garage"});
+ const booked=await r.json();
+ check("spoken reminder confirmed by the owner queue",r.ok&&/Queued.*check the garage/.test(booked.reply));
+ for(let i=0;i<50&&countSuccess()===before;i++)await new Promise(resolve=>setTimeout(resolve,100));
+ check("alarm dispatched an encrypted reminder to the isolated provider",countSuccess()===before+1);
  r=await post("/api/notifications",{action:"notification-history"});
  check("private history cannot be accessed through push management",r.status===400);
  const kv=await mf.getKVNamespace("MEMORY"),now=Date.now(),day=new Date(now-36000000).toISOString().slice(0,10);

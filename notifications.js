@@ -1,3 +1,4 @@
+import {parseReminder,change,dispatch} from "./reminders.js";
 import {beginNotification,finishNotification,notificationHistory} from "./notification-memory.js";
 import { metacognitiveCycle } from "./metacognitive-core.js";
 import {advanceRuntime,runtimeStatus,cleanRuntimeEvent} from "./persistent-runtime.js";
@@ -94,10 +95,34 @@ export async function decideCheckin(env,context,infer=runConversation){
 }
 export class PushCenter {
  constructor(state,env){this.state=state;this.env=env;this.keys=null;state.blockConcurrencyWhile(async()=>{this.keys=await state.storage.get("vapid");if(!this.keys){this.keys=await generateVapid();await state.storage.put("vapid",this.keys)}})}
+ async reminderDevices(epoch){
+  const devices=await this.state.storage.list({prefix:"sub:",limit:12});
+  return [...devices].filter(([,row])=>row.app==="alfred"&&row.epoch===epoch);
+ }
+ async alarm(){
+  await dispatch(this.state.storage,Date.now(),async job=>{
+   const sec=await this.checkinSecurity();
+   if(!sec||sec.unavailable)return "retry";
+   if(incidentDenied(sec)||(sec.revokedBefore||0)!==job.epoch)return "revoked";
+   for(const [id,row] of await this.reminderDevices(job.epoch)){
+    if(await this.deliver(id,row,"voice-reminder-"+job.id,"Reminder: "+job.title))return "accepted";
+   }
+   return "retry";
+  });
+ }
  async fetch(request){
   try{
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
    const b=await request.json(),app=b.app;
+   if(b.action==="voice-reminder"&&app==="alfred"){
+    const sec=await this.checkinSecurity();
+    if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
+    const cmd=parseReminder(b.message);
+    if(!cmd||cmd.error)return json({error:"Invalid reminder"},400);
+    if(cmd.op==="add"&&!(await this.reminderDevices(b.epoch)).length)
+     return json({reply:"Enable Alfred notifications on your device first. Nothing was scheduled."});
+    return json({reply:await change(this.state.storage,cmd,b.epoch)});
+   }
    if(b.action==="runtime-event"&&app==="alfred"){
     const event=cleanRuntimeEvent(b.event);
     if(!event)return json({error:"Invalid runtime event"},400);
@@ -314,7 +339,7 @@ export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

@@ -70,3 +70,21 @@ test("new shared text conversation is reflected instead of replaying stale voice
  f.advance(16*MIN);f.kv.set("alfred-unified-history",[{role:"user",content:"New Batcomputer text"},{role:"assistant",content:"Text response"}]);
  await f.fire({kind:"observe",id:"shared"});assert.equal(f.reflections.length,2);assert.equal(f.reflections.at(-1),null);
 });
+test("runtime tracks active reminder retries without sharing message text or revoked entries",async()=>{
+ const f=setup();
+ f.map.set("voice-reminders-v1",{rows:[{epoch:1,at:T,retryAt:T+MIN,attempts:1,title:"sensitive reminder"},{epoch:0,at:T}]});
+ const result=await f.fire({kind:"session",id:"queue-check"});
+ assert.deepEqual(result.view.world.voiceReminders,{pending:1,retrying:1,nextAt:T+MIN});
+ assert.ok(!JSON.stringify(result.view).includes("sensitive reminder"));
+});
+test("a completed voice turn survives a background observation and retires after speech",async()=>{
+ const f=setup();
+ await f.fire({kind:"turn",id:"open-project",user:"I'm working on my project",assistant:"Of course."});
+ f.advance(120*MIN);
+ const {view}=await f.fire({kind:"observe",id:"later-scan"});
+ assert.equal(view.presence.topic,"Project");
+ const q=view.presence.question;
+ assert.ok(q);
+ await f.fire({kind:"initiative",source:q.id,assistant:q.text,id:"question-played"});
+ assert.equal((await runtimeStatus(f.store)).presence.topic,null);
+});

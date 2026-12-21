@@ -6,6 +6,7 @@ const apps=["alfred","batcomputer"];
 const source=app=>app==="batcomputer"?"Batcomputer":"Alfred";
 const clean=(s,n)=>typeof s==="string"?s.slice(0,n):"";
 export function notificationReason(tag){
+ if(/^voice-reminder-\d+$/.test(tag))return "an owner-requested voice reminder";
  const reasons={"test":"an owner-requested notification test","background-test":"an owner-requested background delivery test","calendar":"an upcoming calendar entry","report":"a scheduled report became ready","daily-diagnostics":"a recent Batcomputer diagnostic review","awareness-review":"repeated system diagnostics needed attention","runtime-research":"verified public research references were collected"};
  return Object.hasOwn(reasons,tag)?reasons[tag]:/^check-in-\d{4}-\d{2}-\d{2}$/.test(tag)?"a previous check-in decision":"a reason not recorded by the transport";
 }

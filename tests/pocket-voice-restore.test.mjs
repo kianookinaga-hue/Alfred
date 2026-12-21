@@ -222,3 +222,46 @@ test("custom sampling repeats per phrase without sharing state with other jobs",
  assert.equal(new Set(values).size,1024);
  assert.match(source,/voiceName === "custom" \? customVoiceNoise\(\) : Math.random/);
 });
+test("complete reply stays continuous through slow chunks and the old eight-second boundary",async()=>{
+ const c=context();const player=new P.StreamPlayer(c,{completeReply:true});
+ for(let i=0;i<40;i++){
+  player.push(new Float32Array(i%2?5760:6240).fill(.15));
+  c.currentTime+=i<2?.08:1.5;
+  assert.equal(c.nodes.length,0);
+ }
+ const done=player.drain();
+ assert.equal(c.nodes.length,1);
+ assert.equal(c.nodes[0].buffer.duration,10);
+ assert.equal(player.underruns,0);
+ c.nodes[0].onended();
+ assert.equal(await done,true);
+});
+test("stopping a complete reply discards pending audio and stops active audio",async()=>{
+ for(const started of [false,true]){
+  const c=context(),player=new P.StreamPlayer(c,{completeReply:true});
+  player.push(pcm());
+  const done=started?player.drain():null;
+  player.cancel();player.push(pcm());
+  assert.equal(await (done||player.drain()),false);
+  assert.equal(c.nodes.length,Number(started));
+  if(started)assert.ok(c.nodes[0].stopped);
+ }
+});
+test("network timeout expires before playback and a multi-sentence turn speaks only once",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const script=html.slice(html.indexOf("async function submitVoiceTurn"),html.indexOf("document.getElementById('owner-lock')",html.indexOf("async function submitVoiceTurn")));
+ const calls=[],receipts=[],notices=[],timers=new Set();
+ const reply="Very good, sir. Shall we continue?";
+ const env={active:true,processing:false,turn:0,session:1,performance,AbortController,
+  setTimeout:fn=>{timers.add(fn);return fn},clearTimeout:fn=>timers.delete(fn),
+  AlfredSignature:{intent:()=>null},batCommand:()=>null,
+  el:()=>({classList:{add(){},remove(){}}}),notice:x=>notices.push(x),
+  cancelClone:()=>calls.push("cancel"),conversationAttention:{spoke(){}},voiceInitiative:null,
+  brain:{respond:async(_s,_stream,_signal,onProgress)=>{onProgress?.("Very good, sir. Shall");return reply}},
+  speak:async s=>{calls.push(s);for(const cb of timers)cb();return true;},
+  reportRuntimeEvent:kind=>receipts.push(kind)};
+ vm.runInNewContext(script,env);
+ await env.submitVoiceTurn(1,async()=>"What do you suggest?");
+ assert.deepEqual(calls,[reply]);
+ assert.deepEqual(receipts,["turn"]);assert.equal(timers.size,0);
+});

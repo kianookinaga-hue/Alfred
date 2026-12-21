@@ -6,6 +6,7 @@ export function createVoiceInitiative({
  loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
  setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
 }){
+ let paused=false;
  let running=false,opening=false,openingAttempts=0,events=[],desktop=null,desktopEvent=null;
  let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
  let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
@@ -49,7 +50,7 @@ export function createVoiceInitiative({
     const event=nextEvent,token=revision,attemptSession=sessionAbort;
     claim(event);
     const prefix=greet();
-    const text=event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
+    const text=event?.id.startsWith("thread:")?event.text:event?prefix.split(". ")[0].replace(/[.!?]$/,"")+". "+event.text:prefix;
     const played=await say(text,event?.id);
     if(played&&event&&running&&sessionAbort===attemptSession)remember(event.id);
     // A failed greeting may retry once in a quiet window. If it included an
@@ -88,18 +89,22 @@ export function createVoiceInitiative({
   try{
    const result=await readEvents(sessionAbort.signal);
    if(!running||sessionAbort.signal.aborted)return;
+   paused=result?.pauseFollowups===true;
+   if(paused){cancelDecision();opening=false;}
    events=(Array.isArray(result?.events)?result.events:[]).filter(valid).slice(0,6);
+   if(paused)events=events.filter(e=>/^(appointment|diagnostic|tasks):/.test(e.id));
    // Do not announce the initial offline state or claim that a missing
    // workstation heartbeat means cloud data is inaccessible.
    const current=result?.desktopState;
    if(current==="connected"||current==="stale"){
-    if(desktop!==null&&desktop!==current){
+    if(!paused&&desktop!==null&&desktop!==current){
      const id="desktop:"+current+":"+Math.floor(now()/3600000);
      const text=current==="connected"?"The Batcomputer display has synchronized again, sir.":"I haven't seen a recent Batcomputer display heartbeat, sir. It may simply be offline.";
      desktopEvent={id,text,expiresAt:now()+60000};
     }
     desktop=current;
    }else{desktop=null;desktopEvent=null;}
+   if(paused)desktopEvent=null;
    wake(0);
   }catch{events=[];desktopEvent=null;}
   finally{
@@ -124,7 +129,7 @@ export function createVoiceInitiative({
   replied(history){
    if(!running)return;
    lastSpoke=now();cancelDecision();
-   if(Array.isArray(history)&&history.length>=2)pending={history:history.slice(-4),at:now()+quietMs};
+   if(!paused&&Array.isArray(history)&&history.length>=2)pending={history:history.slice(-4),at:now()+quietMs};
    wake(0);
   },
   refresh(){if(running)void sample();},
