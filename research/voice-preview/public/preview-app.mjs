@@ -10,9 +10,12 @@ mode.onchange=()=>{try{localStorage.setItem('alfred-preview-audio-mode',mode.val
 const audioSession=kind=>playbackMode(navigator.audioSession,kind);
 const setState=(phase,title,detail='')=>{document.body.dataset.phase=phase;$('state').textContent=title;$('detail').textContent=detail;};
 function entry(role,text){const wrap=document.createElement('div');wrap.className='entry '+(role==='You'?'user':'');const label=document.createElement('b');label.textContent=role;const body=document.createElement('span');body.textContent=text;wrap.append(label,body);$('chat').append(wrap);$('chat').scrollTop=$('chat').scrollHeight;return body;}
+// The actual browser benchmark was slower with four threads. The validated
+// single-thread runtime is the default; threaded inference is opt-in research.
+const trialThreads=new URLSearchParams(location.search).get('runtime')==='fast';
 const engine=new A.PocketEngine({
- makeWorker:()=>new Worker('./inference-worker.js?v=60&previewFast=1'),
- makeCompatibilityWorker:()=>new Worker('./inference-worker.js?v=60&previewSafe=1'),
+ makeWorker:()=>new Worker('./inference-worker.js?v=61&'+(trialThreads?'previewFast=1':'previewSafe=1')),
+ makeCompatibilityWorker:trialThreads?()=>new Worker('./inference-worker.js?v=61&previewSafe=1'):null,
  onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player)setState('load','Preparing original voice',s);}
 });
 async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
@@ -128,6 +131,6 @@ async function stop(){enabled=false;stopOutput();await releaseCapture();audioSes
 $('start').onclick=start;$('stop').onclick=stop;
 $('interrupt').onclick=async()=>{stopOutput();mode.disabled=false;await resumeListening(epoch);};
 $('test').onclick=()=>run('Good evening, Kiano. I am ready when you are.',true);
-$('source').onclick=async()=>{if(working)return;working=true;mode.disabled=true;$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();await warm();if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,clarity:true});setState('speak','Original recording','Reference audio, not generated speech.');p.push(reference.pcm.slice(0,5*24000));await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Reference unavailable',e.message);}finally{if(id===epoch){working=false;mode.disabled=false;$('interrupt').disabled=true;player=null;}}};
+$('source').onclick=async()=>{if(working)return;working=true;mode.disabled=true;$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();const recording=reference||await A.loadReference({readVoices:async()=>[]});if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,clarity:true});setState('speak','Original recording','Reference audio, not generated speech.');p.push(recording.pcm.slice(0,5*24000));await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Reference unavailable',e.message);}finally{if(id===epoch){working=false;mode.disabled=false;$('interrupt').disabled=true;player=null;}}};
 $('form').onsubmit=e=>{e.preventDefault();const v=$('msg').value;if(v.trim()&&!working){$('msg').value='';void run(v);}};
 window.addEventListener('pagehide',()=>{void stop();});
