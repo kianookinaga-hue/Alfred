@@ -155,6 +155,16 @@ export async function advanceRuntime(env,store,raw,epoch,{clock=Date.now,securit
   if(s.seen.includes(event.id))return {state:s,duplicate:true};
   s.seen=[...s.seen,event.id].slice(-256);
   if(s.epoch!==(epoch||0)){s.epoch=epoch||0;s.research.lease=null;s.reflection.lease=null;}
+  // Recover interrupted reflection work after its durable lease expires.
+  if(s.reflection.lease&&s.reflection.lease.until<=now){
+   if(!s.reflection.pending){
+    s.reflection.pending=true;
+    s.reflection.pendingSource=s.reflection.lease.useVoice?"voice":"shared";
+   }
+   s.reflection.lease=null;
+   s.reflection.status="interrupted";
+   log(s,"reflection",now,"interrupted","Recovered an expired reflection lease; work is pending retry.");
+  }
   if(s.revision===0&&!s.interest.length)interest(s,"metacognition",now);
   const timely=now>=s.lastProbe;
   const changes=timely?Object.keys(source.hashes).filter(k=>source.hashes[k]!==null&&source.hashes[k]!==s.hashes[k]):[];
