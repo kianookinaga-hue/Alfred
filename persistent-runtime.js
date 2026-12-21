@@ -139,7 +139,17 @@ export function describeRuntime(s,mode="status",now=Date.now()){
  return parts.join(" ")+" I respond to recorded changes, not unobserved surroundings.";
 }
 function activeEpoch(security,epoch){return !!security&&!incidentDenied(security)&&(security.revokedBefore||0)===(epoch||0)}
-async function mirror(env,state,now){try{await env.MEMORY.put(RUNTIME_MIRROR,JSON.stringify(runtimeView(state,now)))}catch{}}
+// Serialize mirror writes within the owning runtime isolate; durable storage remains authoritative.
+let mirrorQueue=Promise.resolve();
+let mirroredRevision=-1;
+async function mirror(env,state,now){
+ const task=mirrorQueue.then(async()=>{
+  if(state.revision<mirroredRevision)return;
+  try{await env.MEMORY.put(RUNTIME_MIRROR,JSON.stringify(runtimeView(state,now)));mirroredRevision=state.revision;}catch{}
+ });
+ mirrorQueue=task.catch(()=>{});
+ await task;
+}
 async function researchSources(env,topic){
  const spec=TOPICS[topic];if(!spec)return [];
  const data=await fetchPublicSources(env,{kind:"academic",query:spec.query});
