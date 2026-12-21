@@ -943,11 +943,12 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        completeReply:false,
+       lead:0.12,
        onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      pocketPlayer=player;
      voiceStatus.textContent="Preparing speech…";
-     // Stream fresh PCM as it arrives; retain adaptive buffering for slow devices.
+     // Live mode: schedule PCM immediately with a short playback lead.
      let rest=String(text).trim();
      if(prepared){player.push(prepared);rest="";}
      let totalAudio=prepared?prepared.length/AlfredPocketVoice.RATE:0, generationMs=0;
@@ -1644,6 +1645,8 @@ async function startBarge({gesture=false}={}) {
     const speakerAbort=new AbortController();
     captureSpeakerAbort=speakerAbort;
     const speakerKey=getAccessKey();
+    const hearingModules=Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+    hearingModules.catch(()=>{});
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
     if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
@@ -1655,7 +1658,7 @@ async function startBarge({gesture=false}={}) {
     const detector = createUtteranceDetector(context.sampleRate);
     const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=parallel1"),import("./voice-initiative.mjs?v=6")]);
     if(!active||id!==session)return;
-    const [adapter,pcm]=await Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+    const [adapter,pcm]=await hearingModules;
     if(!active||id!==session)return;
     const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
     speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
