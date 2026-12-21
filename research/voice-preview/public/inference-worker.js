@@ -1318,7 +1318,7 @@ async function loadBundle(
 
         customVoiceEmbedding = null;
 
-        const nextResource = name => PREVIEW_FAST_START && !lowMemoryMode() ? beginStartupResource(bundlePath(language,MODEL_STEMS[name]),name) : null;
+        const nextResource = name => PREVIEW_FAST_START && !PREVIEW_STUDIO && !lowMemoryMode() ? beginStartupResource(bundlePath(language,MODEL_STEMS[name]),name) : null;
         const mainTask=nextResource("flow_lm_main");
         textConditionerSession = await loadModel(language,"text_conditioner",1,firstModelTask);
         const flowTask=nextResource("flow_lm_flow");
