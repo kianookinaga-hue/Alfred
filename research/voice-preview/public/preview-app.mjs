@@ -127,7 +127,7 @@ async function run(text,voiceTest=false,turnStart=performance.now()){
    const producer=(async()=>{
     try{
      const segmenter=fidelity()?null:new SentenceStream(v=>input.push(v));
-     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text,stream:true}),signal:replyController.signal});
+     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text,stream:true,rapid:rapid()}),signal:replyController.signal});
      const answer=await readReply(response,full=>{if(id===epoch){output.textContent=full;segmenter?.update(full);}});
      if(id!==epoch)return;if(segmenter)segmenter.finish(answer);else input.push(answer);output.textContent=answer;history.push({role:'user',content:text},{role:'assistant',content:answer});history=history.slice(-16);
     }finally{input.seal();}
@@ -136,7 +136,7 @@ async function run(text,voiceTest=false,turnStart=performance.now()){
   }
   if(id===epoch)await resumeListening(id);
  }catch(e){if(id===epoch){replyController?.abort();input.cancel();engine.cancel();player?.cancel();await resumeListening(id);setState('error','Preview needs attention',e.message);}}
- finally{if(id===epoch){working=false;lockControls(false);$('interrupt').disabled=true;speechInput=null;}}
+ finally{if(id===epoch){working=false;lockControls(false);$('interrupt').disabled=true;speechInput=null;if(rapid()&&!enabled&&!hearingReady&&!loadingHearing)void initHearing().catch(()=>{});}}
 }
 async function onFrames(frames,rate,turnStart){
  if(!enabled||!hearingReady||hearingPending)return;const t=performance.now(),wasWorking=working;
