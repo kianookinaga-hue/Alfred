@@ -94,6 +94,23 @@ export async function decideCheckin(env,context,infer=runConversation){
 }
 export class PushCenter {
  constructor(state,env){this.state=state;this.env=env;this.keys=null;state.blockConcurrencyWhile(async()=>{this.keys=await state.storage.get("vapid");if(!this.keys){this.keys=await generateVapid();await state.storage.put("vapid",this.keys)}})}
+ async armCognitiveWake(now=Date.now()){
+  const storage=this.state.storage;
+  const existing=await storage.getAlarm();
+  if(existing===null)await storage.setAlarm(now+300000);
+ }
+ async alarm(){
+  const sec=await this.checkinSecurity();
+  if(!sec||incidentDenied(sec))return;
+  const epoch=sec.revokedBefore||0;
+  try{
+   const r=await advanceRuntime(this.env,this.state.storage,{kind:"observe",id:"wake:"+Math.floor(Date.now()/300000)},epoch);
+   if(r?.researchCompleted)await this.notifyRuntimeResult(r.view,r.researchCompleted,epoch);
+  }finally{
+   const latest=await this.checkinSecurity();
+   if(latest&&!incidentDenied(latest)&&(latest.revokedBefore||0)===epoch)await this.armCognitiveWake();
+  }
+ }
  async fetch(request){
   try{
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
@@ -117,6 +134,8 @@ export class PushCenter {
     return json({history:await notificationHistory(this.state.storage)});
    }
    if(b.action==="scheduled"){
+    const wakeSecurity=await this.checkinSecurity();
+    if(wakeSecurity&&!incidentDenied(wakeSecurity)&&(wakeSecurity.revokedBefore||0)===(b.epoch||0))await this.armCognitiveWake().catch(()=>{});
     let pushFailed=false;
     try{await this.run(b.now,b.reportCount,b.epoch)}catch(e){pushFailed=true;console.error("[ALFRED] Scheduled push review failed",e?.name||"Error")}
     try{await executiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Executive review failed",e?.name||"Error")}
