@@ -139,7 +139,17 @@ export function describeRuntime(s,mode="status",now=Date.now()){
  return parts.join(" ")+" I respond to recorded changes, not unobserved surroundings.";
 }
 function activeEpoch(security,epoch){return !!security&&!incidentDenied(security)&&(security.revokedBefore||0)===(epoch||0)}
-async function mirror(env,state,now){try{await env.MEMORY.put(RUNTIME_MIRROR,JSON.stringify(runtimeView(state,now)))}catch{}}
+// Serialize mirror writes within the owning runtime isolate; durable storage remains authoritative.
+let mirrorQueue=Promise.resolve();
+let mirroredRevision=-1;
+async function mirror(env,state,now){
+ const task=mirrorQueue.then(async()=>{
+  if(state.revision<mirroredRevision)return;
+  try{await env.MEMORY.put(RUNTIME_MIRROR,JSON.stringify(runtimeView(state,now)));mirroredRevision=state.revision;}catch{}
+ });
+ mirrorQueue=task.catch(()=>{});
+ await task;
+}
 async function researchSources(env,topic){
  const spec=TOPICS[topic];if(!spec)return [];
  const data=await fetchPublicSources(env,{kind:"academic",query:spec.query});
@@ -155,6 +165,16 @@ export async function advanceRuntime(env,store,raw,epoch,{clock=Date.now,securit
   if(s.seen.includes(event.id))return {state:s,duplicate:true};
   s.seen=[...s.seen,event.id].slice(-256);
   if(s.epoch!==(epoch||0)){s.epoch=epoch||0;s.research.lease=null;s.reflection.lease=null;}
+  // Recover interrupted reflection work after its durable lease expires.
+  if(s.reflection.lease&&s.reflection.lease.until<=now){
+   if(!s.reflection.pending){
+    s.reflection.pending=true;
+    s.reflection.pendingSource=s.reflection.lease.useVoice?"voice":"shared";
+   }
+   s.reflection.lease=null;
+   s.reflection.status="interrupted";
+   log(s,"reflection",now,"interrupted","Recovered an expired reflection lease; work is pending retry.");
+  }
   if(s.revision===0&&!s.interest.length)interest(s,"metacognition",now);
   const timely=now>=s.lastProbe;
   const changes=timely?Object.keys(source.hashes).filter(k=>source.hashes[k]!==null&&source.hashes[k]!==s.hashes[k]):[];

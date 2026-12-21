@@ -9,7 +9,14 @@ function fixture(){
  const env={MEMORY:{get:async key=>key==="alfred-organizer-v1"?rows:{at:new Date(now).toISOString(),ok:true,checks:[]}}};
  return {store,env,rows};
 }
-test("executive has bounded Honolulu opportunities",()=>{assert.equal(executiveWindow(now),"2026-12-17:5");assert.equal(executiveWindow(now-3*3600000),null);assert.equal(executiveWindow(now+10*3600000),null);});
+test("executive has bounded Honolulu opportunities throughout 24 hours",()=>{
+ const midnight=Date.parse("2026-12-17T00:00:00-10:00");
+ const slots=new Set();
+ for(let h=0;h<24;h++){const slot=executiveWindow(midnight+h*3600000);assert.equal(slot,"2026-12-17:"+Math.floor(h/2));slots.add(slot);}
+ assert.equal(slots.size,12);
+ assert.equal(executiveWindow(midnight+24*3600000),"2026-12-18:0");
+ assert.equal(executiveWindow(NaN),null);
+});
 test("AI can choose only permitted read-only jobs or silence",async()=>{
  for(const job of ["daily-plan","task-review","system-review","idle"])assert.equal(parseExecutiveChoice(JSON.stringify({job})),job);
  assert.equal(parseExecutiveChoice('{"job":"send-email"}'),null);assert.equal(parseExecutiveChoice("invalid"),null);

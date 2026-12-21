@@ -6,7 +6,6 @@ const KEY="alfred-executive-state-v1";
 export function executiveWindow(now){
  if(!Number.isFinite(now))return null;
  const local=new Date(now-36000000),hour=local.getUTCHours();
- if(hour<8||hour>=20)return null;
  return local.toISOString().slice(0,10)+":"+Math.floor(hour/2);
 }
 export function parseExecutiveChoice(raw){
