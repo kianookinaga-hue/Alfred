@@ -905,10 +905,27 @@ function getSessionOptions() {
     if (lowMemoryMode()) {
         options.enableCpuMemArena = false;
         options.enableMemPattern = false;
-        options.graphOptimizationLevel = "disabled";
+        // Keep the low-memory arena settings, but permit inexpensive graph
+        // rewrites on mobile. A session that rejects this profile retries
+        // exactly the original disabled-optimization settings.
+        options.graphOptimizationLevel = "basic";
     }
 
     return options;
+}
+
+async function createVoiceSession(bytes) {
+    const options = getSessionOptions();
+    try {
+        return await runtime.InferenceSession.create(bytes, options);
+    } catch (error) {
+        if (!lowMemoryMode() || options.graphOptimizationLevel !== "basic") throw error;
+        status("Retrying compatible mobile inference settings...");
+        return await runtime.InferenceSession.create(bytes, {
+            ...options,
+            graphOptimizationLevel: "disabled"
+        });
+    }
 }
 
 async function releaseSession(session) {
@@ -981,9 +998,8 @@ async function loadModel(language, name, number, startupResource = null) {
     );
 
     try {
-        return await runtime.InferenceSession.create(
-            new Uint8Array(await (await (startupResource ? takeStartupResource(startupResource) : fetchResource(url, name))).arrayBuffer()),
-            getSessionOptions()
+        return await createVoiceSession(
+            new Uint8Array(await (await (startupResource ? takeStartupResource(startupResource) : fetchResource(url, name))).arrayBuffer())
         );
 
     } catch (error) {
@@ -1009,9 +1025,8 @@ async function ensureEncoderSessionLoaded() {
     );
 
     mimiEncoderSession =
-        await runtime.InferenceSession.create(
-            new Uint8Array(await (await fetchResource(url, 'Voice encoder')).arrayBuffer()),
-            getSessionOptions()
+        await createVoiceSession(
+            new Uint8Array(await (await fetchResource(url, 'Voice encoder')).arrayBuffer())
         );
 
     status("Voice encoder ready", "idle");
@@ -1448,7 +1463,7 @@ function prepareTextPrompt(text) {
     };
 }
 
-function splitIntoBestSentences(text) {
+function splitIntoBestSentences(text, { interactive = false } = {}) {
     const prepared = prepareTextPrompt(text);
 
     if (!prepared.text) {
@@ -1473,6 +1488,17 @@ function splitIntoBestSentences(text) {
         if (!value) continue;
 
         const ids = tokenizerProcessor.encodeIds(value);
+
+        // An interactive response can begin with a complete, short sentence.
+        // In slower-than-real-time mode this avoids holding a whole paragraph
+        // before the first continuous audio. Never insert or discard words,
+        // and don't split on a one-word abbreviation or a long first sentence.
+        if (interactive && sentences.length > 1 && chunks.length === 0 &&
+            !currentChunk && value.split(/\s+/).length >= 3 &&
+            ids.length <= Math.min(18, currentMaxTokenPerChunk)) {
+            chunks.push(value);
+            continue;
+        }
 
         if (ids.length > currentMaxTokenPerChunk) {
             if (currentChunk) {
@@ -1549,7 +1575,7 @@ async function startGeneration(text, voiceName, lowLatency = false) {
         const {
             chunks,
             framesAfterEos
-        } = splitIntoBestSentences(text);
+        } = splitIntoBestSentences(text, { interactive: lowLatency && voiceName === "custom" });
 
         if (!chunks.length) {
             throw new Error("No text supplied.");
@@ -1595,14 +1621,15 @@ async function startGeneration(text, voiceName, lowLatency = false) {
     }
 }
 
-// During the start of a streaming reply decode smaller batches to avoid
-// the original 3-frame / 12-frame startup gap. Larger batches resume when
-// enough audio is buffered. This changes batching, not voice conditioning.
+// The original low-latency path decoded three 80 ms frames at a time.
+// That repeatedly runs the stateful decoder before the playback buffer is
+// large enough to start. A six-frame batch supplies a 480 ms startup
+// reserve in one decoder invocation and amortizes decoder launch overhead.
+// Keep the same autoregressive frames, decoder state, voice and sample rate.
+// The noninteractive studio path retains its previous batching.
 function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
-    if (firstAudio) return 3;
-    if (!lowLatency) return 12;
-    if (bufferedSeconds < 0.6) return 3;
-    if (bufferedSeconds < 1.2) return 6;
+    if (!lowLatency) return firstAudio ? 3 : 12;
+    if (firstAudio || bufferedSeconds < 1.2) return 6;
     return 12;
 }
 
@@ -1714,7 +1741,7 @@ async function runGenerationPipeline(
         let chunkTime = 0;
         let chunkEnded = false;
 
-        async function decodePending(last) {
+        async function decodePending(last, chunkEnd = false) {
             if (!pending.length || !isGenerating) {
                 return;
             }
@@ -1774,6 +1801,7 @@ async function runGenerationPipeline(
                         genTimeSec: chunkTime / 1000,
                         isFirst: firstAudio,
                         isLast: last,
+                        chunkEnd,
                         chunkStart
                     }
                 },
@@ -1828,6 +1856,7 @@ async function runGenerationPipeline(
             sampleVoiceLatent(latent, voiceName);
 
             const dt = 1 / LSD_STEPS;
+            const flowStart = performance.now();
 
             for (let i = 0; i < LSD_STEPS; i++) {
                 const flowResult =
@@ -1849,6 +1878,10 @@ async function runGenerationPipeline(
                     latent[j] += direction[j] * dt;
                 }
             }
+
+            const flowElapsed = performance.now() - flowStart;
+            totalFlowTime += flowElapsed;
+            chunkTime += flowElapsed;
 
             pending.push(
                 new Float32Array(latent)
@@ -1887,7 +1920,8 @@ async function runGenerationPipeline(
             ) {
                 await decodePending(
                     finalFrame &&
-                    chunkIndex === chunks.length - 1
+                    chunkIndex === chunks.length - 1,
+                    finalFrame
                 );
             }
 
@@ -2087,4 +2121,5 @@ console.log(
     "ALFRED // GATEWAY:",
     HF_CDN_BASE
 );
+
 
