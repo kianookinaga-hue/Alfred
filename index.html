@@ -1865,16 +1865,16 @@ function interruptVoiceTurn(){
  }
 }
 // Cognitive observation is non-blocking and does not alter speech or authorize actions.
-const cognitiveCoreReady=import("./cognitive-core.mjs?v=1").catch(()=>null);
-let cognitiveReflection={}, cognitiveObservations=[], cognitiveSequence=0;
+const cognitiveCoreReady=import("./continuous-cognition.mjs?v=1").catch(()=>null);
+const cognitiveGoals=[{id:"conversation-quality",authorized:true,priority:1}];
+let cognitiveState={},cognitiveSequence=0;
 function observeCognitiveTurn(status){
  const at=Date.now(),id=String(at)+"-"+(++cognitiveSequence);
  cognitiveCoreReady.then(core=>{
   if(!core)return;
-  cognitiveReflection=core.reflectOnOutcome(cognitiveReflection,{id,status,at});
-  cognitiveObservations=[...cognitiveObservations,{id,goalId:"conversation-quality",at}].slice(-128);
-  const assessment=core.evaluateInitiative({now:at,observations:cognitiveObservations,goals:[{id:"conversation-quality",authorized:true,priority:1}]});
-  window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment,historySize:cognitiveReflection.history.length}}));
+  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-observation",type:"observation",goalId:"conversation-quality",at},cognitiveGoals);
+  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-outcome",type:"outcome",goalId:"conversation-quality",status,at},cognitiveGoals);
+  window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment:cognitiveState.assessment,historySize:cognitiveState.reflection.history.length,predictions:cognitiveState.predictions}}));
  }).catch(()=>{});
 }
 async function submitVoiceTurn(id, readTranscript, replySignal) {
