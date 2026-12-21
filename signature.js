@@ -1,0 +1,37 @@
+// Only complete, non-actionable phrases may bypass reasoning. Never match
+// a prefix of a longer request, especially a reminder or cancellation.
+(function(root){
+ // Treat stored clips strictly as data. Fresh synthesis works without this cache.
+ if(root.document)fetch("/voice-05d5-samples.json",{credentials:"same-origin",cache:"no-store"})
+  .then(r=>r.ok?r.json():null).then(data=>{if(data)root.AlfredSamples=data}).catch(()=>{});
+ const lines={
+  here:"I'm here, sir. What's on your mind?",
+  thanks:"You're very welcome, sir.",
+  space:"Of course. I'll give you some space.",
+  garage:"Still thinking about the Batcomputer, sir? We could pick up where we left off.",
+  voice:"How did the voice sound to you, sir? I'm curious what you would change.",
+  plan:"You mentioned a project earlier. Would it help to work through the next step together?",
+  back:"Welcome back, sir. Shall we pick up where we left off?",
+  done:"Nicely done, sir."
+ };
+ function intent(text){
+  const s=text.trim().toLowerCase().replace(/’/g,"'").replace(/[.!?,]+$/,"").replace(/^(?:hey )?alfred[, ]+/,"").replace(/[, ]+alfred$/,"").trim();
+  if(/^(?:are you (?:still )?there|you there|can you hear me|hello|hey|hi)$/.test(s))return "here";
+  if(/^(?:thanks|thank you|thanks a lot|thank you very much|cheers)$/.test(s))return "thanks";
+  if(/^(?:i need some space|give me some space|i'm busy|not now|leave me alone)$/.test(s))return "space";
+  if(/^(?:i'm back|we can talk now|i'm free now)$/.test(s))return "back";
+  if(/^(?:i finished it|i've finished it|all done|i fixed it|i solved it)$/.test(s))return "done";
+  return null;
+ }
+ const keyFor=text=>Object.keys(lines).find(k=>lines[k]===text.replace("I am curious","I'm curious"));
+ function prepared(text,approval){
+  if(approval)return null;
+  const key=keyFor(text);
+  const data=key&&root.AlfredSamples?.[key];
+  if(typeof data!=="string"||data.length>600000||data.length<6400||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
+  if(data.length%4!==0)return null;
+  const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+  return Float32Array.from(new Int16Array(bytes.buffer),x=>x/32768);
+ }
+ root.AlfredSignature={lines:Object.freeze(lines),intent,prepared};
+})(globalThis);

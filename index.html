@@ -587,12 +587,12 @@ style="display:none">
   <div id="voice-settings" hidden>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
-      <option value="local">Original cloned voice (on device)</option>
+      <option value="local">Alfred 05D.5 (on device)</option>
     </select>
     <button type="button" id="test-voice">Test current voice</button>
-    <button type="button" id="test-original-voice">Restore and listen to original voice</button>
+    <button type="button" id="test-original-voice">Preview saved voice profile</button>
     <button type="button" id="approve-original-voice" hidden>Confirm this original voice</button>
-    <button type="button" id="revert-original-voice" hidden>Reset voice confirmation</button>
+    <button type="button" id="revert-original-voice" hidden>Use approved 05D.5 voice</button>
     <p id="voice-test-status" role="status" aria-live="polite"></p>
     <p id="original-voice-status" role="status" aria-live="polite"></p>
   </div>
@@ -667,7 +667,9 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=5"></script>
-<script src="pocket-voice-core.js?v=1"></script>
+<script src="signature.js"></script>
+
+<script src="pocket-voice-core.js?v=05d5-release1"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=8"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -896,20 +898,21 @@ const pocketUtterances=[];
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=53"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=53"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=54"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=54"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.
 function warmOriginalVoice(){
  const approval=AlfredPocketVoice.approved();
- if(pocketReference&&(!approval||(pocketReference.sourceId===approval.sourceId&&pocketReference.digest===approval.digest))){
+ if(pocketReference&&(approval ? pocketReference.sourceId===approval.sourceId&&pocketReference.digest===approval.digest : pocketReference.sourceId===AlfredPocketVoice.BUNDLED)){
    return pocketEngine.warm(pocketReference).then(()=>pocketReference);
  }
  if(originalWarm)return originalWarm;
  const promise=(async()=>{
    voiceStatus.textContent="Checking original voice recording…";
-   const ref=await AlfredPocketVoice.loadReference({approval});
+   // An unconfirmed profile in Voice Studio is never a live speaker.
+   const ref=await AlfredPocketVoice.loadReference({approval,bundledDefault:true});
    await pocketEngine.warm(ref);
    pocketReference=ref;
    voiceStatus.textContent=ref.label+" ready"+(approval?"":" — listening confirmation pending");
@@ -928,7 +931,8 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
    speaking=true;
    try{
      unlockCloneAudio();
-     const ref=preview||await warmOriginalVoice();
+     const prepared=!preview&&AlfredSignature.prepared(String(text).trim(),AlfredPocketVoice.approved());
+     const ref=prepared?{label:"Alfred 05D.5"}:preview||await warmOriginalVoice();
      if(preview)await pocketEngine.warm(ref);
      if(epoch!==cloneEpoch)return false;
      if(!cloneContext)throw Error("Audio is unavailable on this device.");
@@ -938,14 +942,15 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      const started=performance.now();
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       onFirst:()=>{firstScheduledMs=Math.round(performance.now()-started);voiceStatus.textContent="Speaking with original voice";}
+       onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      pocketPlayer=player;
      voiceStatus.textContent="Generating original voice…";
      // The model's existing sentence splitter preserves delivery; schedule each
      // PCM chunk immediately instead of waiting for the entire reply.
      let rest=String(text).trim();
-     let totalAudio=0, generationMs=0;
+     if(prepared){player.push(prepared);rest="";}
+     let totalAudio=prepared?prepared.length/AlfredPocketVoice.RATE:0, generationMs=0;
      while(rest&&epoch===cloneEpoch){
        let length=Math.min(4000,rest.length);
        if(rest.length>length){
@@ -1881,7 +1886,8 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     latestSpeech="";
     notice("Heard: " + heard);
 
-    const direct=batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
+    const simple=AlfredSignature.intent(heard);
+    const direct=simple?AlfredSignature.lines[simple]:batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
     if(!isCurrent())return;
     const early=new AlfredEarlySpeech((text,previous)=>{
       if(!isCurrent()||controller.signal.aborted)return false;
@@ -1898,11 +1904,11 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = await early.finish(reply);
+    const played = simple?await speak(reply):await early.finish(reply);
     if (played && isCurrent()){
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
-      voiceInitiative?.replied(brain.getHistory());
+      if(!simple)voiceInitiative?.replied(brain.getHistory());
       voiceInitiative?.refresh();
     }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
@@ -2006,7 +2012,7 @@ el("test-original-voice").onclick=async()=>{
   const phrase="Good evening, Kiano. I'm here. How may I help you?";
   latestSpeech=phrase;
   try{
-    const ref=await warmOriginalVoice();
+    const ref=await AlfredPocketVoice.loadReference({approval:AlfredPocketVoice.approved()});
     if(epoch!==cloneEpoch)return;
     status.textContent=ref.label+". Preparing local model. The first load may take a while.";
     let metrics;
@@ -2039,7 +2045,7 @@ el("revert-original-voice").onclick=async()=>{
     AlfredPocketVoice.revoke();pocketReference=null;pocketPreview=null;
     el("approve-original-voice").hidden=true;
     refreshOriginalProvider();
-    el("original-voice-status").textContent="Confirmation reset. Alfred will use the original local reference; saved voice profiles are unchanged.";
+    el("original-voice-status").textContent="Alfred will use the approved 05D.5 recording; saved voice profiles are unchanged.";
     prewarmVoice();
   }finally{button.disabled=false;}
 };
@@ -2053,7 +2059,7 @@ el("test-voice").onclick = async () => {
   unlockCloneAudio();
   try {
     const played = await speak("Alfred here. Ready when you are, sir.");
-    status.textContent = played ? "Original voice ready." : (voiceStatus.textContent || "Local voice playback failed.");
+    status.textContent = played ? (pocketReference?.label||"Original voice")+" ready." : (voiceStatus.textContent || "Local voice playback failed.");
   } finally {
     button.disabled = false;
     if(!active)setVoiceAudioSession("auto");

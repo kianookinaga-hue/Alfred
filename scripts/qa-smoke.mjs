@@ -35,6 +35,14 @@ try{
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
  r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
+ const voiceKv=await mf.getKVNamespace("MEMORY");
+ for(const [path,key,type] of [["/alfred-05d5.wav","voice-05d5-reference-v1","audio/wav"],["/voice-05d5-samples.json","voice-05d5-samples-v1","application/json"]]){
+  await voiceKv.put(key,"synthetic-private-test");
+  const anon=await mf.dispatchFetch(origin+path,{redirect:"manual"});
+  check("private voice denied without cookie "+path,!anon.ok);
+  const signed=await mf.dispatchFetch(origin+path,{headers:{Cookie:cookie}});
+  check("private voice accessible to owner "+path,signed.ok&&signed.headers.get("Content-Type")===type&&signed.headers.get("Cache-Control").includes("no-store")&&await signed.text()==="synthetic-private-test");
+ }
  const s=await makeSub("success"),f=await makeSub("failure");
  for(const sub of [s,f]){
   r=await post("/api/notifications",{action:"enable",subscription:sub});

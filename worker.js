@@ -155,6 +155,15 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    if (url.pathname === "/alfred-05d5.wav" || url.pathname === "/voice-05d5-samples.json") {
+      const headers = {"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"};
+      if (request.method !== "GET" || !security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))
+        return new Response(null,{status:404,headers});
+      const wav = url.pathname.endsWith(".wav");
+      const bytes = await env.MEMORY.get(wav ? "voice-05d5-reference-v1" : "voice-05d5-samples-v1","arrayBuffer");
+      if (!bytes) return new Response(null,{status:503,headers});
+      return new Response(bytes,{headers:{...headers,"Content-Type":wav?"audio/wav":"application/json"}});
+    }
     if (["/notifications","/api/notifications"].includes(url.pathname)) {
       if (!security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||"")) return json({error:"Owner sign-in required"},401);
       if(url.pathname==="/notifications") return request.method==="GET"?pushAssets(url.pathname,"alfred"):json({error:"Method not allowed"},405);

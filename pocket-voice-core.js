@@ -4,8 +4,9 @@
 (function(root) {
   "use strict";
   const RATE = 24000;
-  const APPROVAL = "alfred-pocket-voice-approved-v1";
-  const BUNDLED = "bundled-alfred";
+  // Keep older confirmations intact without letting them override the new recording.
+  const APPROVAL = "alfred-pocket-voice-05d5-v1";
+  const BUNDLED = "alfred-05d5";
   const MAX_PCM = RATE * 10;
   const err = text => new Error(text);
   const validText = text => typeof text === "string" && text.trim() && text.length <= 4000;
@@ -77,7 +78,7 @@
   function revoke(storage=root.localStorage) {storage.removeItem(APPROVAL);}
 
   async function loadBundled() {
-    const response=await fetch("/alfred-voice.mp3.mp3",{credentials:"same-origin",cache:"default"});
+    const response=await fetch("/alfred-05d5.wav",{credentials:"same-origin",cache:"default"});
     if(!response.ok) throw err("Alfred's original recording is unavailable.");
     const audio=await response.arrayBuffer();
     const Audio=root.AudioContext||root.webkitAudioContext;
@@ -97,16 +98,16 @@
     } finally {await ctx.close().catch(()=>{});}
   }
 
-  async function loadReference({approval=null,storage=root.localStorage,readVoices=readSavedVoices,readBundled=loadBundled,hash=fingerprint}={}) {
+  async function loadReference({approval=null,bundledDefault=false,storage=root.localStorage,readVoices=readSavedVoices,readBundled=loadBundled,hash=fingerprint}={}) {
     let row=null,pcm,sourceId,label;
-    if(approval?.sourceId===BUNDLED) {
-      pcm=await readBundled();sourceId=BUNDLED;label="Original recording";
+    if(approval?.sourceId===BUNDLED||(!approval&&bundledDefault)) {
+      pcm=await readBundled();sourceId=BUNDLED;label="Alfred 05D.5";
     } else {
       const voices=await readVoices();
       row=approval ? voices.find(v=>String(v.id)===approval.sourceId) : chooseSavedVoice(voices,storage.getItem("alfred-clone-id"));
       if(row) {pcm=pcmCopy(row.pcm);sourceId=String(row.id);label="Recovered saved Alfred voice";}
       else if(approval) throw err("Your approved Alfred voice profile is missing. Restore and listen again.");
-      else {pcm=await readBundled();sourceId=BUNDLED;label="Original recording (saved profile not found)";}
+      else {pcm=await readBundled();sourceId=BUNDLED;label="Alfred 05D.5 (saved profile not found)";}
     }
     pcm=pcmCopy(pcm);
     const digest=await hash(pcm);
@@ -131,7 +132,7 @@
     break(error) {
       const job=this.pending;this.pending=null;
       if(job){clearTimeout(job.timer);job.reject(error);}
-      const worker=this.worker;this.worker=null;this.readyDigest=null;
+      const worker=this.worker;this.worker=null;this.readyDigest=null;this.replay=null;
       try{worker?.terminate();}catch{}
     }
     arm(job) {
@@ -205,7 +206,7 @@
           }
           const audio=new Float32Array(reference.pcm);
           await this.command("encode_voice",{audio},"voice_encoded",undefined,[audio.buffer]);
-          this.readyDigest=reference.digest;
+          this.replay=null;this.readyDigest=reference.digest;
         } catch(e) {this.break(e);throw e;}
       })();
       this.warming={digest:reference.digest,promise};
@@ -215,7 +216,27 @@
     generate(text,onChunk) {
       if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
       if(!this.readyDigest||!this.worker)return Promise.reject(err("Original voice is not ready."));
-      return this.command("generate",{text:text.trim(),voice:"custom",lowLatency:true},"stream_ended",onChunk);
+      if(this.pending)return Promise.reject(err("The original voice is already busy."));
+      text=conversational(text.trim());
+      // Keep at most one short completed reply in RAM for exact repeats.
+      const previous=this.replay;
+      if(previous?.text===text&&previous.digest===this.readyDigest&&this.clock()-previous.at<60000){
+        return Promise.resolve().then(()=>{
+          for(const chunk of previous.chunks)onChunk(chunk.slice());
+          return {ok:true,firstMs:0,generatedMs:0,audioSeconds:previous.seconds,replayed:true};
+        });
+      }
+      this.replay=null;
+      const chunks=[];
+      let samples=0;
+      return this.command("generate",{text,voice:"custom",lowLatency:true},"stream_ended",pcm=>{
+        samples+=pcm.length;
+        if(samples<=RATE*8)chunks.push(pcm.slice());
+        onChunk(pcm);
+      }).then(result=>{
+        if(result.ok&&samples<=RATE*8)this.replay={text,digest:this.readyDigest,chunks,seconds:result.audioSeconds,at:this.clock()};
+        return result;
+      });
     }
     cancel() {
       const job=this.pending;
@@ -227,21 +248,68 @@
     }
   }
 
+  // Spoken-only rendering. Leave identifiers, numbers and quoted text alone.
+  function conversational(text){
+    if(/["“”`]|https?:|\\/.test(text))return text;
+    return text.replace(/\bI am\b/g,"I'm").replace(/\bI have (?=found|checked|finished|saved|noticed|reviewed|been)\b/gi,"I've ")
+      .replace(/\bI will\b/g,"I'll").replace(/\bIt is\b/g,"It's")
+      .replace(/\bThat is\b/g,"That's")
+      .replace(/([.!?])\s+sir[.!]$/i,", sir$1").replace(/([,;])\s+/g,"$1 ");
+  }
+
   class StreamPlayer {
-    constructor(context,{lead=0.35,onFirst=()=>{}}={}) {
+    constructor(context,{lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+      this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
+      this.output=context.destination;
+      if(context.createBiquadFilter){
+        const bass=context.createBiquadFilter(),clarity=context.createBiquadFilter();
+        bass.type="highpass";bass.frequency.value=65;bass.Q.value=-3;
+        clarity.type="peaking";clarity.frequency.value=2900;clarity.Q.value=1;clarity.gain.value=1.6;
+        bass.connect(clarity);clarity.connect(context.destination);
+        this.output=bass;this.filters=[bass,clarity];
+      }
       this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
     push(pcm) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+      const elapsed=this.clock()-this.started;
+      // Probe a second chunk after a slow first pass. A slow model cannot
+      // sustain live playback. Queue bounded phrases instead of broken words.
+      if(!this.first&&!this.held.length&&this.lead===null&&elapsed>Math.max(500,2000*pcm.length/RATE)){
+        this.probeAt=elapsed;this.batch=true;
+      }else if(this.held.length===1&&!this.first){
+        this.batch=elapsed-this.probeAt>1000*pcm.length/RATE;
+      }
+      if(this.batch||this.held.length){
+        this.held.push(pcm);this.heldSamples+=pcm.length;
+        if(!this.batch||this.heldSamples>=RATE*8)this.flush();
+        return;
+      }
+      this.schedule(pcm);
+    }
+    flush(){
+      const chunks=this.held;
+      this.held=[];this.heldSamples=0;
+      for(const chunk of chunks)this.schedule(chunk);
+    }
+    schedule(pcm){
       const c=this.context;
       const b=c.createBuffer(1,pcm.length,RATE);
       b.getChannelData(0).set(pcm);
-      const n=c.createBufferSource();n.buffer=b;n.connect(c.destination);
+      const n=c.createBufferSource();n.buffer=b;n.connect(this.output);
       const now=c.currentTime;
       if(this.first && this.next<now){this.underruns++;}
-      const at=(!this.first||this.next<now)?now+this.lead:this.next;
+      // Keep 285 ms of scheduling headroom including the first chunk.
+      // After a gap, rebuild the full recovery buffer.
+      const lead=this.lead??(this.first?0.35:Math.max(0.045,0.285-b.duration));
+      const at=(!this.first||this.next<now)?now+lead:this.next;
+      // Smooth only true onsets, never the boundaries of contiguous chunks.
+      if(!this.first||this.next<now){
+        const samples=b.getChannelData(0), ramp=Math.min(72,samples.length);
+        for(let i=0;i<ramp;i++)samples[i]*=i/ramp;
+      }
       let finish;
       this.last=new Promise(r=>{finish=r;});
       const end=()=>{if(this.nodes.delete(n)){try{n.disconnect();}catch{}finish();}};
@@ -250,9 +318,10 @@
       this.next=at+b.duration;
       if(!this.first){this.first=true;this.onFirst(at);}
     }
-    async drain(){await this.last;return this.first&&!this.cancelled;}
-    cancel(){this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
+    disconnect(){for(const node of this.filters||[])node.disconnect();this.filters=[];}
+    async drain(){this.flush();await this.last;this.disconnect();return this.first&&!this.cancelled;}
+    cancel(){this.disconnect();this.held=[];this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 
-  root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
+  root.AlfredPocketVoice={conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
 })(globalThis);

@@ -1478,6 +1478,18 @@ function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
     return 12;
 }
 
+// Restart the same noise trajectory for each custom-voice phrase. Text
+// conditioning still controls phonemes and prosody. Never seed global RNG.
+function customVoiceNoise() {
+    let state = 0x414c4652;
+    return () => {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        return ((state >>> 0) + 0.5) / 4294967296;
+    };
+}
+
 async function runGenerationPipeline(
     voiceName,
     chunks,
@@ -1520,6 +1532,7 @@ async function runGenerationPipeline(
     ) {
         if (!isGenerating) break;
 
+        const noise = voiceName === "custom" ? customVoiceNoise() : Math.random;
         const flowState = cloneState(baseFlowState);
 
         const mimiState = initStateFromManifest(
@@ -1697,14 +1710,14 @@ async function runGenerationPipeline(
                 currentLatentDim
             );
 
-            const std = Math.sqrt(0.7);
+            const std = Math.sqrt(voiceName === "custom" ? 0.5 : 0.7);
 
             for (let i = 0; i < latent.length; i++) {
                 let u = 0;
                 let v = 0;
 
-                while (u === 0) u = Math.random();
-                while (v === 0) v = Math.random();
+                while (u === 0) u = noise();
+                while (v === 0) v = noise();
 
                 latent[i] =
                     Math.sqrt(-2 * Math.log(u)) *

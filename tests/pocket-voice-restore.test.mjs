@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=53"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=54"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -178,4 +178,47 @@ test("worker decode batches adapt to estimated playback buffer without changing 
  assert.equal(threshold(true,true,0),3);assert.equal(threshold(false,true,.2),3);
  assert.equal(threshold(false,true,.8),6);assert.equal(threshold(false,true,1.3),12);
  assert.equal(threshold(false,false,0),12);
+});
+test("slow synthesis queues a contiguous phrase and cancellation drops held audio",()=>{
+ let ms=0;
+ const c=context(),p=new P.StreamPlayer(c,{clock:()=>ms});
+ ms=1000;p.push(pcm().slice(0,5760));
+ ms=1800;p.push(pcm().slice(0,5760));
+ assert.equal(c.nodes.length,0);
+ p.drain();
+ assert.equal(c.nodes.length,2);
+ assert.equal(c.nodes[1].when,c.nodes[0].when+.24);
+ const other=new P.StreamPlayer(c,{clock:()=>ms});
+ ms=3000;other.push(pcm().slice(0,5760));other.cancel();other.drain();
+ assert.equal(c.nodes.length,2);
+});
+test("short exact replay is isolated from changes to the reference",async()=>{
+ const {e,workers}=engine();await e.warm(ref());
+ const job=e.generate("Certainly.",()=>{});
+ workers[0].emit("audio_chunk",{data:pcm()});workers[0].emit("stream_ended");await job;
+ let size=0;
+ assert.equal((await e.generate("Certainly.",p=>size+=p.length)).replayed,true);
+ assert.equal(size,24000);
+ await e.warm(ref("10","b".repeat(64)));
+ assert.equal(e.replay,null);
+});
+test("live default ignores unconfirmed saved voices and honors a confirmed speaker",async()=>{
+ const opts={bundledDefault:true,storage:storage({"alfred-clone-id":"9"}),readVoices:async()=>[record(9)],readBundled:async()=>pcm(.4),hash};
+ const bundled=await P.loadReference(opts);
+ assert.equal(bundled.sourceId,P.BUNDLED);
+ const saved=await P.loadReference({...opts,bundledDefault:false});
+ assert.equal(saved.sourceId,"9");
+ assert.equal((await P.loadReference({...opts,approval:saved})).sourceId,"9");
+ await assert.rejects(P.loadReference({...opts,approval:saved,readVoices:async()=>[]}),/missing/);
+});
+test("custom sampling repeats per phrase without sharing state with other jobs",async()=>{
+ const source=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
+ const scope={self:{location:{origin:"https://alfred.test"},postMessage(){}},console:{log(){}}};
+ vm.createContext(scope);vm.runInContext(source,scope);
+ const stream=scope.customVoiceNoise();
+ const values=Array.from({length:1024},stream);
+ assert.deepEqual(values,Array.from({length:1024},scope.customVoiceNoise()));
+ assert.ok(values.every(x=>x>0&&x<1));
+ assert.equal(new Set(values).size,1024);
+ assert.match(source,/voiceName === "custom" \? customVoiceNoise\(\) : Math.random/);
 });
