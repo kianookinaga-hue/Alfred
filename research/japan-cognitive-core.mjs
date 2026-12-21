@@ -3,7 +3,7 @@ export function evaluateInitiative({observations=[],goals=[],now=Date.now(),last
  const candidates=[];
  for(const goal of goals){
   if(!goal?.id||goal.completed||goal.authorized!==true)continue;
-  const evidence=observations.filter(o=>o.goalId===goal.id&&Number.isFinite(o.at)&&o.at<=now&&now-o.at<3600000);
+  const evidence=[...new Map(observations.filter(o=>o?.id&&o.goalId===goal.id&&Number.isFinite(o.at)&&o.at<=now&&now-o.at<3600000).map(o=>[o.id,o])).values()];
   if(!evidence.length)continue;
   const score=Math.min(1,Math.max(0,Number(goal.priority)||0))*Math.min(1,evidence.length/2);
   candidates.push({goalId:goal.id,score,evidence:evidence.map(o=>o.id),action:"propose",requiresApproval:true});
