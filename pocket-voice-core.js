@@ -160,7 +160,7 @@
         try {
           const pcm=message.data instanceof Float32Array?message.data:new Float32Array(message.data);
           if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
-          job.onChunk(pcm);
+          job.onChunk(pcm,message.metrics||{});
           job.samples+=pcm.length;
           if(job.firstMs===null)job.firstMs=this.clock()-job.started;
         } catch(e){job.error=e;this.cancel();}
@@ -287,11 +287,16 @@
   // Quality-first: queue a small amount of unmodified PCM before speaking.
   // A single gentle gain/compressor chain smooths volume across the entire reply.
   class StreamPlayer {
-    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,rate=RATE}={}) {
+    constructor(context,{lead=0.35,prebuffer=0.72,onFirst=()=>{},tempo=1,adaptive=false,paceAware=false,rate=RATE}={}) {
       this.context=context;this.lead=lead;this.prebuffer=prebuffer;this.onFirst=onFirst;this.rate=rate===48000?48000:RATE;this.tempo=this.rate===RATE?tempo:1;
       this.nodes=new Map();this.next=0;this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
       this.pending=[];this.pendingSamples=0;this.rebuffering=false;this.output=null;this.masterNodes=[];
       this.adaptive=adaptive;this.previousArrival=null;this.previousDuration=0;this.fastIntervals=0;this.firstAt=null;this.firstArrival=null;
+      // Only the original-device research path opts into pace-aware playback.
+      // Fast producers stream early; a sub-real-time producer buffers a
+      // complete neural segment rather than breaking speech mid-word.
+      this.paceAware=paceAware;this.segmentStarted=null;this.segmentArrival=null;
+      this.probePace=false;this.holdSegment=false;this.paceMode="streaming";
     }
     destination() {
       if(this.output)return this.output;
@@ -331,31 +336,65 @@
       this.next=at+b.duration;
       if(!this.first){this.first=true;this.firstAt=at;this.onFirst(at);}
     }
+    beginSegment(){
+      if(!this.paceAware||this.cancelled)return;
+      this.segmentStarted=this.context.currentTime;this.segmentArrival=null;
+      if(!this.first&&!this.pending.length){this.probePace=false;this.holdSegment=false;}
+    }
+    endSegment(){
+      if(!this.paceAware||this.cancelled)return;
+      // The generation finished, including short replies with less than a
+      // normal startup buffer. Never wait for another chunk that won't arrive.
+      if(this.pending.length)this.flush();
+      this.probePace=false;this.holdSegment=false;
+    }
     flush() {
       if(this.cancelled||!this.pending.length)return;
-      const queued=this.pending;this.pending=[];this.pendingSamples=0;this.rebuffering=false;
-      for(const pcm of queued)this.schedule(pcm);
+      const queued=this.pending,samples=this.pendingSamples;
+      this.pending=[];this.pendingSamples=0;this.rebuffering=false;
+      this.probePace=false;this.holdSegment=false;
+      if(this.paceAware&&this.tempo===1&&queued.length>1){
+        // One source for the reserve avoids per-chunk scheduling overhead.
+        // All PCM is copied unchanged, including genuine pauses.
+        const joined=new Float32Array(samples);let offset=0;
+        for(const pcm of queued){joined.set(pcm,offset);offset+=pcm.length;}
+        this.schedule(joined);
+      }else for(const pcm of queued)this.schedule(pcm);
     }
-    push(pcm) {
+    push(pcm,metrics={}) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
-      const now=this.context.currentTime;
+      const now=this.context.currentTime,duration=pcm.length/this.rate;
       if(this.firstArrival===null)this.firstArrival=now;
+      if(this.paceAware&&!this.first&&this.segmentStarted!==null){
+        if(this.segmentArrival===null){
+          // Conditioning can make the first chunk slow even when subsequent
+          // decoding is fast: wait for a second measurement before deciding.
+          this.probePace=now-this.segmentStarted>duration*1.25+.15;
+        }else if(this.probePace){
+          this.probePace=false;
+          if(now-this.segmentArrival>=duration){this.holdSegment=true;this.paceMode="buffered";}
+        }
+      }
+      this.segmentArrival=now;
       if(this.previousArrival!==null){
         const interval=now-this.previousArrival;
-        // Compare arrival cadence to the duration of the preceding chunk.
-        // Retain the conservative refill policy if the producer is uneven.
         this.fastIntervals=interval>0&&interval<=this.previousDuration*.60?this.fastIntervals+1:0;
       }
-      this.previousArrival=now;this.previousDuration=pcm.length/this.rate;
+      this.previousArrival=now;this.previousDuration=duration;
       if(!this.first||this.rebuffering||this.next<now){
-        if(this.first&&!this.rebuffering){this.underruns++;this.rebuffering=true;}
+        if(this.first&&!this.rebuffering){
+          this.underruns++;this.rebuffering=true;
+          if(this.paceAware){this.holdSegment=true;this.paceMode="buffered";}
+        }
         this.pending.push(pcm);this.pendingSamples+=pcm.length;
-        // A single fast interval can be a burst before a long decoder stall.
-        // Require two consecutive fast intervals before reducing startup reserve.
         const threshold=this.adaptive&&!this.first&&this.fastIntervals>=2
           ? Math.min(this.prebuffer,.48):this.prebuffer;
-        if(this.pendingSamples/this.rate+1e-9>=threshold)this.flush();
+        if(this.paceAware&&(this.holdSegment||this.probePace)){
+          // Finish the neural segment before resuming a slow producer. This
+          // trades some start delay for continuous intra-segment speech.
+          if(metrics.chunkEnd===true)this.flush();
+        }else if(this.pendingSamples/this.rate+1e-9>=threshold||this.paceAware&&metrics.chunkEnd===true)this.flush();
       }else this.schedule(pcm);
     }
     async drain(){
@@ -468,4 +507,5 @@
 
   root.AlfredPocketVoice={RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,SpeechInput,MossEngine,PCM16Decoder,MOSS_RATE,fasterPCM,SPEECH_TEMPO};
 })(globalThis);
+
 
