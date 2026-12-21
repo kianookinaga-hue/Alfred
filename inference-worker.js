@@ -7,14 +7,23 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 57;
+const BUILD = 58;
 const VOICE_CONDITIONING_DB = "alfred-voice-conditioning-v1";
 const MODEL_CACHE_VERSION = "alfred-models-english-v49";
 
 const ORT_VERSION = "1.18.0";
 
-const ORT_CDN_BASE =
-    `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+// Only the isolated research preview requests the threaded runtime.
+const PREVIEW_FAST = /(?:^|[?&])previewFast=1(?:&|$)/.test(self.location.search || "");
+const PREVIEW_SAFE = /(?:^|[?&])previewSafe=1(?:&|$)/.test(self.location.search || "");
+const ORT_CDN_BASE = PREVIEW_FAST || PREVIEW_SAFE
+    ? self.location.origin + "/runtime/onnx/"
+    : `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+function voiceThreadCount() {
+    if (PREVIEW_SAFE || !self.crossOriginIsolated) return 1;
+    if (PREVIEW_FAST) return Math.max(1, Math.min(navigator.hardwareConcurrency || 2, lowMemoryMode() ? 2 : 4));
+    return lowMemoryMode() ? 1 : Math.min(navigator.hardwareConcurrency || 4, 8);
+}
 
 const HF_CDN_BASE =
     self.location.origin + "/models";
@@ -280,27 +289,21 @@ async function loadOrt() {
     runtime.env.logLevel = "error";
 
     if (lowMemoryMode()) {
-        runtime.env.wasm.numThreads = 1;
+        runtime.env.wasm.numThreads = voiceThreadCount();
         runtime.env.wasm.simd = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
         runtime.env.wasm.proxy = false;
 
     } else {
         runtime.env.wasm.simd = true;
 
-        runtime.env.wasm.numThreads =
-            self.crossOriginIsolated
-                ? Math.min(
-                    navigator.hardwareConcurrency || 4,
-                    8
-                )
-                : 1;
+        runtime.env.wasm.numThreads = voiceThreadCount();
     }
 
     precomputeFlowBuffers();
 
     runtimeReady = true;
 
-    status("ONNX Runtime initialized", "idle");
+    status("ONNX Runtime initialized (" + runtime.env.wasm.numThreads + " thread" + (runtime.env.wasm.numThreads === 1 ? "" : "s") + ")", "idle");
 
     console.log(
         "ALFRED // ONNX Runtime initialized"
