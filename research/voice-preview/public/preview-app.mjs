@@ -1,11 +1,16 @@
 import {to16k} from './whisper-local.js';
+import {analyseProsody,joinPCM,AUDITION_LINE,QUESTION_LINE,AUDITION_SEED} from './prosody-lab.mjs';
 import {readReply, SentenceStream, playbackMode} from './preview-flow.mjs';
 const $=id=>document.getElementById(id), A=window.AlfredPocketVoice;
 const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 let ctx,micCtx,stream,source,micNode,detector,silent,enabled=false,captureEpoch=0,capturePending=null,preparingVoice=null,reference,hearing,hearingReady=false,hearingPending=null,loadingHearing=null,hearingMode='',player,replyController,speechInput,epoch=0,working=false,lastSpoken='',lastSpokenAt=0,history=[],routeNote='';
 const mode=$('audio-mode'),profile=$('voice-profile');
 const fidelity=()=>profile.value!=='previous';
-const rapid=()=>profile.value==='rapid';
+const expressive=()=>profile.value==='expressive'||profile.value==='studio';
+const studio=()=>profile.value==='studio';
+const rapid=()=>profile.value==='rapid'||profile.value==='expressive';
+const labelProfile=p=>({expressive:'05 expressive',studio:'05 studio',rapid:'04B recording match',recording:'03 recording match',previous:'02B previous'})[p];
+const auditions=new Map();let lastAnalysis=null;
 const lockControls=locked=>{mode.disabled=locked;profile.disabled=locked||!!backgroundTask;};
 const referenceWindow=()=>fidelity()?{startSeconds:15.44,durationSeconds:9.36}:{};
 try{mode.value=localStorage.getItem('alfred-preview-audio-mode')||(ios?'clear':'duplex');}catch{mode.value=ios?'clear':'duplex';}
@@ -18,14 +23,17 @@ function entry(role,text){const wrap=document.createElement('div');wrap.classNam
 // single-thread runtime is the default; threaded inference is opt-in research.
 const query=new URLSearchParams(location.search),trialThreads=query.get('runtime')==='fast',twoThreads=query.get('runtime')==='two';
 if(query.get('profile')==='03')profile.value='recording';
-const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(query.get('batch')==='wide'?'&wideBatch=1':'');
+if(query.get('profile')==='04')profile.value='rapid';
+if(query.get('profile')==='studio'&&!ios)profile.value='studio';
+if(ios){profile.querySelector('option[value=studio]').disabled=true;}
+const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(query.get('batch')==='wide'?'&wideBatch=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'');
 function createEngine(){return new A.PocketEngine({
- makeWorker:()=>new Worker('./inference-worker.js?v=64&'+workerArgs()),
- makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=64&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')):null,
+ makeWorker:()=>new Worker('./inference-worker.js?v=65&'+workerArgs()),
+ makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=65&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'')):null,
  onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player&&!reference)setState('load','Preparing original voice',s);}
 });}
 let engine=createEngine();
-profile.onchange=async()=>{profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';$('startup').textContent='—';$('conditioning').textContent='—';setState('idle','Voice selected',fidelity()?'Recording-match voice, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}if(rapid())void preload();};
+profile.onchange=async()=>{if(ios&&studio())profile.value="expressive";profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';$('startup').textContent='—';$('conditioning').textContent='—';setState('idle','Voice selected',studio()?'Studio full precision is a large experimental model. Tap Test to load it.':fidelity()?'Recording-match voice, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}if(rapid())void preload();};
 async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
 let preloadStarted=null,backgroundTask=null;
 async function warm(){
@@ -96,22 +104,22 @@ async function resumeListening(id){
  if(id===epoch)resetState();
 }
 async function waitEngine(id){for(let i=0;engine.pending&&id===epoch&&i<100;i++)await new Promise(r=>setTimeout(r,30));if(engine.pending&&id===epoch)throw Error('Voice cancellation is still completing. Try once more.');}
-async function speakInput(input,id,turnStart){
+async function speakInput(input,id,turnStart,voiceTest=false){
  await warm();await waitEngine(id);if(id!==epoch)return;
- const started=performance.now();let firstStart=null,genMs=0,audioSeconds=0,played=false;
+ const started=performance.now();let firstStart=null,genMs=0,audioSeconds=0,played=false;const captured=[];let capturedSamples=0;const selected=profile.value;
  const p=new A.StreamPlayer(ctx,{adaptive:true,paceAware:true,lead:.12,prebuffer:.48,clarity:!fidelity(),raw:fidelity(),onFirst:at=>{if(id!==epoch)return;const audible=performance.now()+Math.max(0,at-ctx.currentTime)*1000;$('tts').textContent=Math.round(audible-(firstStart??started))+' ms';$('total').textContent=Math.round(audible-turnStart)+' ms';setState('speak','Speaking','Original voice • '+(clearMode()?'clear speaker':'live microphone'));}});
  player=p;
  try{
   for(let line=await input.next();line&&id===epoch;line=await input.next()){
    if(firstStart===null)firstStart=performance.now();lastSpoken=input.text;lastSpokenAt=Date.now();
    p.beginSegment();
-   const result=await engine.generate(window.AlfredSpokenText?AlfredSpokenText(line):line,(pcm,m)=>{if(id===epoch)p.push(pcm,m)});
+   const result=await engine.generate(window.AlfredSpokenText?AlfredSpokenText(line):line,(pcm,m)=>{if(id===epoch){p.push(pcm,m);if(voiceTest&&capturedSamples+pcm.length<=24_000*30){captured.push(new Float32Array(pcm));capturedSamples+=pcm.length;}else if(voiceTest)capturedSamples=Infinity;}},{auditionSeed:voiceTest?AUDITION_SEED:undefined});
    if(id!==epoch)return;if(!result.ok)throw Error('Original voice did not finish.');
    p.endSegment();genMs+=result.generatedMs;audioSeconds+=result.audioSeconds;played=true;
   }
   if(id!==epoch)return;
   if(!played||!await p.drain())throw Error('Original voice produced no playable audio.');
-  if(id!==epoch)return;$('gaps').textContent=String(p.underruns);$('pace').textContent=(audioSeconds/(genMs/1000)).toFixed(2)+'×';lastSpokenAt=Date.now();
+  if(id!==epoch)return;$('gaps').textContent=String(p.underruns);$('pace').textContent=(audioSeconds/(genMs/1000)).toFixed(2)+'×';lastSpokenAt=Date.now();if(voiceTest&&Number.isFinite(capturedSamples)){const pcm=joinPCM(captured);if(pcm){const key=selected+'|'+input.text;const generated=analyseProsody(pcm),original=analyseProsody(reference.pcm);auditions.set(key,{pcm,selected,text:input.text,generated,original});if(auditions.size>8)auditions.delete(auditions.keys().next().value);renderAudition(key);}}
  }finally{if(id!==epoch)p.cancel();if(player===p)player=null;}
 }
 async function run(text,voiceTest=false,turnStart=performance.now()){
@@ -120,14 +128,14 @@ async function run(text,voiceTest=false,turnStart=performance.now()){
  const input=new A.SpeechInput();speechInput=input;
  try{
   await ensureQuietOutput();if(id!==epoch)return;
-  if(voiceTest){entry('Alfred · voice sample',text);input.push(text);input.seal();setState('load','Generating speech','Original recording conditioned neural voice.');await speakInput(input,id,turnStart);}
+  if(voiceTest){entry('Alfred · voice sample',text);input.push(text);input.seal();setState('load','Generating speech','Original recording conditioned neural voice.');await speakInput(input,id,turnStart,true);}
   else {
    entry('You',text);const output=entry('Alfred','');setState('think','Thinking','Preparing Alfred’s reply…');
    replyController=new AbortController();
    const producer=(async()=>{
     try{
      const segmenter=fidelity()?null:new SentenceStream(v=>input.push(v));
-     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text,stream:true,rapid:rapid()}),signal:replyController.signal});
+     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text,stream:true,rapid:rapid(),expressive:expressive()}),signal:replyController.signal});
      const answer=await readReply(response,full=>{if(id===epoch){output.textContent=full;segmenter?.update(full);}});
      if(id!==epoch)return;if(segmenter)segmenter.finish(answer);else input.push(answer);output.textContent=answer;history.push({role:'user',content:text},{role:'assistant',content:answer});history=history.slice(-16);
     }finally{input.seal();}
@@ -163,7 +171,13 @@ async function start(){
 async function stop(){enabled=false;stopOutput();await releaseCapture();audioSession('playback');$('start').disabled=false;$('stop').disabled=true;lockControls(false);resetState();}
 $('start').onclick=start;$('stop').onclick=stop;
 $('interrupt').onclick=async()=>{stopOutput();lockControls(false);await resumeListening(epoch);};
-$('test').onclick=()=>run('Of course, Kiano. I am right here.',true);
+
+function summary(v){if(!v)return 'No stable measurements';return (v.medianHz?Math.round(v.medianHz)+' Hz median, '+v.pitchRangeST.toFixed(1)+' semitones range':'Pitch unavailable')+' • '+Math.round(v.quietFraction*100)+'% quiet • '+v.duration.toFixed(2)+' s';}
+function renderAudition(key){lastAnalysis=key;const a=auditions.get(key);if(!a)return;$('acoustic-result').textContent=labelProfile(a.selected)+': '+summary(a.generated);$('acoustic-reference').textContent='Reference: '+summary(a.original);const select=$('auditions');select.replaceChildren();for(const [k,v] of auditions){const opt=document.createElement('option');opt.value=k;opt.textContent=labelProfile(v.selected)+' · '+v.text;select.append(opt);}select.value=key;$('replay').disabled=false;}
+$('auditions').onchange=e=>renderAudition(e.target.value);
+$('replay').onclick=async()=>{const a=auditions.get($('auditions').value);if(!a||working)return;working=true;lockControls(true);$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,raw:a.selected!=='previous',clarity:a.selected==='previous'});setState('speak','Replaying generated sample',labelProfile(a.selected)+' — previously generated PCM, no new model request.');p.push(a.pcm);await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Playback issue',e.message);}finally{if(id===epoch){working=false;lockControls(false);$('interrupt').disabled=true;player=null;}}};
+$('test').onclick=()=>run($('sample').value==='question'?QUESTION_LINE:AUDITION_LINE,true);
+
 $('source').onclick=async()=>{if(working)return;working=true;lockControls(true);$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();const recording=await A.loadBundledWindow(referenceWindow());if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,raw:true});setState('speak','Original recording','Reference audio, not generated speech.');p.push(recording);await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Reference unavailable',e.message);}finally{if(id===epoch){working=false;lockControls(false);$('interrupt').disabled=true;player=null;}}};
 $('form').onsubmit=e=>{e.preventDefault();const v=$('msg').value;if(v.trim()&&!working){$('msg').value='';void run(v);}};
 window.addEventListener('pagehide',()=>{void stop();});
