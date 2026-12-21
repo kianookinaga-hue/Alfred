@@ -1,0 +1,90 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "alfred-research",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-02",
+  "assets": {
+    "directory": "./.public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "version_metadata": {
+    "binding": "CF_VERSION_METADATA"
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "MEMORY",
+      "id": "f92e1368270b40f784fe4a7df06ea51a"
+    }
+  ],
+  "triggers": {
+    "crons": []
+  },
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SPEECH_BRIDGE",
+        "class_name": "SpeechBridge"
+      },
+      {
+        "name": "JOURNAL_STORE",
+        "class_name": "JournalStore"
+      },
+      {
+        "name": "INCIDENT_CONTROL",
+        "class_name": "IncidentControl"
+      },
+      {
+        "name": "PUSH_CENTER",
+        "class_name": "PushCenter"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "speech-v1",
+      "new_sqlite_classes": [
+        "SpeechBridge"
+      ]
+    },
+    {
+      "tag": "journal-storage-v1",
+      "new_sqlite_classes": [
+        "JournalStore"
+      ]
+    },
+    {
+      "tag": "incident-control-v1",
+      "new_sqlite_classes": [
+        "IncidentControl"
+      ]
+    },
+    {
+      "tag": "web-push-v1",
+      "new_sqlite_classes": [
+        "PushCenter"
+      ]
+    }
+  ],
+  "build": {
+    "command": "npm run check && npm test"
+  },
+  "preview_urls": false,
+  "ratelimits": [
+    {
+      "name": "OWNER_ATTEMPTS",
+      "namespace_id": "1003",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ],
+  "workers_dev": false
+}
