@@ -1861,6 +1861,19 @@ function interruptVoiceTurn(){
   el("waveform").classList.remove("speaking");
  }
 }
+// Cognitive observation is non-blocking and does not alter speech or authorize actions.
+const cognitiveCoreReady=import("./cognitive-core.mjs?v=1").catch(()=>null);
+let cognitiveReflection={}, cognitiveObservations=[], cognitiveSequence=0;
+function observeCognitiveTurn(status){
+ const at=Date.now(),id=String(at)+"-"+(++cognitiveSequence);
+ cognitiveCoreReady.then(core=>{
+  if(!core)return;
+  cognitiveReflection=core.reflectOnOutcome(cognitiveReflection,{id,status,at});
+  cognitiveObservations=[...cognitiveObservations,{id,goalId:"conversation-quality",at}].slice(-128);
+  const assessment=core.evaluateInitiative({now:at,observations:cognitiveObservations,goals:[{id:"conversation-quality",authorized:true,priority:1}]});
+  window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment,historySize:cognitiveReflection.history.length}}));
+ }).catch(()=>{});
+}
 async function submitVoiceTurn(id, readTranscript, replySignal) {
   if (!active || processing || id !== session) return;
   processing = true;
@@ -1905,13 +1918,14 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     el("waveform").classList.add("speaking");
     const played = await speak(reply);
     if (played && isCurrent()){
+      observeCognitiveTurn("success");
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
       if(!simple)voiceInitiative?.replied(brain.getHistory());
       voiceInitiative?.refresh();
     }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
-    if (isCurrent()) {cancelClone();notice(error.message);}
+    if (isCurrent()) {observeCognitiveTurn("failure");cancelClone();notice(error.message);}
   } finally {
     clearTimeout(timeout);
     replySignal?.removeEventListener("abort",cancelReply);
