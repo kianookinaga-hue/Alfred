@@ -4,8 +4,9 @@ const $=id=>document.getElementById(id), A=window.AlfredPocketVoice;
 const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 let ctx,micCtx,stream,source,micNode,detector,silent,enabled=false,captureEpoch=0,capturePending=null,preparingVoice=null,reference,hearing,hearingReady=false,hearingPending=null,loadingHearing=null,hearingMode='',player,replyController,speechInput,epoch=0,working=false,lastSpoken='',lastSpokenAt=0,history=[],routeNote='';
 const mode=$('audio-mode'),profile=$('voice-profile');
-const fidelity=()=>profile.value==='recording';
-const lockControls=locked=>{mode.disabled=locked;profile.disabled=locked;};
+const fidelity=()=>profile.value!=='previous';
+const rapid=()=>profile.value==='rapid';
+const lockControls=locked=>{mode.disabled=locked;profile.disabled=locked||!!backgroundTask;};
 const referenceWindow=()=>fidelity()?{startSeconds:15.44,durationSeconds:9.36}:{};
 try{mode.value=localStorage.getItem('alfred-preview-audio-mode')||(ios?'clear':'duplex');}catch{mode.value=ios?'clear':'duplex';}
 const clearMode=()=>mode.value==='clear';
@@ -15,16 +16,43 @@ const setState=(phase,title,detail='')=>{document.body.dataset.phase=phase;$('st
 function entry(role,text){const wrap=document.createElement('div');wrap.className='entry '+(role==='You'?'user':'');const label=document.createElement('b');label.textContent=role;const body=document.createElement('span');body.textContent=text;wrap.append(label,body);$('chat').append(wrap);$('chat').scrollTop=$('chat').scrollHeight;return body;}
 // The actual browser benchmark was slower with four threads. The validated
 // single-thread runtime is the default; threaded inference is opt-in research.
-const trialThreads=new URLSearchParams(location.search).get('runtime')==='fast';
+const query=new URLSearchParams(location.search),trialThreads=query.get('runtime')==='fast',twoThreads=query.get('runtime')==='two';
+if(query.get('profile')==='03')profile.value='recording';
+const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'');
 function createEngine(){return new A.PocketEngine({
- makeWorker:()=>new Worker('./inference-worker.js?v=62&'+(trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')),
- makeCompatibilityWorker:trialThreads?()=>new Worker('./inference-worker.js?v=62&previewSafe=1'+(fidelity()?'&fidelity=1':'')):null,
- onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player)setState('load','Preparing original voice',s);}
+ makeWorker:()=>new Worker('./inference-worker.js?v=63&'+workerArgs()),
+ makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=63&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')):null,
+ onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player&&!reference)setState('load','Preparing original voice',s);}
 });}
 let engine=createEngine();
-profile.onchange=async()=>{profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';setState('idle','Voice selected',fidelity()?'Recording-match candidate: higher precision, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}};
+profile.onchange=async()=>{profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';$('startup').textContent='—';$('conditioning').textContent='—';setState('idle','Voice selected',fidelity()?'Recording-match voice, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}if(rapid())void preload();};
 async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
-async function warm(){if(reference&&engine.readyDigest===reference.digest)return;if(preparingVoice)return preparingVoice;const task=(async()=>{await audio();const [r]=await Promise.all([A.loadReference({readVoices:async()=>[],readBundled:()=>A.loadBundledWindow({...referenceWindow(),normalize:fidelity()})}),engine.prepare()]);await engine.warm(r);reference=r;})();preparingVoice=task;try{await task;}finally{preparingVoice=null;}}
+let preloadStarted=null,backgroundTask=null;
+async function warm(){
+ if(reference&&engine.readyDigest===reference.digest)return;
+ if(preparingVoice)return preparingVoice;
+ const current=engine,window=referenceWindow(),normalize=fidelity(),fast=rapid();
+ const started=performance.now();
+ const task=(async()=>{
+  const [r]=await Promise.all([A.loadReference({readVoices:async()=>[],readBundled:()=>A.loadBundledWindow({...window,normalize,offlineDecode:fast})}),current.prepare()]);
+  if(current!==engine)throw Error('Voice profile changed');
+  await current.warm(r);if(current!==engine)throw Error('Voice profile changed');
+  reference=r;$('startup').textContent=Math.round(performance.now()-started)+' ms';$('conditioning').textContent=current.startupMetrics?.conditioningMs+' ms'+(current.startupMetrics?.cached?' (cached)':'');
+ })();
+ preparingVoice=task;try{await task;}finally{if(preparingVoice===task)preparingVoice=null;}
+}
+async function preload(){
+ if(!rapid()||backgroundTask)return backgroundTask;preloadStarted=performance.now();profile.disabled=true;
+ const task=(async()=>{try{
+  setState('load','Preparing Alfred in the background','Voice loading now; no microphone access until you press Start.');
+  await warm();if(!working&&!enabled)setState('idle','Voice ready','Tap Start to talk, or test the voice now.');
+  // Separate heavy allocations on iOS. Start hearing only after voice is ready;
+  // never request microphone permission during background preparation.
+  if(!working&&!enabled&&rapid()){await initHearing();if(!working&&!enabled)setState('idle','Ready','Voice and hearing preloaded. Tap Start to talk.');}
+ }catch(e){if(!working&&!enabled)setState('error','Preparation needs attention','Tap Start or Test to retry. '+e.message);}
+ finally{if(!working&&!enabled)profile.disabled=false;}})();
+ backgroundTask=task;try{await task;}finally{if(backgroundTask===task)backgroundTask=null;if(!working)profile.disabled=false;}
+}
 async function initHearing(){
  if(hearingReady)return;if(loadingHearing)return loadingHearing;
  const load=async(name)=>{hearing?.terminate();const worker=hearing=new Worker(name==='Moonshine'?'./fast-hearing-worker.mjs':'./whisper-trial-worker.js',{type:'module'});hearingMode=name;
@@ -94,7 +122,7 @@ async function run(text,voiceTest=false,turnStart=performance.now()){
   await ensureQuietOutput();if(id!==epoch)return;
   if(voiceTest){entry('Alfred · voice sample',text);input.push(text);input.seal();setState('load','Generating speech','Original recording conditioned neural voice.');await speakInput(input,id,turnStart);}
   else {
-   entry('You',text);const output=entry('Alfred','');setState('think','Thinking','Stream reply directly into speech…');
+   entry('You',text);const output=entry('Alfred','');setState('think','Thinking','Preparing Alfred’s reply…');
    replyController=new AbortController();
    const producer=(async()=>{
     try{
@@ -139,3 +167,4 @@ $('test').onclick=()=>run('Of course, Kiano. I am right here.',true);
 $('source').onclick=async()=>{if(working)return;working=true;lockControls(true);$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();const recording=await A.loadBundledWindow(referenceWindow());if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,raw:true});setState('speak','Original recording','Reference audio, not generated speech.');p.push(recording);await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Reference unavailable',e.message);}finally{if(id===epoch){working=false;lockControls(false);$('interrupt').disabled=true;player=null;}}};
 $('form').onsubmit=e=>{e.preventDefault();const v=$('msg').value;if(v.trim()&&!working){$('msg').value='';void run(v);}};
 window.addEventListener('pagehide',()=>{void stop();});
+if(rapid())void preload();
