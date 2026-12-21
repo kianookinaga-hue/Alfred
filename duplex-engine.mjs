@@ -34,8 +34,7 @@ export function createDuplexEngine({
      if(current(job.generation)){
       const local=parallelLocalRecognition?Promise.resolve().then(()=>recognize(job.audio)).then(text=>({text}),error=>({error})):null;
       const proof=await verify(job.audio);
-      // Do not wait for rejected audio to finish transcription.
-      const result=local&&(proof===true||proof?.matched===true)?await local:null;
+      const result=local?await local:null;
       if(current(job.generation)&&(proof===true||proof?.matched===true)){
        if(result?.error)throw result.error;
        const text=local?result.text:await recognize(job.audio,proof);
