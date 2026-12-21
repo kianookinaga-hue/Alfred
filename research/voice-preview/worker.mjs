@@ -1,3 +1,4 @@
+const assetOverrides={}; // Filled from public/ at preview deployment when retaining existing binary assets.
 const MODEL='@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const login=`<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Alfred private preview</title><style>html{color-scheme:dark;background:#101012;color:#ece8e6;font:17px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}main{max-width:390px;margin:12vh auto;padding:24px}input,button{font:inherit;width:100%;box-sizing:border-box;border:1px solid #6b4246;border-radius:10px;padding:14px;margin:10px 0;background:#181719;color:white}button{background:#63252b;font-weight:bold}p{color:#b9acad}</style><main><h1>ALFRED</h1><p>Private voice preview. Enter the preview access code.</p><form action=/login method=post><label for=code>Preview code</label><input id=code name=code type=password required autocomplete=current-password maxlength=64><button>Unlock preview</button></form></main></html>`;
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Permissions-Policy':'microphone=(self), camera=(), geolocation=()', 'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin'};
@@ -33,6 +34,13 @@ export default {async fetch(request,env){const url=new URL(request.url), path=ur
   try{const upstream=await fetch('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/'+file,{method:request.method,redirect:'follow'});
   const h=new Headers(upstream.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);h.delete('set-cookie');h.set('Cache-Control','private, max-age=86400');h.set('Content-Type',file.endsWith('.wasm')?'application/wasm':'text/javascript; charset=utf-8');return new Response(upstream.body,{status:upstream.status,headers:h});}catch{return respond('Runtime download failed',502);}
  }
+ if(path.startsWith('/models-fidelity/')){
+  if(!['GET','HEAD'].includes(request.method))return respond('Method not allowed',405);
+  const p=path.slice('/models-fidelity/'.length);
+  if(!/^onnx\/english_2026-04\/(?:mimi_encoder|text_conditioner|flow_lm_flow|mimi_decoder)\.onnx$/.test(p))return respond('Invalid fidelity model path',400);
+  const h=new Headers();if(request.headers.has('Range'))h.set('Range',request.headers.get('Range'));
+  try{const upstream=await fetch('https://huggingface.co/KevinAHM/pocket-tts-onnx/resolve/58a6d00/'+p,{method:request.method,headers:h,redirect:'follow'});const out=new Headers(upstream.headers);for(const k of ['set-cookie','access-control-allow-origin','access-control-allow-credentials'])out.delete(k);for(const [k,v] of Object.entries(headers))out.set(k,v);out.set('Cache-Control','private, max-age=86400');return new Response(upstream.body,{status:upstream.status,headers:out});}catch{return respond('Fidelity model download failed',502);}
+ }
  if(path.startsWith('/models/')){
   if(!['GET','HEAD'].includes(request.method))return respond('Method not allowed',405);
   const p=path.slice(8);if(!p||!/^[-a-zA-Z0-9_./]+$/.test(p)||p.split('/').includes('..'))return respond('Invalid model path',400);
@@ -46,5 +54,7 @@ export default {async fetch(request,env){const url=new URL(request.url), path=ur
   return respond(content,200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'private, max-age=86400'});
  }
  if(!['GET','HEAD'].includes(request.method))return respond('Method not allowed',405);
+ const override=assetOverrides[path==='/'?'/index.html':path];
+ if(override)return respond(request.method==='HEAD'?null:override,200,{'Content-Type':path==='/'||path.endsWith('.html')?'text/html; charset=utf-8':'text/javascript; charset=utf-8'});
  const asset=await env.ASSETS.fetch(path==='/'?new Request(new URL('/index.html',url),request):request);const out=new Headers(asset.headers);for(const [key,value] of Object.entries(headers))out.set(key,value);return new Response(asset.body,{status:asset.status,headers:out});
 }};
