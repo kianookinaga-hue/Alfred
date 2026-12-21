@@ -1921,14 +1921,14 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     el("waveform").classList.add("speaking");
     const played = await speak(reply);
     if (played && isCurrent()){
-      observeCognitiveTurn("success");
+      if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("success");
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
       if(!simple)voiceInitiative?.replied(brain.getHistory());
       voiceInitiative?.refresh();
     }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
-    if (isCurrent()) {observeCognitiveTurn("failure");cancelClone();notice(error.message);}
+    if (isCurrent()) {if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("failure");cancelClone();notice(error.message);}
   } finally {
     clearTimeout(timeout);
     replySignal?.removeEventListener("abort",cancelReply);
