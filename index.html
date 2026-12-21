@@ -1908,7 +1908,19 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     if(!isCurrent())return;
     // The voice engine has its own inactivity timeout. Never let a network
     // deadline interrupt an answer that is already synthesizing or playing.
-    const reply = await (direct || brain.respond(heard,true,controller.signal));
+    // Begin speaking complete sentences while the intelligence stream continues.
+    let spokenOffset=0;
+    const streamedSpeech=[];
+    const queueProgress=full=>{
+      if(!isCurrent()||typeof full!=="string"||full.includes("Diagnostic:"))return;
+      const remaining=full.slice(spokenOffset);
+      const match=remaining.match(/^([\s\S]*?[.!?])(?=\s)/);
+      if(!match||match[1].trim().length<24)return;
+      spokenOffset+=match[1].length;
+      el("waveform").classList.add("speaking");
+      streamedSpeech.push(Promise.resolve(speak(match[1].trim())).catch(()=>false));
+    };
+    const reply = await (direct || brain.respond(heard,true,controller.signal,queueProgress));
     clearTimeout(timeout);
     if (!isCurrent()) return;
     if(direct)brain.recordExchange(heard,reply);
@@ -1919,7 +1931,9 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = await speak(reply);
+    const remainder=reply.slice(spokenOffset).trim();
+    if(remainder)streamedSpeech.push(Promise.resolve(speak(remainder)).catch(()=>false));
+    const played = (await Promise.all(streamedSpeech)).every(Boolean)&&streamedSpeech.length>0;
     if (played && isCurrent()){
       if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("success");
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
