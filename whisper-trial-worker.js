@@ -12,7 +12,7 @@ self.onmessage=async({data})=>{
    try{model=await load("webgpu");await model(new Float32Array(16000),{return_timestamps:false,do_sample:false});}
    catch{try{await model?.dispose();}catch{}model=null;}
   }
-  if(!model)model=await load("wasm");
+  if(!model)model=await pipeline("automatic-speech-recognition","Xenova/whisper-tiny.en",{device:"wasm",dtype:"q8",progress_callback});
   self.postMessage({type:"ready"});
  }else if(data.type==="transcribe"){
   if(!model||!(data.audio instanceof Float32Array)||data.audio.length>320000)throw Error("Model not ready or invalid sample");
