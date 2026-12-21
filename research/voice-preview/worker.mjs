@@ -1,6 +1,6 @@
 const MODEL='@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const login=`<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Alfred private preview</title><style>html{color-scheme:dark;background:#101012;color:#ece8e6;font:17px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}main{max-width:390px;margin:12vh auto;padding:24px}input,button{font:inherit;width:100%;box-sizing:border-box;border:1px solid #6b4246;border-radius:10px;padding:14px;margin:10px 0;background:#181719;color:white}button{background:#63252b;font-weight:bold}p{color:#b9acad}</style><main><h1>ALFRED</h1><p>Private voice preview. Enter the preview access code.</p><form action=/login method=post><label for=code>Preview code</label><input id=code name=code type=password required autocomplete=current-password maxlength=64><button>Unlock preview</button></form></main></html>`;
-const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Permissions-Policy':'microphone=(self), camera=(), geolocation=()'};
+const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Permissions-Policy':'microphone=(self), camera=(), geolocation=()', 'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin'};
 const respond=(body,status=200,h={})=>new Response(body,{status,headers:{...headers,...h}});
 const json=(v,status=200)=>respond(JSON.stringify(v),status,{'Content-Type':'application/json; charset=utf-8'});
 const html=(v,status=200)=>respond(v,status,{'Content-Type':'text/html; charset=utf-8'});
@@ -22,15 +22,22 @@ export default {async fetch(request,env){const url=new URL(request.url), path=ur
   if(request.method!=='POST'||request.headers.get('Origin')!==url.origin)return json({error:'Forbidden'},403);
   if(Number(request.headers.get('Content-Length')||0)>16000)return json({error:'Request too large'},413);
   try{const raw=await request.text();if(raw.length>16000)return json({error:'Request too large'},413);const body=JSON.parse(raw);if(typeof body.message!=='string'||!body.message.trim()||body.message.length>600)return json({error:'Enter a short message'},400);
-  const messages=[{role:'system',content:'You are Alfred, Kiano’s composed, warm and witty British digital butler. You are in an isolated speech preview, with no access to live memory or applications. Speak naturally, in one or two concise complete sentences; put the answer first. No markdown or stage directions. Never claim you have executed actions or accessed information you cannot access.'},...sanitizeHistory(body.history),{role:'user',content:body.message.trim()}];
-  const result=await env.AI.run(MODEL,{messages,max_tokens:100,temperature:.65});const text=String(result?.response||'').trim();if(!text)return json({error:'The conversation model returned no text'},502);return json({text:text.slice(0,1000)});
+  const messages=[{role:'system',content:'You are Alfred, Kiano’s composed, warm and witty British digital butler. You are in an isolated speech preview, with no access to live memory or applications. Speak naturally and directly, without saying you are ready to assist unless asked. Use a short first sentence, typically 4 to 9 words. For simple turns answer in one sentence; add detail when needed. No filler, markdown or stage directions. Never claim you have executed actions or accessed information you cannot access.'},...sanitizeHistory(body.history),{role:'user',content:body.message.trim()}];
+  const result=await env.AI.run(MODEL,{messages,max_tokens:body.stream===true?80:100,temperature:.65,...(body.stream===true?{stream:true}:{})});if(result instanceof ReadableStream)return respond(result,200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'private, no-store'});const text=String(result?.response||'').trim();if(!text)return json({error:'The conversation model returned no text'},502);return json({text:text.slice(0,1000)});
   }catch(e){return json({error:'The preview conversation model could not reply. Try again.'},502);}
+ }
+ if(path.startsWith('/runtime/onnx/')){
+  if(!['GET','HEAD'].includes(request.method))return respond('Method not allowed',405);
+  const file=path.slice('/runtime/onnx/'.length);
+  if(!/^ort(?:[a-z0-9._-]*)\.(?:js|mjs|wasm)$/.test(file))return respond('Invalid runtime path',400);
+  try{const upstream=await fetch('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/'+file,{method:request.method,redirect:'follow'});
+  const h=new Headers(upstream.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);h.delete('set-cookie');h.set('Cache-Control','private, max-age=86400');h.set('Content-Type',file.endsWith('.wasm')?'application/wasm':'text/javascript; charset=utf-8');return new Response(upstream.body,{status:upstream.status,headers:h});}catch{return respond('Runtime download failed',502);}
  }
  if(path.startsWith('/models/')){
   if(!['GET','HEAD'].includes(request.method))return respond('Method not allowed',405);
   const p=path.slice(8);if(!p||!/^[-a-zA-Z0-9_./]+$/.test(p)||p.split('/').includes('..'))return respond('Invalid model path',400);
   const h=new Headers();if(request.headers.has('Range'))h.set('Range',request.headers.get('Range'));
-  try{const upstream=await fetch('https://huggingface.co/spaces/KevinAHM/pocket-tts-web/resolve/main/'+p,{method:request.method,headers:h,redirect:'follow'});const out=new Headers(upstream.headers);for(const k of ['set-cookie','access-control-allow-origin','access-control-allow-credentials'])out.delete(k);out.set('Cache-Control','private, max-age=86400');out.set('X-Content-Type-Options','nosniff');return new Response(upstream.body,{status:upstream.status,headers:out});}catch{return respond('Model download failed',502)}
+  try{const upstream=await fetch('https://huggingface.co/spaces/KevinAHM/pocket-tts-web/resolve/main/'+p,{method:request.method,headers:h,redirect:'follow'});const out=new Headers(upstream.headers);for(const k of ['set-cookie','access-control-allow-origin','access-control-allow-credentials'])out.delete(k);for(const [k,v] of Object.entries(headers))out.set(k,v);out.set('Cache-Control','private, max-age=86400');return new Response(upstream.body,{status:upstream.status,headers:out});}catch{return respond('Model download failed',502)}
  }
  if(path==='/sentencepiece.js'&&['GET','HEAD'].includes(request.method)){
   const parts=await Promise.all([0,1].map(i=>env.ASSETS.fetch(new Request(new URL('/sentencepiece-part-'+i+'.bin',url),{method:request.method}))));
