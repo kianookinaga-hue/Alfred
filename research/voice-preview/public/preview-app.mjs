@@ -25,21 +25,20 @@ const query=new URLSearchParams(location.search),trialThreads=query.get('runtime
 if(query.get('profile')==='03')profile.value='recording';
 if(query.get('profile')==='04')profile.value='rapid';
 if(query.get('profile')==='studio'&&!ios)profile.value='studio';
-if(ios){profile.querySelector('option[value=studio]').disabled=true;}
-const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(query.get('batch')==='wide'?'&wideBatch=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'');
+const workerArgs=()=> (twoThreads?'previewSafe=1&threads=2':trialThreads?'previewFast=1':'previewSafe=1')+(fidelity()?'&fidelity=1':'')+(rapid()||studio()?'&fastStart=1':'')+(query.get('batch')==='wide'?'&wideBatch=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'');
 function createEngine(){return new A.PocketEngine({
- makeWorker:()=>new Worker('./inference-worker.js?v=65&'+workerArgs()),
- makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=65&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()?'&fastStart=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'')):null,
+ makeWorker:()=>new Worker('./inference-worker.js?v=66&'+workerArgs()),
+ makeCompatibilityWorker:(trialThreads||twoThreads)?()=>new Worker('./inference-worker.js?v=66&previewSafe=1'+(fidelity()?'&fidelity=1':'')+(rapid()||studio()?'&fastStart=1':'')+(expressive()?'&expressive=1':'')+(studio()?'&studio=1':'')):null,
  onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player&&!reference)setState('load','Preparing original voice',s);}
 });}
 let engine=createEngine();
-profile.onchange=async()=>{if(ios&&studio())profile.value="expressive";profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';$('startup').textContent='—';$('conditioning').textContent='—';setState('idle','Voice selected',studio()?'Studio full precision is a large experimental model. Tap Test to load it.':fidelity()?'Recording-match voice, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}if(rapid())void preload();};
+profile.onchange=async()=>{profile.disabled=true;try{await stop();engine.break(Error('Voice comparison changed'));engine=createEngine();reference=null;$('runtime').textContent='—';$('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';$('startup').textContent='—';$('conditioning').textContent='—';setState('idle','Voice selected',studio()?(ios?'Studio is a large memory-intensive trial. Tap Test to try it. If Safari reloads, reopen this preview to return to 05.':'Studio full precision is a large experimental model. Tap Test to load it.'):fidelity()?'Recording-match voice, unprocessed playback.':'Previous clarity & speed candidate 02B.');}finally{lockControls(false);}if(rapid())void preload();};
 async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
 let preloadStarted=null,backgroundTask=null;
 async function warm(){
  if(reference&&engine.readyDigest===reference.digest)return;
  if(preparingVoice)return preparingVoice;
- const current=engine,window=referenceWindow(),normalize=fidelity(),fast=rapid();
+ const current=engine,window=referenceWindow(),normalize=fidelity(),fast=rapid()||studio();
  const started=performance.now();
  const task=(async()=>{
   const [r]=await Promise.all([A.loadReference({readVoices:async()=>[],readBundled:()=>A.loadBundledWindow({...window,normalize,offlineDecode:fast})}),current.prepare()]);
