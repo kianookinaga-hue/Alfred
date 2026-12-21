@@ -1,19 +1,133 @@
 import {to16k} from './whisper-local.js';
+import {readReply, SentenceStream, playbackMode} from './preview-flow.mjs';
 const $=id=>document.getElementById(id), A=window.AlfredPocketVoice;
-let ctx,stream,source,micNode,detector,enabled=false,preparingVoice=null,reference,hearing,hearingReady=false,hearingPending=null,loadingHearing=null,hearingMode='',player,replyController,epoch=0,working=false,lastSpoken='',lastSpokenAt=0,history=[];
 const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let ctx,micCtx,stream,source,micNode,detector,silent,enabled=false,captureEpoch=0,capturePending=null,preparingVoice=null,reference,hearing,hearingReady=false,hearingPending=null,loadingHearing=null,hearingMode='',player,replyController,speechInput,epoch=0,working=false,lastSpoken='',lastSpokenAt=0,history=[],routeNote='';
+const mode=$('audio-mode');
+try{mode.value=localStorage.getItem('alfred-preview-audio-mode')||(ios?'clear':'duplex');}catch{mode.value=ios?'clear':'duplex';}
+const clearMode=()=>mode.value==='clear';
+mode.onchange=()=>{try{localStorage.setItem('alfred-preview-audio-mode',mode.value)}catch{};if(!working)resetState();};
+const audioSession=kind=>playbackMode(navigator.audioSession,kind);
 const setState=(phase,title,detail='')=>{document.body.dataset.phase=phase;$('state').textContent=title;$('detail').textContent=detail;};
-function entry(role,text){const wrap=document.createElement('div');wrap.className='entry '+(role==='You'?'user':'');const label=document.createElement('b');label.textContent=role;wrap.append(label,document.createTextNode(text));$('chat').append(wrap);$('chat').scrollTop=$('chat').scrollHeight;}
-const engine=new A.PocketEngine({makeWorker:()=>new Worker('./inference-worker.js?v=59'),makeCompatibilityWorker:ios&&window.MainThreadWorkerShim?()=>new MainThreadWorkerShim('./inference-worker.js?v=59'):null,onStatus:s=>{if(!working||!player)setState('load','Preparing original voice',s)}});
-async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
+function entry(role,text){const wrap=document.createElement('div');wrap.className='entry '+(role==='You'?'user':'');const label=document.createElement('b');label.textContent=role;const body=document.createElement('span');body.textContent=text;wrap.append(label,body);$('chat').append(wrap);$('chat').scrollTop=$('chat').scrollHeight;return body;}
+const engine=new A.PocketEngine({
+ makeWorker:()=>new Worker('./inference-worker.js?v=60&previewFast=1'),
+ makeCompatibilityWorker:()=>new Worker('./inference-worker.js?v=60&previewSafe=1'),
+ onStatus:s=>{if(s.includes('ONNX Runtime initialized'))$('runtime').textContent=s.match(/\(([^)]+)\)/)?.[1]||s;if(s.startsWith('Retrying the same model'))$('runtime').textContent='Compatibility retry';if(!player)setState('load','Preparing original voice',s);}
+});
+async function audio(){if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});await ctx.resume();if(ctx.state!=='running')throw Error('Audio is locked. Tap Start or Test again.');return ctx;}
 async function warm(){if(reference&&engine.readyDigest===reference.digest)return;if(preparingVoice)return preparingVoice;const task=(async()=>{await audio();const [r]=await Promise.all([A.loadReference({readVoices:async()=>[]}),engine.prepare()]);await engine.warm(r);reference=r;})();preparingVoice=task;try{await task;}finally{preparingVoice=null;}}
-async function initHearing(){if(hearingReady)return;if(loadingHearing)return loadingHearing;const load=async(mode)=>{hearing?.terminate();const url=mode==='Moonshine'?'./fast-hearing-worker.mjs':'./whisper-trial-worker.js';hearing=new Worker(url,{type:'module'});const worker=hearing;hearingMode=mode;await new Promise((resolve,reject)=>{let timer=setTimeout(()=>reject(Error(mode+' model load timed out')),180000);worker.onmessage=({data})=>{if(data.type==='ready'){clearTimeout(timer);resolve()}else if(data.type==='error'){clearTimeout(timer);reject(Error(data.message))}else if(data.type==='progress')$('partial').textContent='Preparing '+mode+' '+(Number.isFinite(data.progress)?Math.round(data.progress)+'%':data.status||'');};worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message||'Hearing worker failed'))};worker.postMessage({type:'load'});});worker.onmessage=({data})=>{if(!hearingPending)return;const job=hearingPending;hearingPending=null;clearTimeout(job.timer);if(data.type==='result')job.resolve(data);else job.reject(Error(data.message||'Transcription failed'));};worker.onerror=e=>{const job=hearingPending;hearingPending=null;if(job){clearTimeout(job.timer);job.reject(Error(e.message||'Hearing worker failed'))}hearingReady=false;};hearingReady=true;$('partial').textContent=mode+' ready — speech stays on this device';};const task=(async()=>{try{await load('Moonshine')}catch(e){$('partial').textContent='Moonshine unavailable; loading local Whisper…';await load('Whisper')}})();loadingHearing=task;try{await task;}finally{loadingHearing=null;}}
-function recognize(frames){if(!hearingReady||hearingPending)return Promise.reject(Error('Hearing model busy'));const size=frames.reduce((n,f)=>n+f.length,0),samples=new Float32Array(size);let off=0;for(const f of frames){samples.set(f,off);off+=f.length}const pcm=to16k(samples,ctx.sampleRate);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{hearingPending=null;hearingReady=false;hearing?.terminate();reject(Error('Transcription timed out'))},30000);hearingPending={resolve,reject,timer};hearing.postMessage({type:'transcribe',audio:pcm},[pcm.buffer]);});}
-function stopOutput(){epoch++;replyController?.abort();engine.cancel();player?.cancel();player=null;working=false;$('interrupt').disabled=true;}
-function resetState(){if(enabled)setState('listen','Listening','Speak naturally. Say “Alfred, wait” to interrupt.');else setState('idle','Ready','Start the conversation or type a message.');}
-async function speak(text,id){await warm();if(id!==epoch)return;const start=performance.now();player=new A.StreamPlayer(ctx,{adaptive:true,paceAware:true,lead:.18,prebuffer:.48,onFirst:at=>{if(id!==epoch)return;$('tts').textContent=Math.round(performance.now()-start+Math.max(0,at-ctx.currentTime)*1000)+' ms';setState('speak','Speaking','Original voice • '+hearingMode);}});const p=player;lastSpoken=text;lastSpokenAt=Date.now();p.beginSegment();const r=await engine.generate(window.AlfredSpokenText?AlfredSpokenText(text):text,(pcm,metrics)=>{if(id===epoch)p.push(pcm,metrics)});if(id!==epoch){p.cancel();return;}p.endSegment();if(!r.ok||!await p.drain())throw Error('Original voice produced no playable audio.');if(id!==epoch)return;$('gaps').textContent=String(p.underruns);$('pace').textContent=(r.audioSeconds/(r.generatedMs/1000)).toFixed(2)+'×';lastSpokenAt=Date.now();player=null;}
-async function run(text,voiceTest=false){text=text.trim();if(!text)return;if(working)return;working=true;$('interrupt').disabled=false;const id=++epoch;try{await audio();let answer=text;if(!voiceTest){entry('You',text);setState('think','Thinking','Generating a test reply…');replyController=new AbortController();const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text}),signal:replyController.signal});const data=await res.json();if(!res.ok||!data.text)throw Error(data.error||'Conversation service unavailable');answer=data.text;history.push({role:'user',content:text},{role:'assistant',content:answer});if(history.length>16)history=history.slice(-16);if(id!==epoch)return;entry('Alfred',answer);}else entry('Alfred · voice sample',answer);setState('load','Generating speech','Original neural voice — no preset fallback.');await speak(answer,id);if(id===epoch)resetState();}catch(e){if(id===epoch)setState('error','Preview needs attention',e.message);}finally{if(id===epoch){working=false;$('interrupt').disabled=true;}}}
-async function onFrames(frames){if(!enabled||!hearingReady||hearingPending)return;const t=performance.now(),wasWorking=working;try{if(!wasWorking)setState('think','Transcribing',hearingMode+' • local microphone audio');const r=await recognize(frames);if(!enabled)return;$('stt').textContent=Math.round(performance.now()-t)+' ms';const d=classifyAlfredTurn(r.text,{protectedPlayback:wasWorking||working,recentPlayback:Date.now()-lastSpokenAt<2500,spoken:[lastSpoken]});$('partial').textContent=r.text?'Heard: '+r.text:'';if(d.action==='pause'){stopOutput();resetState()}else if(d.action==='submit'){if(working){stopOutput();await new Promise(r=>setTimeout(r,200));if(engine.pending){setState('listen','Interrupted','Wait for current generation to cancel, then repeat.');return;}}await run(d.text)}else if(!working)resetState();}catch(e){if(enabled)setState('error','Hearing issue',e.message);}}
-async function start(){if(enabled)return;$('start').disabled=true;try{await audio();if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access unavailable. Open preview in Safari.');stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});enabled=true;$('stop').disabled=false;await warm();if(!enabled)return;setState('load','Preparing local hearing','Loading the on-device recognition model…');await initHearing();if(!enabled)return;detector=createUtteranceDetector(ctx.sampleRate);source=ctx.createMediaStreamSource(stream);let silent=ctx.createGain();silent.gain.value=0;try{await ctx.audioWorklet.addModule('./AlfredMicWorklet.js');micNode=new AudioWorkletNode(ctx,'alfred-mic',{processorOptions:{frameSize:1024}});micNode.port.onmessage=e=>{if(enabled){const frames=detector.push(e.data,{interrupting:working});if(frames)void onFrames(frames)}};}catch{micNode=ctx.createScriptProcessor(1024,1,1);micNode.onaudioprocess=e=>{if(enabled){const frames=detector.push(new Float32Array(e.inputBuffer.getChannelData(0)),{interrupting:working});if(frames)void onFrames(frames)}};}if(!enabled)return;source.connect(micNode);micNode.connect(silent);silent.connect(ctx.destination);resetState();}catch(e){stop();setState('error','Unable to start microphone',e.message);}finally{$('start').disabled=enabled;}}
-function stop(){enabled=false;stopOutput();stream?.getTracks().forEach(t=>t.stop());stream=null;try{source?.disconnect();micNode?.disconnect()}catch{}source=null;micNode=null;detector?.reset();$('start').disabled=false;$('stop').disabled=true;resetState();}
-$('start').onclick=start;$('stop').onclick=stop;$('interrupt').onclick=()=>{stopOutput();resetState()};$('test').onclick=()=>run('Good evening, Kiano. I am ready when you are.',true);$('form').onsubmit=e=>{e.preventDefault();const v=$('msg').value;if(v.trim()&&!working){$('msg').value='';void run(v)}};window.addEventListener('pagehide',stop);
+async function initHearing(){
+ if(hearingReady)return;if(loadingHearing)return loadingHearing;
+ const load=async(name)=>{hearing?.terminate();const worker=hearing=new Worker(name==='Moonshine'?'./fast-hearing-worker.mjs':'./whisper-trial-worker.js',{type:'module'});hearingMode=name;
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(name+' model load timed out')),180000);worker.onmessage=({data})=>{if(data.type==='ready'){clearTimeout(timer);resolve()}else if(data.type==='error'){clearTimeout(timer);reject(Error(data.message))}else if(data.type==='progress')$('partial').textContent='Preparing '+name+' '+(Number.isFinite(data.progress)?Math.round(data.progress)+'%':data.status||'');};worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message||'Hearing worker failed'))};worker.postMessage({type:'load'});});
+  worker.onmessage=({data})=>{if(!hearingPending)return;const job=hearingPending;hearingPending=null;clearTimeout(job.timer);if(data.type==='result')job.resolve(data);else job.reject(Error(data.message||'Transcription failed'));};
+  worker.onerror=e=>{const job=hearingPending;hearingPending=null;if(job){clearTimeout(job.timer);job.reject(Error(e.message||'Hearing worker failed'))}hearingReady=false;};
+  hearingReady=true;$('partial').textContent=name+' ready — microphone audio stays on this device';
+ };
+ const task=(async()=>{try{await load('Moonshine')}catch(e){$('partial').textContent='Moonshine unavailable; loading local Whisper…';await load('Whisper')}})();loadingHearing=task;try{await task;}finally{loadingHearing=null;}
+}
+function recognize(frames,rate){if(!hearingReady||hearingPending)return Promise.reject(Error('Hearing model busy'));const samples=new Float32Array(frames.reduce((n,f)=>n+f.length,0));let off=0;for(const f of frames){samples.set(f,off);off+=f.length}const pcm=to16k(samples,rate);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{hearingPending=null;hearingReady=false;hearing?.terminate();reject(Error('Transcription timed out'))},30000);hearingPending={resolve,reject,timer};hearing.postMessage({type:'transcribe',audio:pcm},[pcm.buffer]);});}
+function stopOutput(){epoch++;replyController?.abort();speechInput?.cancel();engine.cancel();player?.cancel();player=null;working=false;$('interrupt').disabled=true;}
+function resetState(){if(enabled&&stream)setState('listen','Listening',clearMode()?'Speak naturally. Clear speaker mode pauses the mic only during replies.':'Speak naturally. Say “Alfred, wait” to interrupt.');else if(enabled)setState('load','Reconnecting microphone','Automatically resuming listening…');else setState('idle','Ready','Start the conversation or type a message.');}
+async function releaseCapture(){
+ captureEpoch++;const old=micCtx;micCtx=null;stream?.getTracks().forEach(t=>t.stop());stream=null;
+ try{source?.disconnect();micNode?.disconnect();silent?.disconnect()}catch{}
+ source=null;micNode=null;silent=null;detector?.reset();detector=null;
+ if(old&&old.state!=='closed')await old.close().catch(()=>{});
+}
+async function attachCapture(){
+ if(!enabled||stream)return;if(capturePending){await capturePending;if(!enabled||stream)return;}
+ const own=++captureEpoch;
+ const task=(async()=>{
+  audioSession('play-and-record');
+  const input=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  if(!enabled||own!==captureEpoch){input.getTracks().forEach(t=>t.stop());return;}
+  stream=input;micCtx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});const current=micCtx;await current.resume();
+  if(!enabled||own!==captureEpoch)return;
+  detector=createUtteranceDetector(current.sampleRate,{snappy:true});source=current.createMediaStreamSource(input);silent=current.createGain();silent.gain.value=0;
+  function frame(pcm){if(!enabled||own!==captureEpoch||!detector||!hearingReady)return;const frames=detector.push(pcm,{interrupting:working});if(frames)void onFrames(frames,current.sampleRate,performance.now()-detector.lastQuietSeconds*1000);}
+  try{await current.audioWorklet.addModule('./AlfredMicWorklet.js');if(!enabled||own!==captureEpoch)return;micNode=new AudioWorkletNode(current,'alfred-mic',{processorOptions:{frameSize:1024}});micNode.port.onmessage=e=>frame(e.data);}
+  catch{if(!enabled||own!==captureEpoch)return;micNode=current.createScriptProcessor(1024,1,1);micNode.onaudioprocess=e=>frame(new Float32Array(e.inputBuffer.getChannelData(0)));}
+  source.connect(micNode);micNode.connect(silent);silent.connect(current.destination);
+ })();
+ capturePending=task;try{await task;}finally{if(capturePending===task)capturePending=null;}
+}
+async function ensureQuietOutput(){if(clearMode()||!enabled){await releaseCapture();audioSession('playback');}await audio();}
+async function resumeListening(id){
+ if(id!==epoch)return;
+ if(enabled&&!stream){try{resetState();await attachCapture();}catch(e){enabled=false;$('start').disabled=false;$('stop').disabled=true;setState('error','Microphone needs permission','Tap Start conversation to resume. '+e.message);return;}}
+ if(id===epoch)resetState();
+}
+async function waitEngine(id){for(let i=0;engine.pending&&id===epoch&&i<100;i++)await new Promise(r=>setTimeout(r,30));if(engine.pending&&id===epoch)throw Error('Voice cancellation is still completing. Try once more.');}
+async function speakInput(input,id,turnStart){
+ await warm();await waitEngine(id);if(id!==epoch)return;
+ const started=performance.now();let firstStart=null,genMs=0,audioSeconds=0,played=false;
+ const p=new A.StreamPlayer(ctx,{adaptive:true,paceAware:true,lead:.12,prebuffer:.48,clarity:true,onFirst:at=>{if(id!==epoch)return;const audible=performance.now()+Math.max(0,at-ctx.currentTime)*1000;$('tts').textContent=Math.round(audible-(firstStart??started))+' ms';$('total').textContent=Math.round(audible-turnStart)+' ms';setState('speak','Speaking','Original voice • '+(clearMode()?'clear speaker':'live microphone'));}});
+ player=p;
+ try{
+  for(let line=await input.next();line&&id===epoch;line=await input.next()){
+   if(firstStart===null)firstStart=performance.now();lastSpoken=input.text;lastSpokenAt=Date.now();
+   p.beginSegment();
+   const result=await engine.generate(window.AlfredSpokenText?AlfredSpokenText(line):line,(pcm,m)=>{if(id===epoch)p.push(pcm,m)});
+   if(id!==epoch)return;if(!result.ok)throw Error('Original voice did not finish.');
+   p.endSegment();genMs+=result.generatedMs;audioSeconds+=result.audioSeconds;played=true;
+  }
+  if(id!==epoch)return;
+  if(!played||!await p.drain())throw Error('Original voice produced no playable audio.');
+  if(id!==epoch)return;$('gaps').textContent=String(p.underruns);$('pace').textContent=(audioSeconds/(genMs/1000)).toFixed(2)+'×';lastSpokenAt=Date.now();
+ }finally{if(id!==epoch)p.cancel();if(player===p)player=null;}
+}
+async function run(text,voiceTest=false,turnStart=performance.now()){
+ text=text.trim();if(!text||working)return;working=true;$('interrupt').disabled=false;mode.disabled=true;const id=++epoch;
+ $('total').textContent='—';$('tts').textContent='—';$('gaps').textContent='—';$('pace').textContent='—';
+ const input=new A.SpeechInput();speechInput=input;
+ try{
+  await ensureQuietOutput();if(id!==epoch)return;
+  if(voiceTest){entry('Alfred · voice sample',text);input.push(text);input.seal();setState('load','Generating speech','Original neural voice with clarity EQ.');await speakInput(input,id,turnStart);}
+  else {
+   entry('You',text);const output=entry('Alfred','');setState('think','Thinking','Stream reply directly into speech…');
+   replyController=new AbortController();
+   const producer=(async()=>{
+    try{
+     const segmenter=new SentenceStream(v=>input.push(v));
+     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history:history.slice(-8),message:text,stream:true}),signal:replyController.signal});
+     const answer=await readReply(response,full=>{if(id===epoch){output.textContent=full;segmenter.update(full);}});
+     if(id!==epoch)return;segmenter.finish(answer);output.textContent=answer;history.push({role:'user',content:text},{role:'assistant',content:answer});history=history.slice(-16);
+    }finally{input.seal();}
+   })();
+   await Promise.all([producer,speakInput(input,id,turnStart)]);
+  }
+  if(id===epoch)await resumeListening(id);
+ }catch(e){if(id===epoch){replyController?.abort();input.cancel();engine.cancel();player?.cancel();await resumeListening(id);setState('error','Preview needs attention',e.message);}}
+ finally{if(id===epoch){working=false;mode.disabled=false;$('interrupt').disabled=true;speechInput=null;}}
+}
+async function onFrames(frames,rate,turnStart){
+ if(!enabled||!hearingReady||hearingPending)return;const t=performance.now(),wasWorking=working;
+ try{
+  if(!wasWorking)setState('think','Transcribing',hearingMode+' • local microphone audio');
+  const r=await recognize(frames,rate);if(!enabled)return;$('stt').textContent=Math.round(performance.now()-t)+' ms';
+  const d=classifyAlfredTurn(r.text,{protectedPlayback:wasWorking||working,recentPlayback:Date.now()-lastSpokenAt<2500,spoken:[lastSpoken]});
+  $('partial').textContent=r.text?'Heard: '+r.text:'';
+  if(d.action==='pause'){stopOutput();mode.disabled=false;await resumeListening(epoch);}
+  else if(d.action==='submit'){if(working)stopOutput();await run(d.text,false,turnStart)}
+  else if(!working)resetState();
+ }catch(e){if(enabled)setState('error','Hearing issue',e.message);}
+}
+async function start(){
+ if(enabled||working)return;$('start').disabled=true;enabled=true;$('stop').disabled=false;
+ try{await audio();if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone unavailable. Open preview in Safari.');
+  await attachCapture();if(!enabled)return;
+  // Preload both models before accepting speech; avoid simultaneous peak memory on iPhone.
+  await warm();if(!enabled)return;
+  setState('load','Preparing local hearing','Loading the on-device recognition model…');await initHearing();if(!enabled)return;resetState();
+ }catch(e){await stop();setState('error','Unable to start microphone',e.message);}
+ finally{$('start').disabled=enabled;}
+}
+async function stop(){enabled=false;stopOutput();await releaseCapture();audioSession('playback');$('start').disabled=false;$('stop').disabled=true;mode.disabled=false;resetState();}
+$('start').onclick=start;$('stop').onclick=stop;
+$('interrupt').onclick=async()=>{stopOutput();mode.disabled=false;await resumeListening(epoch);};
+$('test').onclick=()=>run('Good evening, Kiano. I am ready when you are.',true);
+$('source').onclick=async()=>{if(working)return;working=true;mode.disabled=true;$('interrupt').disabled=false;const id=++epoch;try{await ensureQuietOutput();await warm();if(id!==epoch)return;const p=player=new A.StreamPlayer(ctx,{lead:.08,prebuffer:.05,clarity:true});setState('speak','Original recording','Reference audio, not generated speech.');p.push(reference.pcm.slice(0,5*24000));await p.drain();if(id===epoch)await resumeListening(id);}catch(e){if(id===epoch)setState('error','Reference unavailable',e.message);}finally{if(id===epoch){working=false;mode.disabled=false;$('interrupt').disabled=true;player=null;}}};
+$('form').onsubmit=e=>{e.preventDefault();const v=$('msg').value;if(v.trim()&&!working){$('msg').value='';void run(v);}};
+window.addEventListener('pagehide',()=>{void stop();});
