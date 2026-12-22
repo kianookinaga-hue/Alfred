@@ -290,7 +290,7 @@
       }
       if(this.batch||this.held.length){
         this.held.push(pcm);this.heldSamples+=pcm.length;
-        if(!this.batch||this.heldSamples>=RATE*8)this.flush();
+        if(!this.batch||this.heldSamples>=RATE*2)this.flush();
         return;
       }
       this.schedule(pcm);
