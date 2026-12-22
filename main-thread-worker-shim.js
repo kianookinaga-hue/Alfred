@@ -19,6 +19,7 @@
       this._installPolyfills();
 
       this._initialize(scriptUrl).catch(error => {
+        this._restoreGlobals();
         console.error("Alfred initialization failed:", error);
 
         if (this.onerror) {
@@ -225,6 +226,10 @@
       this._pendingInbound = [];
       this._pendingOutbound = [];
 
+      this._restoreGlobals();
+    }
+
+    _restoreGlobals() {
       window.postMessage = this._origPostMessage;
       window.onmessage = this._origOnMessage;
 
