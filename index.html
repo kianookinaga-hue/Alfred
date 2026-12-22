@@ -1646,6 +1646,10 @@ async function startBarge({gesture=false}={}) {
     const speakerKey=getAccessKey();
     const hearingModules=Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
     hearingModules.catch(()=>{});
+    const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6")]);
+    duplexModules.catch(()=>{});
+    const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer();speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
+    recognizerReady.catch(()=>{});
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
     if(speaker.configured!==true&&localStorage.getItem("alfred-owner-enrolled")==="1")throw Error("Owner recognition unavailable. Restore the speaker service.");
@@ -1655,14 +1659,12 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative},liveCognition]=await Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6"),import("./alfred-live-cognition.mjs?v=1")]);
+    const [{createDuplexEngine},{createVoiceInitiative}]=await duplexModules;
     if(!active||id!==session)return;
     const [adapter,pcm]=await hearingModules;
     if(!active||id!==session)return;
-    const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
-    speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
-    const hearingReady=recognizer.load();
-    hearingReady.catch(()=>{});
+    const to16k=pcm.to16k;
+    const {recognizer,hearingReady}=await recognizerReady;
     if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
@@ -1737,7 +1739,7 @@ async function startBarge({gesture=false}={}) {
           channelCount: 1,
           processorOptions: { frameSize: CAPTURE_FRAME_SIZE },
         });
-        node.port.onmessage = event => capture(event.data);
+        node.port.onmessage = event => {const frame=event.data;if(!(frame instanceof Float32Array))return;capture(frame);node.port.postMessage({type:"recycle",buffer:frame.buffer},[frame.buffer]);};
         node.port.onmessageerror = () => notice("Microphone audio interrupted. Restart the voice session.");
       } catch (error) {
         if (!active || id !== session) return;
@@ -1774,11 +1776,11 @@ function stopBarge() {
     if (captureNode.port) {
       captureNode.port.onmessage = null;
       captureNode.port.onmessageerror = null;
+      captureNode.port.postMessage({type:"stop"});
       captureNode.port.close();
     } else {
       captureNode.onaudioprocess = null;
     }
-    captureNode.port?.postMessage({type:"stop"});
     captureNode.disconnect();
   }
   captureSource?.disconnect();
