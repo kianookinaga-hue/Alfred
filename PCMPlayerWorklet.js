@@ -29,8 +29,8 @@ export class PCMPlayerWorklet extends EventEmitter {
             options.completeBeforePlayback !== false;
 
         this.minBufferMs = Math.max(
-            2000,
-            options.minBufferBeforePlaybackMs || 4000
+            this.completeBeforePlayback ? 2000 : 120,
+            Math.min(4000, options.minBufferBeforePlaybackMs || (this.completeBeforePlayback ? 4000 : 350))
         );
 
         this.gainNode =
