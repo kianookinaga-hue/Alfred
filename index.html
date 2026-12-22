@@ -1681,7 +1681,7 @@ async function startBarge({gesture=false}={}) {
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
-      onError:error=>notice(error.message),
+      onError:error=>{if(active&&id===session)notice("Recognition interrupted: "+error.message+". Listening again…");},
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
@@ -1760,7 +1760,7 @@ async function startBarge({gesture=false}={}) {
     captureMute.connect(context.destination);
     notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening with local Whisper…");
     micGraphReady=true;lastInputAt=performance.now();
-    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){stop();notice(error.message);}});
+    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Listening remains active; next utterance will retry recognition.");}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;
@@ -1891,7 +1891,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
   else replySignal?.addEventListener("abort",cancelReply,{once:true});
   const timeout = setTimeout(() => {
     controller.abort();
-    if(active&&id===session&&currentTurn===turn){cancelClone();notice("Response timed out. Listening again…");}
+    if(active&&id===session&&currentTurn===turn){cancelClone();processing=false;el("waveform").classList.remove("speaking");notice("Response timed out. Listening again…");}
   }, 75000);
   const isCurrent = () => active && id === session && currentTurn === turn && !controller.signal.aborted;
 
