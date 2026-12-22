@@ -12,7 +12,8 @@ globalThis.AlfredSpeechQueue = class {
       let end=Math.min(rest.length,4000);
       if(rest.length>end) {
         const prefix=rest.slice(0,end);
-        const sentence=prefix.search(/[.!?]\s+(?![\s\S]*[.!?]\s)/);
+        let sentence=-1;
+        for(let i=prefix.length-2;i>=2000;i--){if(/[.!?]/.test(prefix[i])&&/\s/.test(prefix[i+1])){sentence=i;break;}}
         const space=prefix.lastIndexOf(" ");
         if(sentence>=2000) end=sentence+1;
         else if(space>=2000) end=space;
