@@ -1671,8 +1671,8 @@ async function startBarge({gesture=false}={}) {
     }
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
-      parallelLocalRecognition:false,
-      // Verification is separate from transcription; Whisper stays on-device.
+      parallelLocalRecognition:true,
+      // Local transcription overlaps verification; only verified speech can be routed.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
