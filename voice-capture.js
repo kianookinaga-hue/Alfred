@@ -6,7 +6,7 @@ function createUtteranceDetector(sampleRate) {
   let voiced = 0;
   let quiet = 0;
   let elapsed = 0;
-  let noiseFloor = 0.006;
+  let noiseFloor = 0.003;
 
   function reset() {
     prefix = [];
@@ -22,7 +22,7 @@ function createUtteranceDetector(sampleRate) {
       let energy = 0;
       for (const value of frame) energy += value * value;
       const level = Math.sqrt(energy / frame.length);
-      const loud = level > Math.max(0.009, Math.min(0.035, noiseFloor * 2.4));
+      const loud = level > Math.max(0.004, Math.min(0.022, noiseFloor * 2.0));
 
       if (!frames.length) {
         if (!loud) noiseFloor = 0.93 * noiseFloor + 0.07 * level;
