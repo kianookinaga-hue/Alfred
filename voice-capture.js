@@ -22,7 +22,7 @@ function createUtteranceDetector(sampleRate) {
       let energy = 0;
       for (const value of frame) energy += value * value;
       const level = Math.sqrt(energy / frame.length);
-      const loud = level > Math.max(0.004, Math.min(0.022, noiseFloor * 2.0));
+      const loud = level > Math.max(0.004, noiseFloor * 3.0);
 
       if (!frames.length) {
         if (!loud) noiseFloor = 0.93 * noiseFloor + 0.07 * level;
