@@ -102,7 +102,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20 } = {}) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.85 : 0.75) && elapsed < maxSeconds) return null;
+      if (quiet < (voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, Math.max(1, frames.length - excessSilence)) : null;
       reset();
