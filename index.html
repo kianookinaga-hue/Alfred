@@ -1674,7 +1674,7 @@ async function startBarge({gesture=false}={}) {
       parallelLocalRecognition:false,
       // Verification is separate from transcription; Whisper stays on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
-      recognize:async frames=>{await hearingReady;return recognizer.recognize(localAudio(frames));},
+      recognize:frames=>recognizer.recognize(localAudio(frames)),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
