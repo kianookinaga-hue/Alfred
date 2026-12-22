@@ -953,6 +953,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let totalAudio=prepared?prepared.length/AlfredPocketVoice.RATE:0, generationMs=0;
      while(rest&&epoch===cloneEpoch){
        let length=Math.min(4000,rest.length);
+       if(totalAudio===0&&rest.length>100){const boundary=rest.slice(0,220).search(/[.!?](?=\s|$)/);if(boundary>=45)length=boundary+1;}
        if(rest.length>length){
          const space=rest.lastIndexOf(" ",length);
          if(space>2000)length=space;
