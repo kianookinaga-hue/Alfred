@@ -1,6 +1,6 @@
 const CAPTURE_FRAME_SIZE = 1024;
 
-function createUtteranceDetector(sampleRate) {
+function createUtteranceDetector(sampleRate, { maxSeconds = 20 } = {}) {
   let prefix = [];
   let frames = [];
   let voiced = 0;
@@ -20,7 +20,7 @@ function createUtteranceDetector(sampleRate) {
     push(frame) {
       const seconds = frame.length / sampleRate;
       let energy = 0;
-      for (const value of frame) energy += value * value;
+      for (const value of frame) if (Number.isFinite(value)) energy += value * value;
       const level = Math.sqrt(energy / frame.length);
       const loud = level > Math.max(0.004, Math.min(0.025, noiseFloor * (frames.length ? 1.8 : 3.0)));
 
@@ -45,9 +45,9 @@ function createUtteranceDetector(sampleRate) {
         quiet += seconds;
       }
 
-      if (quiet < (voiced > 1.3 ? 0.85 : 0.75) && elapsed < 20) return null;
+      if (quiet < (voiced > 1.3 ? 0.85 : 0.75) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
-      const utterance = voiced >= 0.16 ? frames.slice(0, frames.length - excessSilence) : null;
+      const utterance = voiced >= 0.16 ? frames.slice(0, Math.max(1, frames.length - excessSilence)) : null;
       reset();
       return utterance;
     },
