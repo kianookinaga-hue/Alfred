@@ -30,3 +30,5 @@ test("audio backlog is bounded and a revoked session cannot publish delayed veri
  assert.deepEqual(seen,["first","fresh"]);release.shift()(true);
  assert.equal(await fresh,true);assert.deepEqual(responses,["fresh"]);
 });
+
+test("silence markers never route or interrupt an active reply",async()=>{let interrupts=0;const routed=[];const engine=createDuplexEngine({verify:async()=>true,recognize:async x=>x,route:x=>{routed.push(x);return x},interrupt:()=>interrupts++,respond:()=>{}});engine.start();await engine.submit("Hello Alfred");for(const marker of ["[BLANK_AUDIO]","[BLANK_AUDIO","[SILENCE]","[NO_SPEECH]"])assert.equal(await engine.submit(marker),false);assert.deepEqual(routed,["Hello Alfred"]);assert.equal(interrupts,1);engine.stop();});
