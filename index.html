@@ -1345,7 +1345,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
         },
 
-        signal: externalSignal ? AbortSignal.any([controller.signal,externalSignal]) : controller.signal,
+        signal: externalSignal ? (typeof AbortSignal.any === 'function' ? AbortSignal.any([controller.signal,externalSignal]) : controller.signal) : controller.signal,
 
         body
 
@@ -1575,7 +1575,7 @@ let voiceInitiative=null;
 const conversationAttention=createConversationAttention();
 const INITIATIVE_SEEN="alfred-voice-initiative-seen-v1";
 async function voiceInitiativeRequest(path,signal,body){
-  const r=await fetch(path,{method:"POST",headers:{Authorization:"Bearer "+getAccessKey(),"Content-Type":"application/json"},body:JSON.stringify(body||{}),signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),cache:"no-store"});
+  const r=await fetch(path,{method:"POST",headers:{Authorization:"Bearer "+getAccessKey(),"Content-Type":"application/json"},body:JSON.stringify(body||{}),signal:(typeof AbortSignal.any === 'function' ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : signal),cache:"no-store"});
   if(!r.ok)throw Error("Awareness unavailable");
   return r.json();
 }
@@ -1778,6 +1778,7 @@ function stopBarge() {
     } else {
       captureNode.onaudioprocess = null;
     }
+    captureNode.port?.postMessage({type:"stop"});
     captureNode.disconnect();
   }
   captureSource?.disconnect();
