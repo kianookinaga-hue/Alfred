@@ -27,10 +27,15 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
    else if(typeof data.text==="string")p.resolve(data.text.trim());
    else p.reject(new Error("Invalid transcript"));
   };
-  loading=request("load",null,loadTimeout);return loading;
+  loading=request("load",null,loadTimeout).catch(error=>{if(worker===current)close(error);throw error;});return loading;
  }
  return {load,close,async recognize(audio){
   if(!(audio instanceof Float32Array)||!audio.length||audio.length>320000)throw new Error("Expected 16 kHz mono PCM");
-  await load();return request("transcribe",audio,recognitionTimeout);
+  await load();
+  try{return await request("transcribe",audio,recognitionTimeout);}catch(error){
+   if(worker)throw error;
+   // Recover once from a terminated worker, never bypass owner verification.
+   await load();return request("transcribe",audio,recognitionTimeout);
+  }
  }};
 }
