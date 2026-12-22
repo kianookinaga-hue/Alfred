@@ -49,7 +49,7 @@ Private local values belong in ignored `.dev.vars` files. The release tests use 
 
 ## Release verification
 
-The prepared release passed source and asset checks, 17 Node tests, and a Wrangler dry run. The production binding names were inspected without reading secret values. Physical iPhone audio, Bluetooth, and authenticated production flows still require device testing.
+The current engineering status matrix records validation evidence and open release gates. The latest check used Node.js 24.24.0: `npm ci`, 327 passing Node tests, and a Wrangler dry run with source/asset checks. Physical iPhone audio, Bluetooth, performance, and authenticated production flows still require device testing.
 
 This repository publishes a web app. It does not include an Apple App Store or Google Play package.
 
@@ -132,7 +132,7 @@ Preserve Alfred's existing personality, voice, UI, memory, provider configuratio
 
 During an active voice session, say `Alfred, focus mode` to require Alfred's name at the start of each request, or `Alfred, normal conversation` to restore ordinary listening. The mode resets when the session stops. The client screens likely playback echoes and ignores unaddressed recognized speech before sending a chat or tool request. This is an opt-in command gate, not biometric speaker verification, acoustic separation, or a security boundary. Other speakers can still say the name.
 
-Microphone speech is transcribed by local Whisper in the browser; it is not sent to ElevenLabs for transcription. When biometric verification is configured, an enrolled owner voice is required and utterance audio is sent to the owner-controlled speaker service before local transcription. Rejected or unavailable verification fails closed. When no speaker service is configured and no prior enrollment is recorded, authenticated microphone access uses local Whisper without biometric identity guarantees. Speaker matching is not liveness detection and does not guarantee resistance to replay or voice-clone attacks. The first model load requires downloading the Whisper runtime and model; offline availability depends on the browser's cache. Pocket Voice is the sole spoken-reply provider in the Alfred app. Crowded-room isolation, latency and iPhone behavior still require physical-device testing.
+Microphone speech is transcribed by local Whisper in the browser; it is not sent to ElevenLabs for transcription. When biometric verification is configured, an enrolled owner voice is required and utterance audio is sent to the owner-controlled speaker service before local transcription. Rejected or unavailable verification fails closed; this ordering adds the speaker-service round trip to recognition latency. When no speaker service is configured and no prior enrollment is recorded, authenticated microphone access uses local Whisper without biometric identity guarantees. Speaker matching is not liveness detection and does not guarantee resistance to replay or voice-clone attacks. The first model load requires downloading the Whisper runtime and model; offline availability depends on the browser's cache. Pocket Voice is the sole spoken-reply provider in the Alfred app. Crowded-room isolation, latency and iPhone behavior still require physical-device testing.
 
 ### Metacognitive core research (review branch)
 
