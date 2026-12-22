@@ -59,7 +59,7 @@
 
   async function fingerprint(pcm, crypto=root.crypto) {
     if(!crypto?.subtle) throw err("Secure voice verification is unavailable.");
-    const hash=await crypto.subtle.digest("SHA-256",pcm.buffer);
+    const hash=await crypto.subtle.digest("SHA-256", pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
     return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
 
@@ -264,7 +264,7 @@
       this.output=context.destination;
       if(context.createBiquadFilter){
         const bass=context.createBiquadFilter(),clarity=context.createBiquadFilter(),warmth=context.createBiquadFilter();
-        bass.type="highpass";bass.frequency.value=55;bass.Q.value=-3;
+        bass.type="highpass";bass.frequency.value=55;bass.Q.value = 0.707;
         warmth.type="lowshelf";warmth.frequency.value=220;warmth.gain.value=2;
         clarity.type="peaking";clarity.frequency.value=2900;clarity.Q.value=1;clarity.gain.value=2.2;
         bass.connect(warmth);warmth.connect(clarity);clarity.connect(context.destination);
