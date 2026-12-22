@@ -1,7 +1,8 @@
 // Local model adapter for createAuditoryCore; no speech API or automatic fallback.
 export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
- let worker=null, pending=null, ready=false, loading=null;
+ let worker=null, pending=null, ready=false, loading=null, generation=0;
  function close(reason=new Error("Local recognizer closed")){
+  generation++;
   const old=worker;worker=null;ready=false;loading=null;
   old?.terminate();
   if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.reject(reason);}
@@ -33,8 +34,9 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
  return {load,close,async recognize(audio){
   if(!(audio instanceof Float32Array)||!audio.length||audio.length>320000)throw new Error("Expected 16 kHz mono PCM");
   await load();
+  const started=generation;
   try{return await request("transcribe",audio,recognitionTimeout);}catch(error){
-   if(worker)throw error;
+   if(worker||generation!==started+1||error.message==="Local recognizer closed")throw error;
    // Recover once from a terminated worker, never bypass owner verification.
    await load();return request("transcribe",audio,recognitionTimeout);
   }
