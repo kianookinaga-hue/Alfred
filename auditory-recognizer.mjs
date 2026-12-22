@@ -10,7 +10,7 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
   if(pending)return Promise.reject(new Error("Local recognizer busy"));
   return new Promise((resolve,reject)=>{
    pending={resolve,reject,timer:setTimeout(()=>close(new Error("Local recognition timed out")),timeout)};
-   try{worker.postMessage(audio?{type,audio}:{type});}catch(e){close(e);}
+   try{if(audio){const transferable=audio.slice();worker.postMessage({type,audio:transferable},[transferable.buffer]);}else worker.postMessage({type});}catch(e){close(e);}
   });
  }
  function load(){
@@ -18,6 +18,7 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
   if(loading)return loading;
   worker=makeWorker();const current=worker;
   current.onerror=()=>{if(worker===current)close(new Error("Local recognition worker failed"));};
+  current.onmessageerror=()=>{if(worker===current)close(new Error("Local recognition message failed"));};
   current.onmessage=({data})=>{
    if(worker!==current||!pending)return;
    if(data.type==="error"){close(new Error(data.message));return;}
