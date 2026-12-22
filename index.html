@@ -1655,14 +1655,14 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=stable2"),import("./voice-initiative.mjs?v=6")]);
+    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6")]);
     if(!active||id!==session)return;
     const [adapter,pcm]=await hearingModules;
     if(!active||id!==session)return;
     const to16k=pcm.to16k,recognizer=adapter.createLocalRecognizer();
     speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});
-    notice("Loading local hearing model…");
-    await recognizer.load();
+    const hearingReady=recognizer.load();
+    hearingReady.catch(()=>{});
     if(!active||id!==session)return;
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
@@ -1674,7 +1674,7 @@ async function startBarge({gesture=false}={}) {
       parallelLocalRecognition:false,
       // Verification is separate from transcription; Whisper stays on-device.
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
-      recognize:frames=>recognizer.recognize(localAudio(frames)),
+      recognize:async frames=>{await hearingReady;return recognizer.recognize(localAudio(frames));},
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
@@ -1758,7 +1758,7 @@ async function startBarge({gesture=false}={}) {
     captureMute.connect(context.destination);
     notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening with local Whisper…");
     micGraphReady=true;lastInputAt=performance.now();
-    startInitiative();
+    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){stop();notice(error.message);}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;
