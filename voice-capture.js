@@ -1,5 +1,62 @@
 const CAPTURE_FRAME_SIZE = 1024;
 
+function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = {}) {
+  let lastBackchannel = -Infinity;
+  const forms = ["nod", "mm", "right", "i_see"];
+  let formIdx = 0;
+  const sigmoid = value => 1 / (1 + Math.exp(-value));
+  const clamp01 = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  return {
+    decideTurn({ text = "", pauseMs = 0, energyDrop = 0.5, fallingPitch = false } = {}) {
+      const transcript = String(text ?? "").trim();
+      const question = /[?？]\s*$/.test(transcript);
+      const complete = /[.!。！]\s*$/.test(transcript);
+      const filler = /\b(?:um+|uh+|er+|ah+|hmm+|well|so|like|you know|i mean|actually|let me see|let's see)\s*$/i.test(transcript);
+      const incomplete = /(?:,|;|:|—|-|\b(?:and|but|or|because|the|a|an|to|of|for|with|that|which|who|if|when|while)\s*)/i.test(transcript);
+      let logit = -1.2 + (question ? 2.6 : complete ? 1.6 : 0) +
+        Math.min(1.8, Math.max(0, pauseMs) / 600) +
+        (clamp01(energyDrop) - 0.5) * 1.2 + (fallingPitch ? 0.5 : 0);
+      if (filler) logit -= 2.4;
+      if (incomplete) logit -= 1.8;
+      const probability = Number(sigmoid(logit).toFixed(4));
+      const kind = question ? "question" : filler ? "filler-hold" :
+        incomplete ? "incomplete-clause" : complete ? "statement" : "open";
+      const waitMs = kind === "question" && probability >= 0.72 ? 350
+        : kind === "statement" && probability >= 0.6 ? 550
+          : kind === "filler-hold" ? 2100
+            : kind === "incomplete-clause" ? 1750
+              : probability >= 0.6 ? 750 : 1200;
+      return { kind, probability, waitMs, readyToRespond: pauseMs >= waitMs };
+    },
+    backchannel({ now = Date.now(), speechDurationMs = 0, pauseMs = 0, energyDrop = 0, pitchSlope = 0, isSpeaking = true } = {}) {
+      if (!isSpeaking || now - lastBackchannel < cooldownMs || speechDurationMs < 1400) {
+        return { shouldBackchannel: false, form: null, probability: 0 };
+      }
+      const fit = pauseMs >= 100 && pauseMs <= 650 ? 1 : pauseMs > 650 ? 0.35 : 0;
+      const probability = Number(sigmoid(
+        -2 + fit * 1.9 + clamp01(energyDrop) * 1.1 +
+        (pitchSlope < -0.1 ? 0.8 : 0) + Math.min(0.9, speechDurationMs / 6000)
+      ).toFixed(4));
+      if (probability >= threshold) {
+        lastBackchannel = now;
+        return { shouldBackchannel: true, form: forms[formIdx++ % forms.length], probability };
+      }
+      return { shouldBackchannel: false, form: null, probability };
+    },
+    recordTurn(durationMs = 0, interrupted = false) {
+      this.turns.push({ durationMs: Math.max(0, durationMs), interrupted: Boolean(interrupted) });
+      if (this.turns.length > this.windowSize) this.turns.shift();
+      return {
+        turns: this.turns.length,
+        meanDurationMs: Math.round(this.turns.reduce((sum, turn) => sum + turn.durationMs, 0) / this.turns.length),
+        interruptionRate: Number((this.turns.filter(turn => turn.interrupted).length / this.turns.length).toFixed(3))
+      };
+    },
+    turns: [],
+    windowSize: 8
+  };
+}
+
 function createUtteranceDetector(sampleRate, { maxSeconds = 20 } = {}) {
   let prefix = [];
   let frames = [];

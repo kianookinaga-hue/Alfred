@@ -1655,7 +1655,7 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const detector = createUtteranceDetector(context.sampleRate);
-    const [{createDuplexEngine},{createVoiceInitiative}]=await Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6")]);
+    const [{createDuplexEngine},{createVoiceInitiative},liveCognition]=await Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6"),import("./alfred-live-cognition.mjs?v=1")]);
     if(!active||id!==session)return;
     const [adapter,pcm]=await hearingModules;
     if(!active||id!==session)return;
