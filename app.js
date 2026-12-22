@@ -455,8 +455,8 @@ class PocketVoice {
       this.player = new PCMPlayer(
         this.audioContext,
         {
-          completeBeforePlayback: true,
-          minBufferBeforePlaybackMs: 4000
+          completeBeforePlayback: false,
+          minBufferBeforePlaybackMs: 350
         }
       );
 
