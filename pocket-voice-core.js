@@ -263,11 +263,12 @@
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
       if(context.createBiquadFilter){
-        const bass=context.createBiquadFilter(),clarity=context.createBiquadFilter();
-        bass.type="highpass";bass.frequency.value=65;bass.Q.value=-3;
-        clarity.type="peaking";clarity.frequency.value=2900;clarity.Q.value=1;clarity.gain.value=1.6;
-        bass.connect(clarity);clarity.connect(context.destination);
-        this.output=bass;this.filters=[bass,clarity];
+        const bass=context.createBiquadFilter(),clarity=context.createBiquadFilter(),warmth=context.createBiquadFilter();
+        bass.type="highpass";bass.frequency.value=55;bass.Q.value=-3;
+        warmth.type="lowshelf";warmth.frequency.value=220;warmth.gain.value=2;
+        clarity.type="peaking";clarity.frequency.value=2900;clarity.Q.value=1;clarity.gain.value=2.2;
+        bass.connect(warmth);warmth.connect(clarity);clarity.connect(context.destination);
+        this.output=bass;this.filters=[bass,warmth,clarity];
       }
       this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
