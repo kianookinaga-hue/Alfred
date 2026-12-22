@@ -13,6 +13,7 @@ export function createDuplexEngine({
  }
  function publish(text,metadata,generation){
   if(!current(generation)||typeof text!=="string"||!text.trim())return false;
+  if(/^\[\s*(?:BLANK_AUDIO|SILENCE|NO_SPEECH)\s*\]?$/i.test(text.trim()))return false;
   const accepted=route(text.trim(),metadata);
   if(typeof accepted!=="string"||!accepted.trim()||!current(generation))return false;
   reply?.abort();interrupt();
