@@ -12,7 +12,11 @@ self.onmessage=async({data})=>{
  }else if(data.type==="transcribe"){
   if(!model||!(data.audio instanceof Float32Array)||data.audio.length>320000)throw Error("Model not ready or invalid sample");
   const start=performance.now();
-  const result=await model(data.audio,{return_timestamps:false,do_sample:false});
+  // Normalize quiet speech conservatively without clipping or amplifying silence.
+  let peak=0;for(const x of data.audio)peak=Math.max(peak,Math.abs(x));
+  const gain=peak>0.015?Math.min(3,0.8/peak):1;
+  const audio=gain>1?Float32Array.from(data.audio,x=>x*gain):data.audio;
+  const result=await model(audio,{return_timestamps:false,do_sample:false});
   if(typeof result.text!=="string")throw Error("Invalid transcript");
   self.postMessage({type:"result",text:result.text.trim(),elapsed:performance.now()-start});
  }
