@@ -1909,7 +1909,15 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     if(!isCurrent())return;
     // The voice engine has its own inactivity timeout. Never let a network
     // deadline interrupt an answer that is already synthesizing or playing.
-    const reply = await (direct || brain.respond(heard,true,controller.signal));
+    const early=typeof AlfredEarlySpeech==="undefined"?null:new AlfredEarlySpeech(sentence=>{
+      if(!isCurrent())return false;
+      el("waveform").classList.add("speaking");
+      return speak(sentence).catch(()=>false);
+    });
+    const reply = await (direct || brain.respond(heard,true,controller.signal,full=>{
+      // Keep short responses in one synthesis pass. Only speak stable boundaries.
+      if(isCurrent()&&full.length>=40&&!full.includes("Diagnostic:"))early?.update(full);
+    }));
     clearTimeout(timeout);
     if (!isCurrent()) return;
     if(direct)brain.recordExchange(heard,reply);
@@ -1920,7 +1928,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = await speak(reply);
+    const played = early?.first ? await early.finish(reply) : await speak(reply);
     if (played && isCurrent()){
       if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("success");
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
