@@ -31,7 +31,16 @@
   if(typeof data!=="string"||data.length>600000||data.length<6400||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
   if(data.length%4!==0)return null;
   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
-  return Float32Array.from(new Int16Array(bytes.buffer),x=>x/32768);
+  const pcm=Float32Array.from(new Int16Array(bytes.buffer),x=>x/32768);
+  // Only trim long quiet prefixes on the approved 24 kHz recordings.
+  // Keep 100 ms before the first active window to protect soft consonants.
+  const block=480;
+  for(let start=0;start+block<=Math.min(pcm.length,24000);start+=block){
+   let energy=0;
+   for(let i=start;i<start+block;i++)energy+=pcm[i]*pcm[i];
+   if(energy>=block*0.002**2)return start>=7200?pcm.subarray(start-2400):pcm;
+  }
+  return pcm;
  }
  root.AlfredSignature={lines:Object.freeze(lines),intent,prepared};
 })(globalThis);
