@@ -257,9 +257,24 @@
       .replace(/([.!?])\s+sir[.!]$/i,", sir$1").replace(/([,;])\s+/g,"$1 ");
   }
 
+  // Prefer punctuation. Never split a word, decimal or common abbreviation.
+  function phraseLength(text){
+    const limit=110;
+    if(text.length<=limit)return text.length;
+    const head=text.slice(0,limit+1);
+    for(const match of head.matchAll(/[.!?;,:]\s/g)){
+      const n=match.index+1;
+      if(n>=28&&!/\b(?:Mr|Ms|Mrs|Dr|St|Prof|etc|[A-Z])\.$/i.test(head.slice(0,n)))return n;
+    }
+    const gap=head.lastIndexOf(" ");
+    return gap>=30?gap:Math.min(4000,text.length);
+  }
+
   class StreamPlayer {
-    constructor(context,{completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
       this.completeReply=completeReply;
+      this.stable=stable;
+      this.streaming=false;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
       if(context.createBiquadFilter){
@@ -277,6 +292,24 @@
     push(pcm) {
       if(this.cancelled)return;
       if(!pcm.length||pcm.some(x=>!Number.isFinite(x)))throw err("Invalid generated audio.");
+      if(this.stable){
+        // Probe throughput before letting the clock run. A fixed two-second
+        // reserve cannot sustain a producer slower than real time.
+        if(this.streaming&&this.next>this.context.currentTime+0.06){
+          this.schedule(pcm);
+          return;
+        }
+        if(this.streaming){this.streaming=false;this.waitForPhrase=true;}
+        this.held.push(pcm);this.heldSamples+=pcm.length;
+        const elapsed=this.clock()-this.started;
+        if(!this.waitForPhrase&&this.held.length>=2&&this.heldSamples>=RATE*.4){
+          if(elapsed<=650*this.heldSamples/RATE){
+            this.streaming=true;
+            this.flush();
+          }else this.waitForPhrase=true;
+        }
+        return;
+      }
       if(this.completeReply){
         this.held.push(pcm);
         this.heldSamples+=pcm.length;
@@ -297,8 +330,14 @@
       }
       this.schedule(pcm);
     }
+    endPhrase(){
+      this.flush();
+      this.streaming=false;
+      this.waitForPhrase=false;
+      this.started=this.clock();
+    }
     flush(){
-      if(this.completeReply){
+      if(this.completeReply||this.stable){
         if(this.cancelled||!this.heldSamples)return;
         // One Web Audio source avoids both starvation and per-chunk timing drift.
         const samples=new Float32Array(this.heldSamples);
@@ -341,5 +380,5 @@
     cancel(){this.disconnect();this.held=[];this.heldSamples=0;this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 
-  root.AlfredPocketVoice={conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
+  root.AlfredPocketVoice={phraseLength,conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
 })(globalThis);

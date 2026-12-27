@@ -51,3 +51,38 @@ test('failed middle generation cannot stall the queue or overlap earlier speech'
  for(const node of nodes)node.onended()
  assert.deepEqual(await Promise.all(tasks),[true,false,true])
 })
+
+function simulate(stable,step,count){
+ let ms=0
+ const {env,nodes}=setup()
+ const c=env.cloneContext
+ const player=new globalThis.AlfredPocketVoice.StreamPlayer(c,{stable,clock:()=>ms,...(stable?{lead:.015}:{})})
+ for(let i=0;i<count;i++){
+  ms+=step;c.currentTime=ms/1000
+  player.push(new Float32Array(5760).fill(.2))
+ }
+ const before=nodes.length
+ player.drain()
+ const result={before,gaps:player.underruns,first:nodes[0].at,total:nodes.reduce((n,x)=>n+x.buffer.duration,0)}
+ player.cancel()
+ return result
+}
+test('slow 240ms chunks arriving every 800ms stay together through a five second phrase',()=>{
+ const old=simulate(false,800,21),now=simulate(true,800,21)
+ assert.ok(old.gaps>0)
+ assert.equal(now.before,0)
+ assert.equal(now.gaps,0)
+ assert.equal(now.total,5.04)
+})
+test('fast synthesis can stream before completion, prepared audio starts sooner',()=>{
+ const fast=simulate(true,60,10)
+ assert.ok(fast.before>0)
+ assert.equal(fast.gaps,0)
+ assert.equal(simulate(true,0,1).first,.015)
+})
+test('long answers split on natural boundaries with every word preserved',()=>{
+ const line='We have an appointment with Dr. Hill at nine, followed by the site inspection and an extended review of the repair schedule.'
+ const n=globalThis.AlfredPocketVoice.phraseLength(line)
+ assert.equal(line.slice(0,n),'We have an appointment with Dr. Hill at nine,')
+ assert.equal(line.slice(0,n)+' '+line.slice(n).trim(),line)
+})

@@ -64,13 +64,13 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
   let quiet = 0;
   let elapsed = 0;
   let noiseFloor = 0.003;
-  let attempted = false;
+  let attempted = false, previewEnd = 0, silentSeconds = 0;
 
   function reset() {
     prefix = [];
     frames = [];
     voiced = quiet = elapsed = 0;
-    attempted = false;
+    attempted = false;previewEnd=0;silentSeconds=0;
   }
 
   return {
@@ -102,20 +102,24 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       if (loud) {
         voiced += seconds;
         quiet = 0;
+        previewEnd=0;silentSeconds=0;
       } else {
         quiet += seconds;
+        silentSeconds=level<=0.001?silentSeconds+seconds:0;
+        if(quiet-seconds<0.25&&level>0.001)previewEnd=0;
       }
 
       // Predict the exact frame slice the final silence trim would retain.
       // The normal pause threshold still controls submission.
-      if(preview&&!attempted&&quiet>=0.25&&voiced>=0.16&&elapsed<maxSeconds){
+      if(preview&&!attempted&&quiet>=(silentSeconds>=0.096?0.16:0.25)&&voiced>=0.16&&elapsed<maxSeconds){
         attempted=true;
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
-        preview(frames.slice(0,frames.length-trim));
+        previewEnd=frames.length-trim;
+        if(preview(frames.slice(0,previewEnd))===false)previewEnd=0;
       }
       if (quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
-      const utterance = voiced >= 0.16 ? frames.slice(0, Math.max(1, frames.length - excessSilence)) : null;
+      const utterance = voiced >= 0.16 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
       live?.finish(utterance);
       reset();
       return utterance;
