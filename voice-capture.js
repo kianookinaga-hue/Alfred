@@ -364,7 +364,7 @@ function createTurnPreview(decode,signal){
   start(frames){
    if(pending||signal.aborted)return;
    const result=Promise.resolve().then(()=>{signal.throwIfAborted();return decode(frames)})
-    .then(text=>({text}),()=>null);
+    .then(text=>({text}),error=>error?.uncertain?{error}:null);
    pending={frames,result};
   },
   async finish(frames){
@@ -373,7 +373,10 @@ function createTurnPreview(decode,signal){
     const result=await job.result;
     pending=null;
     signal.throwIfAborted();
-    if(result&&job.frames.length===frames.length&&frames.every((v,i)=>v===job.frames[i]))return result.text;
+    if(result&&job.frames.length===frames.length&&frames.every((v,i)=>v===job.frames[i])){
+     if(result.error)throw result.error;
+     return result.text;
+    }
    }
    signal.throwIfAborted();
    return decode(frames);

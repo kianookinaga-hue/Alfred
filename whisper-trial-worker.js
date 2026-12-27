@@ -1,9 +1,18 @@
 // The only network activity is fetching public model/runtime files. PCM stays in this worker.
-let model,loadCPU,accelerated=false;
+let model,loadCPU,accelerated=false,moonshine=false;
 async function initRecognizer(pipeline,quality,progress_callback,gpu){
  const create=options=>pipeline("automatic-speech-recognition",quality==="base"?"Xenova/whisper-base.en":"Xenova/whisper-tiny.en",{...options,progress_callback});
  loadCPU=()=>create({device:"wasm",dtype:"q8"});
  accelerated=false;
+ moonshine=false;
+ if(quality==="moonshine"){
+  try{
+   model=await pipeline("automatic-speech-recognition","onnx-community/moonshine-tiny-ONNX",
+    {device:"wasm",dtype:"q8",progress_callback});
+   moonshine=true;
+   return;
+  }catch{} // Use the existing local English model if the fast model is unavailable.
+ }
  if(quality==="gpu"&&gpu){
   try{
    const adapter=await gpu.requestAdapter();
@@ -36,14 +45,65 @@ function projectVocabulary(ids,scores){
  }
  return scores;
 }
+// Keep conversational speed for clear, low-risk speech. Re-decode ambiguous
+// controls, project references and potentially consequential instructions.
+const normal=s=>s.toLowerCase().replace(/[^a-z0-9'’]+/g,' ').trim();
+const sensitive=/\b(?:remind|reminder|schedule|alarm|timer|send|message|call|delete|erase|forget|save|note|record|cancel|purchase|order|pay|transfer|deploy|unlock|approve|change|move|update|email|post|publish|set|turn on|turn off)\b/;
+const pause=/^(?:(?:hey )?alfred )?(?:stop|stop talking|wait|hold on|be quiet|stay quiet)$/;
+function needsReview(text){
+ const q=normal(text);
+ if(pause.test(q))return false;
+ return !q||sensitive.test(q)||/\b(?:computer|batcomputer|talking|talk|grip clock)\b|^alfred['’]s\b/.test(q);
+}
+function reconcile(first,second){
+ const a=normal(first),b=normal(second);
+ if(!b)return null;
+ const comparable=s=>s.trim().toLowerCase().replace(/[.?!]$/,'').replace(/\s+/g,' ');
+ if(comparable(first)===comparable(second))return first;
+ // Limit number equivalence to the time field, never names or dictated content.
+ const timeForm=s=>comparable(s).replace(/^remind me to-morrow /,'remind me tomorrow ')
+   .replace(/^(remind me (?:today |tomorrow )?at )(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/,
+     (_,prefix,h)=>prefix+('zero one two three four five six seven eight nine ten eleven twelve'.split(' ').indexOf(h)));
+ if(a.startsWith('remind me ')&&timeForm(first)===timeForm(second))return second;
+ // Pausing playback is reversible. Never infer an external action on disagreement.
+ if(pause.test(b)&&/^alfred\b/.test(a))return second;
+ if(sensitive.test(a)||sensitive.test(b))return null;
+ if(/^(?:alfred )?check (?:the )?bat ?computer$/.test(b)&&
+    /^(?:alfred )?(?:check|shack) (?:the )?(?:bat|bad|bed|bet|back) ?computer$/.test(a))return second;
+ if(/^how (?:can|do) i (?:fix|improve) your transcription$/.test(b)&&
+    /^how (?:can|do) i (?:fix|improve) (?:you|your) /.test(a))return second;
+ return null;
+}
+let checker;
+function prepareChecker(){
+ if(!checker)checker=loadCPU().catch(error=>{checker=null;throw error});
+ return checker;
+}
+async function review(audio,first,options){
+ try{
+  const verify=await prepareChecker();
+  const other=await verify(audio,options);
+  const text=typeof other.text==="string"&&reconcile(first,other.text);
+  return text?{text}:{uncertain:true};
+ }catch{return {uncertain:true};}
+}
 async function decode(audio){
  const options={return_timestamps:false,do_sample:false,logits_processor:[projectVocabulary]};
- try{return await model(audio,options);}
+ try{
+  if(moonshine){
+   // Moonshine accepts variable-length speech and has its own vocabulary.
+   const result=await model(audio,{do_sample:false,max_new_tokens:Math.max(64,Math.ceil(audio.length/16000*10))});
+   if(typeof result?.text!=="string")throw Error("Missing local transcript");
+   return needsReview(result.text)?review(audio,result.text,options):result;
+  }
+  return await model(audio,options);
+ }
  catch(error){
-  if(!accelerated)throw error;
+  if(!accelerated&&!moonshine)throw error;
+  moonshine=false;
   accelerated=false;
   try{await model.dispose?.();}catch{}
-  model=await loadCPU();
+  model=await prepareChecker();
   return model(audio,options);
  }
 }
@@ -56,6 +116,7 @@ self.onmessage=async({data})=>{
   const progress_callback=p=>self.postMessage({type:"progress",status:p.status,progress:p.progress});
   await initRecognizer(pipeline,data.quality,progress_callback,self.navigator?.gpu);
   self.postMessage({type:"ready",accelerated});
+  if(moonshine)void prepareChecker().catch(()=>{});
  }else if(data.type==="transcribe"){
   if(!model||!(data.audio instanceof Float32Array)||data.audio.length>320000)throw Error("Model not ready or invalid sample");
   const start=performance.now();
@@ -64,6 +125,7 @@ self.onmessage=async({data})=>{
   const gain=peak>0.015?Math.min(3,0.8/peak):1;
   const audio=gain>1?Float32Array.from(data.audio,x=>x*gain):data.audio;
   const result=await decode(audio);
+  if(result.uncertain){self.postMessage({type:"uncertain"});return;}
   if(typeof result.text!=="string")throw Error("Invalid transcript");
   self.postMessage({type:"result",text:result.text.trim(),elapsed:performance.now()-start});
  }

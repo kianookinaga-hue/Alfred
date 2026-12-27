@@ -22,6 +22,11 @@ export function createLocalRecognizer({quality="tiny",makeWorker=()=>new Worker(
   current.onmessageerror=()=>{if(worker===current)close(new Error("Local recognition message failed"));};
   current.onmessage=({data})=>{
    if(worker!==current||!pending)return;
+   if(data.type==="uncertain"){
+    const p=pending;pending=null;clearTimeout(p.timer);
+    p.reject(Object.assign(new Error("I couldn’t confirm the words. Please repeat that"),{uncertain:true}));
+    return;
+   }
    if(data.type==="error"){close(new Error(data.message));return;}
    if(data.type!=="ready"&&data.type!=="result")return;
    const p=pending;pending=null;clearTimeout(p.timer);

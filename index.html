@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
-<link rel="preload" as="script" href="voice-capture.js?v=16">
+<link rel="preload" as="script" href="voice-capture.js?v=17">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release5">
 <link rel="modulepreload" href="./auditory-recognizer.mjs">
 <link rel="modulepreload" href="./whisper-local.js">
@@ -592,7 +592,7 @@ style="display:none">
   <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
     <label for="hearing-quality">On-device transcription</label>
-    <select id="hearing-quality"><option value="tiny">Fast · Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
+    <select id="hearing-quality"><option value="moonshine">Quick · Moonshine Tiny English</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
     <small>Reopen Alfred after changing this setting.</small>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
@@ -680,7 +680,7 @@ style="display:none">
 
 <script src="pocket-voice-core.js?v=05d5-release5"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=16"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=17"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1784,7 +1784,7 @@ async function startBarge({gesture=false}={}) {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening with local Whisper…");
+    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening on device…");
     micGraphReady=true;lastInputAt=performance.now();
     hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Listening remains active; next utterance will retry recognition.");}});
     return true;
@@ -2042,7 +2042,7 @@ window.addEventListener("pageshow",()=>{void voiceSession.refresh();resumeHandsF
 window.addEventListener("focus",()=>{void voiceSession.refresh();resumeHandsFreeAudio();});
 window.addEventListener("offline",()=>{voiceSession.suspend();notice("Network offline. Alfred will reconnect automatically.");});
 window.addEventListener("online",()=>{void voiceSession.refresh();});
-try{el("hearing-quality").value=({gpu:"gpu",base:"base"})[localStorage.getItem("alfred-hearing")]||"tiny";
+try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"moonshine";
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);

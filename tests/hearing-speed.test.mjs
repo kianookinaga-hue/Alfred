@@ -34,3 +34,40 @@ for(const rate of [44100,48000]){
   assert.ok(final.every((v,i)=>v===early[i]))
  })
 }
+
+for(const mode of ['ready','download failure','inference failure']){
+ test('Moonshine English '+mode,async()=>{
+  const w=worker(),calls=[],audio=new Float32Array(320000)
+  const load=async(_,name,config)=>{
+   assert.equal(config.device,'wasm')
+   assert.equal(config.dtype,'q8')
+   calls.push(name)
+   if(name==='Xenova/whisper-tiny.en')return async (pcm,options)=>{
+    assert.equal(pcm,audio)
+    assert.equal(options.logits_processor.length,1)
+    return {text:'fallback'}
+   }
+   assert.equal(name,'onnx-community/moonshine-tiny-ONNX')
+   if(mode==='download failure')throw Error('offline')
+   return async(pcm,options)=>{
+    assert.equal(pcm,audio)
+    assert.equal(options.logits_processor,undefined)
+    assert.equal(options.max_new_tokens,200)
+    if(mode==='inference failure')throw Error('unsupported')
+    return {text:'quick'}
+   }
+  }
+  await w.initRecognizer(load,'moonshine',()=>{})
+  for(let i=0;i<2;i++)assert.equal((await w.decode(audio)).text,mode==='ready'?'quick':'fallback')
+  assert.equal(calls.length,mode==='ready'?1:2)
+ })
+}
+test('quick hearing is default only without an explicit saved model',()=>{
+ const html=readFileSync('index.html','utf8')
+ const assign=html.match(/try\{(el\("hearing-quality"\).value=.*?);/)[1]
+ for(const value of [null,'tiny','base','gpu','moonshine']){
+  const field={}
+  new Function('el','localStorage',assign)(()=>field,{getItem:()=>value})
+  assert.equal(field.value,value||'moonshine')
+ }
+})
