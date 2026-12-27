@@ -57,18 +57,20 @@ function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = 
   };
 }
 
-function createUtteranceDetector(sampleRate, { maxSeconds = 20 } = {}) {
+function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null } = {}) {
   let prefix = [];
   let frames = [];
   let voiced = 0;
   let quiet = 0;
   let elapsed = 0;
   let noiseFloor = 0.003;
+  let attempted = false;
 
   function reset() {
     prefix = [];
     frames = [];
     voiced = quiet = elapsed = 0;
+    attempted = false;
   }
 
   return {
@@ -102,6 +104,13 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20 } = {}) {
         quiet += seconds;
       }
 
+      // Predict the exact frame slice the final silence trim would retain.
+      // The normal pause threshold still controls submission.
+      if(preview&&!attempted&&quiet>=(voiced>1.3?0.52:0.45)&&voiced>=0.16&&elapsed<maxSeconds){
+        attempted=true;
+        const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
+        preview(frames.slice(0,frames.length-trim));
+      }
       if (quiet < (voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, Math.max(1, frames.length - excessSilence)) : null;
@@ -303,5 +312,31 @@ function createConversationAttention({clock=Date.now,windowMs=90000}={}){
    if(result.action==="direct"||result.action==="resume"){aside=false;elsewhereUntil=0;until=clock()+windowMs;awaitingAnswer=false;}
   },
   hear(text,options={}){const result=this.inspect(text,options);this.accept(result);return result;}
+ };
+}
+
+// A tentative local transcript has no route to actions or UI. Only consume it
+// after finalization, and only if the exact same frame objects were retained.
+function createTurnPreview(decode,signal){
+ let pending=null;
+ signal.addEventListener("abort",()=>{pending=null},{once:true});
+ return {
+  start(frames){
+   if(pending||signal.aborted)return;
+   const result=Promise.resolve().then(()=>{signal.throwIfAborted();return decode(frames)})
+    .then(text=>({text}),()=>null);
+   pending={frames,result};
+  },
+  async finish(frames){
+   const job=pending;
+   if(job){
+    const result=await job.result;
+    pending=null;
+    signal.throwIfAborted();
+    if(result&&job.frames.length===frames.length&&frames.every((v,i)=>v===job.frames[i]))return result.text;
+   }
+   signal.throwIfAborted();
+   return decode(frames);
+  }
  };
 }
