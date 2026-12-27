@@ -64,13 +64,15 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
   let quiet = 0;
   let elapsed = 0;
   let noiseFloor = 0.003;
+  const ambient=[];
+  let calibrated=false,activeFrames=0;
   let pauseHistory=0;
   let attempted = false, previewEnd = 0, silentSeconds = 0;
 
   function reset() {
     prefix = [];
     frames = [];
-    strong = voiced = quiet = elapsed = 0;
+    activeFrames=strong=voiced=quiet=elapsed=0;
     attempted = false;previewEnd=0;silentSeconds=0;
   }
 
@@ -79,10 +81,32 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
     get speaking() { return frames.length > 0; },
     push(frame) {
       const seconds = frame.length / sampleRate;
-      let energy = 0;
-      for (const value of frame) if (Number.isFinite(value)) energy += value * value;
-      const level = Math.sqrt(energy / frame.length);
-      const loud = level > Math.max(0.004, Math.min(0.025, noiseFloor * (frames.length ? 1.8 : 3.0)));
+      let energy=0,peak=0;
+      for(const value of frame)if(Number.isFinite(value)){
+        energy+=value*value;
+        peak=Math.max(peak,Math.abs(value));
+      }
+      const level=Math.sqrt(energy/frame.length);
+      // A steady fan can exceed the initial speech threshold indefinitely.
+      // Learn its level even when capture started before the room settled.
+      const windowFrames=Math.max(8,Math.ceil(.48/seconds));
+      if(level>.003&&peak>level*1.2)ambient.push(level);
+      else ambient.length=0;
+      if(ambient.length>windowFrames)ambient.shift();
+      if(ambient.length===windowFrames){
+        const mean=ambient.reduce((a,b)=>a+b,0)/windowFrames;
+        if(ambient.every(v=>Math.abs(v-mean)<mean*.13)){
+          if(activeFrames&&activeFrames<windowFrames){
+            live?.finish(null);
+            reset();
+          }
+          calibrated=true;
+          noiseFloor=mean;
+        }
+      }
+      const threshold=calibrated?noiseFloor*(frames.length?1.16:1.45):
+        Math.min(.025,noiseFloor*(frames.length?1.8:3));
+      const loud=level>Math.max(.004,threshold);
 
       if(loud&&level>=Math.max(0.015,noiseFloor*5))strong+=seconds;
       if (!frames.length) {
@@ -90,6 +114,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         prefix.push(frame);
         if (prefix.length > Math.ceil(0.45 / seconds)) prefix.shift();
         if (!loud) return null;
+        activeFrames=1;
         frames = prefix;
         live?.begin(frames);
         prefix = [];
@@ -98,6 +123,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         return null;
       }
 
+      activeFrames++;
       frames.push(frame);
       live?.push(frame,loud);
       elapsed += seconds;
