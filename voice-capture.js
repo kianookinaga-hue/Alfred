@@ -57,7 +57,7 @@ function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = 
   };
 }
 
-function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null } = {}) {
+function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null } = {}) {
   let prefix = [];
   let frames = [];
   let voiced = 0;
@@ -89,6 +89,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null }
         if (prefix.length > Math.ceil(0.45 / seconds)) prefix.shift();
         if (!loud) return null;
         frames = prefix;
+        live?.begin(frames);
         prefix = [];
         elapsed = frames.length * seconds;
         voiced = seconds;
@@ -96,6 +97,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null }
       }
 
       frames.push(frame);
+      live?.push(frame,loud);
       elapsed += seconds;
       if (loud) {
         voiced += seconds;
@@ -111,9 +113,10 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null }
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
         preview(frames.slice(0,frames.length-trim));
       }
-      if (quiet < (voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
+      if (quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 ? frames.slice(0, Math.max(1, frames.length - excessSilence)) : null;
+      live?.finish(utterance);
       reset();
       return utterance;
     },
@@ -368,4 +371,93 @@ function createPlaybackGuard(){
    return false;
   }
  };
+}
+
+// Private loopback only. A failed stream reuses the original, complete PCM locally.
+function createLabHearing(config,rate,signal,partial){
+ if(!config||location.origin!=="http://127.0.0.1:8787"||
+    !/^ws:\/\/127\.0\.0\.1:\d{1,5}\/audio$/.test(config.url)||
+    !/^[A-Za-z0-9+/]{43}=$/.test(config.token)||rate<16000)return null;
+ const results=new WeakMap();
+ let current;
+ function begin(prefix){
+  current?.cancel();
+  if(signal.aborted||document.hidden)return;
+  let ws;
+  try{ws=new WebSocket(config.url)}catch{return}
+  let ready=false,done=false,finishing=false,timer,resolve;
+  const result=new Promise(r=>{resolve=r});
+  const backlog=[];
+  function flush(value=null){
+   if(done)return;
+   done=true;if(current===job)current=null;clearTimeout(timer);backlog.length=0;
+   signal.removeEventListener("abort",cancel);
+   document.removeEventListener("visibilitychange",hide);
+   ws.close();resolve(value);
+  }
+  function cancel(){flush()}
+  function hide(){if(document.hidden)cancel()}
+  function send(data){
+   if(done)return;
+   if(!ready){
+    if(backlog.length>=32)return cancel();
+    backlog.push(data);return;
+   }
+   if(ws.readyState!==1||ws.bufferedAmount>32768)return cancel();
+   try{ws.send(data)}catch{cancel()}
+  }
+  // Carry fractional resampling phase between microphone callbacks.
+  let phase=0,sum=0,count=0,pcm=new Int16Array(512),used=0;
+  function push(frame){
+   if(done)return;
+   for(const x of frame){
+    sum+=Number.isFinite(x)?x:0;count++;phase+=16000;
+    if(phase<rate)continue;
+    phase-=rate;
+    pcm[used++]=Math.round(Math.max(-1,Math.min(1,sum/count))*32767);
+    sum=count=0;
+    if(used===512){send(pcm);pcm=new Int16Array(512);used=0}
+   }
+  }
+  const job=current={cancel,push,hold:false,finish(frames){
+   if(done||!frames)return cancel();
+   results.set(frames,result);finishing=true;current=null;
+   if(used)send(pcm);
+   send("finish");
+   clearTimeout(timer);timer=setTimeout(cancel,850);
+  }};
+  signal.addEventListener("abort",cancel,{once:true});
+  document.addEventListener("visibilitychange",hide);
+  timer=setTimeout(cancel,1200);
+  ws.onopen=()=>{if(!done)ws.send(Uint8Array.from(atob(config.token),c=>c.charCodeAt(0)))};
+  ws.onerror=ws.onclose=cancel;
+  ws.onmessage=({data})=>{
+   if(done||signal.aborted||document.hidden||typeof data!=="string")return cancel();
+   if(data==="ready"&&!ready){
+    ready=true;if(!finishing)clearTimeout(timer);
+    for(const item of backlog.splice(0))send(item);
+   }else if(ready&&data.startsWith("partial ")){
+    if(!finishing)partial(data.slice(8));
+   }else if(ready&&(data==="hold"||data==="end")){job.hold=data==="hold";job.complete=data==="end"}
+   else if(ready&&finishing&&data.startsWith("final "))flush(data.slice(6).trim());
+   else cancel();
+  };
+  for(const frame of prefix)push(frame);
+ }
+ return {begin,push:(frame,loud)=>{if(current&&loud){current.complete=false;current.hold=false}current?.push(frame)},finish:frames=>current?.finish(frames),
+  get hold(){return current?.hold===true},
+  get complete(){return current?.complete===true},
+  async recognize(frames,fallback){
+   const text=await results.get(frames);
+   signal.throwIfAborted();
+   return text??fallback(frames);
+  }};
+}
+
+// Some browsers accept the initial constraint but leave AEC disabled.
+async function restoreEchoCancellation(track){
+ if(!track?.applyConstraints||track.getSettings?.().echoCancellation!==false)return;
+ try{
+  await track.applyConstraints({...track.getConstraints?.(),echoCancellation:{exact:true}});
+ }catch{} // Retain the microphone and transcript guard on unsupported hardware.
 }
