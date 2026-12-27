@@ -585,6 +585,9 @@ style="display:none">
   <p id="module-description"></p>
   <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
+    <label for="hearing-quality">On-device transcription</label>
+    <select id="hearing-quality"><option value="tiny">Fast · Tiny English</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
+    <small>Reopen Alfred after changing this setting.</small>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
       <option value="local">Alfred 05D.5 (on device)</option>
@@ -671,7 +674,7 @@ style="display:none">
 
 <script src="pocket-voice-core.js?v=05d5-release3"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=9"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=10"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -943,7 +946,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        completeReply:false,
-       onFirst:at=>{firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
+       onFirst:at=>{playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      pocketPlayer=player;
      voiceStatus.textContent="Preparing speech…";
@@ -975,6 +978,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      if(epoch===cloneEpoch)voiceStatus.textContent="Original voice: "+e.message;
      return false;
    }finally{
+     if(epoch===cloneEpoch&&player?.first)playbackGuard.remember(text,performance.now());
      if(pocketPlayer===player)pocketPlayer=null;
      if(epoch===cloneEpoch)speaking=false;
    }
@@ -1649,7 +1653,7 @@ async function startBarge({gesture=false}={}) {
     hearingModules.catch(()=>{});
     const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable3"),import("./voice-initiative.mjs?v=6")]);
     duplexModules.catch(()=>{});
-    const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer();speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
+    const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer({quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
     recognizerReady.catch(()=>{});
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
@@ -1661,7 +1665,7 @@ async function startBarge({gesture=false}={}) {
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const preview=verifiedMode?null:createTurnPreview(frames=>recognizer.recognize(localAudio(frames)),speakerAbort.signal);
     const detector = createUtteranceDetector(context.sampleRate,{
-      preview:frames=>{if(preview&&!duplex.recognitionPending)preview.start(frames)}
+      preview:frames=>{if(preview&&!speaking&&!duplex.recognitionPending)preview.start(frames)}
     });
     const [{createDuplexEngine},{createVoiceInitiative}]=await duplexModules;
     if(!active||id!==session)return;
@@ -1673,7 +1677,7 @@ async function startBarge({gesture=false}={}) {
     function localAudio(frames){
       const total=frames.reduce((n,f)=>n+f.length,0),pcm=new Float32Array(total);
       let offset=0;for(const f of frames){pcm.set(f,offset);offset+=f.length;}
-      return to16k(pcm,context.sampleRate).slice(0,320000);
+      return (context.sampleRate===16000?pcm:to16k(pcm,context.sampleRate)).subarray(0,320000);
     }
     let micGraphReady=false,lastInputAt=performance.now();
     const duplex=createDuplexEngine({
@@ -1817,10 +1821,12 @@ async function transcribeBatch(audio, signal) {
 let heldSpeech = "", latestSpeech = "", holding = false;
 let lastTranscript = "", lastTranscriptAt = 0;
 let lastPlaybackFrame=-Infinity;
+const playbackGuard=createPlaybackGuard();
 let voiceFocusMode=false;
 function handleAlfredTranscript(id,text) {
  if(!active || id!==session || !text.trim())return;
  const now=performance.now();
+ if(typeof playbackGuard!=="undefined"&&playbackGuard.matches(text,now))return;
  const recentPlayback=now-lastPlaybackFrame<1200;
  const protectedPlayback=processing || speaking || fastSpeechQueue.running || pocketUtterances.length>0 || now-lastPlaybackFrame<350;
  const spoken=[latestSpeech,...fastSpeechQueue.items.map(item=>item.text),...pocketUtterances.map(item=>item.text)];
@@ -1972,6 +1978,7 @@ function keepScreenAwake(){
  }).catch(()=>{}).finally(()=>{wakeRequest=null;});
 }
 function stopCapture(){
+ playbackGuard.clear();
  releaseScreenWakeLock();setVoiceAudioSession("auto");voiceFocusMode=false;holding=false;heldSpeech="";latestSpeech="";lastTranscript="";lastPlaybackFrame=-Infinity;
  conversationAttention.reset();transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');
 }
@@ -2016,6 +2023,8 @@ window.addEventListener("pageshow",()=>{void voiceSession.refresh();resumeHandsF
 window.addEventListener("focus",()=>{void voiceSession.refresh();resumeHandsFreeAudio();});
 window.addEventListener("offline",()=>{voiceSession.suspend();notice("Network offline. Alfred will reconnect automatically.");});
 window.addEventListener("online",()=>{void voiceSession.refresh();});
+try{el("hearing-quality").value=localStorage.getItem("alfred-hearing")==="base"?"base":"tiny";
+ el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
 document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Alfred uses the original on-device voice. Listen to verify the voice matches your original clone.':'This module is not connected to the replicated intelligence engine.'});

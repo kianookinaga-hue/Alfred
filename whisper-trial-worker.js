@@ -5,9 +5,9 @@ self.onmessage=async({data})=>{
  if(data.type==="load"){
   const {pipeline,env}=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");
   env.allowLocalModels=false;env.useBrowserCache=true;
-  env.backends.onnx.wasm.numThreads=1;
+  env.backends.onnx.wasm.numThreads=self.crossOriginIsolated&&self.navigator?.hardwareConcurrency>=4?2:1;
   const progress_callback=p=>self.postMessage({type:"progress",status:p.status,progress:p.progress});
-  model=await pipeline("automatic-speech-recognition","Xenova/whisper-tiny.en",{device:"wasm",dtype:"q8",progress_callback});
+  model=await pipeline("automatic-speech-recognition",data.quality==="base"?"Xenova/whisper-base.en":"Xenova/whisper-tiny.en",{device:"wasm",dtype:"q8",progress_callback});
   self.postMessage({type:"ready"});
  }else if(data.type==="transcribe"){
   if(!model||!(data.audio instanceof Float32Array)||data.audio.length>320000)throw Error("Model not ready or invalid sample");

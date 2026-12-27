@@ -340,3 +340,32 @@ function createTurnPreview(decode,signal){
   }
  };
 }
+
+// Match delayed fragments across streamed sentences, never store them on disk.
+function createPlaybackGuard(){
+ let history=[];
+ const words=s=>String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/ +/);
+ return {
+  clear(){history=[]},
+  remember(text,now){
+   const tokens=words(text).slice(-500);
+   if(history.at(-1)?.tokens.join(' ')===tokens.join(' '))history.at(-1).now=now;
+   else history.push({tokens,now});
+   history=history.slice(-4);
+  },
+  matches(text,now){
+   history=history.filter(h=>now-h.now<=6000);
+   const q=words(text);
+   if(q.length<3||q.length>100)return false;
+   const spoken=history.flatMap(h=>h.tokens);
+   for(let i=0;i+q.length<=spoken.length;i++){
+    let misses=0;
+    for(let j=0;j<q.length;j++)if(q[j]!==spoken[i+j]&&++misses>1)break;
+    if(!misses)return true;
+    // Never suppress a changed instruction, number or wake word by fuzzy match.
+    if(misses===1&&q.length>=7&&!q.some(w=>/^(alfred|stop|wait|cancel|no|not|never|don't|don|remind|send|delete|call|set|change|move|\d+)$/.test(w)))return true;
+   }
+   return false;
+  }
+ };
+}

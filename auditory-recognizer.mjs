@@ -1,5 +1,5 @@
 // Local model adapter for createAuditoryCore; no speech API or automatic fallback.
-export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
+export function createLocalRecognizer({quality="tiny",makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
  let worker=null, pending=null, ready=false, loading=null, generation=0;
  function close(reason=new Error("Local recognizer closed")){
   generation++;
@@ -11,7 +11,7 @@ export function createLocalRecognizer({makeWorker=()=>new Worker("./whisper-tria
   if(pending)return Promise.reject(new Error("Local recognizer busy"));
   return new Promise((resolve,reject)=>{
    pending={resolve,reject,timer:setTimeout(()=>close(new Error("Local recognition timed out")),timeout)};
-   try{if(audio){const transferable=audio.slice();worker.postMessage({type,audio:transferable},[transferable.buffer]);}else worker.postMessage({type});}catch(e){close(e);}
+   try{if(audio){const transferable=audio.slice();worker.postMessage({type,audio:transferable},[transferable.buffer]);}else worker.postMessage({type,quality});}catch(e){close(e);}
   });
  }
  function load(){
