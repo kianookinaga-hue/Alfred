@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
+<link rel="preload" as="script" href="voice-capture.js?v=10">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release3">
+<link rel="modulepreload" href="./auditory-recognizer.mjs">
+<link rel="modulepreload" href="./whisper-local.js">
+<link rel="modulepreload" href="./duplex-engine.mjs?v=stable3">
+<link rel="modulepreload" href="./voice-initiative.mjs?v=6">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
 <style>
@@ -998,7 +1004,7 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;window.addEventListener('load',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
+let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;document.addEventListener('DOMContentLoaded',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
 
 (() => {
 
