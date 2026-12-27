@@ -1,4 +1,4 @@
-const CAPTURE_FRAME_SIZE = 1024;
+const CAPTURE_FRAME_SIZE = 512;
 
 function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = {}) {
   let lastBackchannel = -Infinity;
@@ -108,7 +108,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
 
       // Predict the exact frame slice the final silence trim would retain.
       // The normal pause threshold still controls submission.
-      if(preview&&!attempted&&quiet>=(voiced>1.3?0.36:0.28)&&voiced>=0.16&&elapsed<maxSeconds){
+      if(preview&&!attempted&&quiet>=0.25&&voiced>=0.16&&elapsed<maxSeconds){
         attempted=true;
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
         preview(frames.slice(0,frames.length-trim));

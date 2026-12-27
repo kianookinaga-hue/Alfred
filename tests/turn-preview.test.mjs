@@ -10,7 +10,7 @@ for(const length of [8,28]){
   while(!end&&n<60){end=d.push(new Float32Array(1024).fill(n<length?.1:0));n++}
   assert.equal(await job.finish(end),'test')
   assert.equal(calls,1)
-  assert.equal((n-1-start)*64,length===8?384:448)
+  assert.equal((n-1-start)*64,length===8?448:576)
  })
 }
 test('continued speech discards preliminary text and waits for worker',async()=>{

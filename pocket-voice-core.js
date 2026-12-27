@@ -322,7 +322,7 @@
       // Keep 285 ms of scheduling headroom including the first chunk.
       // After a gap, rebuild the full recovery buffer.
       const lead=this.lead??(this.first?0.35:Math.max(0.045,0.285-b.duration));
-      const at=(!this.first||this.next<now)?now+lead:this.next;
+      const at=(!this.first||this.next<now)?Math.max(this.notBefore||0,now+lead):this.next;
       // Smooth only true onsets, never the boundaries of contiguous chunks.
       if(!this.first||this.next<now){
         const samples=b.getChannelData(0), ramp=Math.min(72,samples.length);
