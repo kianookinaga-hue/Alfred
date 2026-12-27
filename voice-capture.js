@@ -60,16 +60,17 @@ function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = 
 function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null } = {}) {
   let prefix = [];
   let frames = [];
-  let voiced = 0;
+  let voiced = 0, strong = 0;
   let quiet = 0;
   let elapsed = 0;
   let noiseFloor = 0.003;
+  let pauseHistory=0;
   let attempted = false, previewEnd = 0, silentSeconds = 0;
 
   function reset() {
     prefix = [];
     frames = [];
-    voiced = quiet = elapsed = 0;
+    strong = voiced = quiet = elapsed = 0;
     attempted = false;previewEnd=0;silentSeconds=0;
   }
 
@@ -83,6 +84,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       const level = Math.sqrt(energy / frame.length);
       const loud = level > Math.max(0.004, Math.min(0.025, noiseFloor * (frames.length ? 1.8 : 3.0)));
 
+      if(loud&&level>=Math.max(0.015,noiseFloor*5))strong+=seconds;
       if (!frames.length) {
         if (!loud) noiseFloor = 0.93 * noiseFloor + 0.07 * level;
         prefix.push(frame);
@@ -111,15 +113,20 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
 
       // Predict the exact frame slice the final silence trim would retain.
       // The normal pause threshold still controls submission.
-      if(preview&&!attempted&&quiet>=(silentSeconds>=0.096?0.16:0.25)&&voiced>=0.16&&elapsed<maxSeconds){
+      // A premature preview ties up the only decoder for a second full pass.
+      // After a false start, give the next two pauses a little more time.
+      const previewDelay=pauseHistory?0.36:(silentSeconds>=0.096?0.16:0.25);
+      if(preview&&!attempted&&quiet>=previewDelay&&voiced>=0.16&&elapsed<maxSeconds){
         attempted=true;
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
         previewEnd=frames.length-trim;
-        if(preview(frames.slice(0,previewEnd))===false)previewEnd=0;
+        if(preview(frames.slice(0,previewEnd))===false){previewEnd=0;attempted=false;}
       }
       if (quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
-      const utterance = voiced >= 0.16 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
+      const utterance = voiced >= 0.16 || strong>=0.096 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
+      if(utterance&&voiced<0.16)utterance.brief=true;
+      if(attempted)pauseHistory=previewEnd?Math.max(0,pauseHistory-1):2;
       live?.finish(utterance);
       reset();
       return utterance;
@@ -349,8 +356,11 @@ function createTurnPreview(decode,signal){
 }
 
 // Match delayed fragments across streamed sentences, never store them on disk.
-function createPlaybackGuard(){
- let history=[];
+function rejectCapturedSpeech(utterance,echo){
+ return text=>echo(text)||(utterance.brief===true&&
+   !/^(?:(?:hey )?alfred[ ,]+)?(?:stop|wait|hi|hello|hey|thanks|hold on)[.!?]*$/i.test(String(text).trim()));
+}
+function createPlaybackGuard(history=[]){
  const words=s=>String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/ +/);
  return {
   clear(){history=[]},
@@ -360,17 +370,32 @@ function createPlaybackGuard(){
    else history.push({tokens,now});
    history=history.slice(-4);
   },
+  snapshot(now){
+   const guard=createPlaybackGuard(history.map(h=>({...h})));
+   return text=>guard.matches(text,now);
+  },
   matches(text,now){
    history=history.filter(h=>now-h.now<=6000);
    const q=words(text);
    if(q.length<3||q.length>100)return false;
    const spoken=history.flatMap(h=>h.tokens);
+   // Allow a single omitted word in a long echo, except for control words.
+   const protectedWord=w=>/^(alfred|stop|wait|pause|cancel|no|not|never|don|remind|send|delete|call|set|change|move|one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/.test(w);
+   if(q.length>=6&&!q.some(protectedWord)){
+    for(let i=0;i+q.length<spoken.length;i++){
+     let j=0;
+     while(j<q.length&&q[j]===spoken[i+j])j++;
+     if(j===0||j===q.length||protectedWord(spoken[i+j]))continue;
+     while(j<q.length&&q[j]===spoken[i+j+1])j++;
+     if(j===q.length)return true;
+    }
+   }
    for(let i=0;i+q.length<=spoken.length;i++){
     let misses=0;
     for(let j=0;j<q.length;j++)if(q[j]!==spoken[i+j]&&++misses>1)break;
     if(!misses)return true;
     // Never suppress a changed instruction, number or wake word by fuzzy match.
-    if(misses===1&&q.length>=7&&!q.some(w=>/^(alfred|stop|wait|cancel|no|not|never|don't|don|remind|send|delete|call|set|change|move|\d+)$/.test(w)))return true;
+    if(misses===1&&q.length>=7&&!q.some(protectedWord)&&!spoken.slice(i,i+q.length).some(protectedWord))return true;
    }
    return false;
   }

@@ -39,6 +39,7 @@ export function createDuplexEngine({
       if(current(job.generation)&&(proof===true||proof?.matched===true)){
        if(result?.error)throw result.error;
        const text=local?result.text:await recognize(job.audio,proof);
+       if(job.rejectTranscript?.(text))continue;
        accepted=publish(text,{ownerVerified:proof?.matched===true},job.generation);
       }
      }
@@ -52,10 +53,10 @@ export function createDuplexEngine({
   start(){reset();active=true;},
   stop(){active=false;reset();},
   partial(text){if(active&&typeof text==="string"&&text.trim())onPartial(text.trim());},
-  submit(audio){
+  submit(audio,rejectTranscript=null){
    if(!active)return Promise.resolve(false);
    if(queue.length>=maxPending){onOverflow();return Promise.resolve(false);}
-   return new Promise(resolve=>{queue.push({audio,generation:epoch,resolve});void drain();});
+   return new Promise(resolve=>{queue.push({audio,rejectTranscript,generation:epoch,resolve});void drain();});
   }
  };
 }
