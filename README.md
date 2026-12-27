@@ -193,3 +193,9 @@ Targeted tests: `node --test tests/pocket-voice-restore.test.mjs`. They exercise
 legacy selection, fingerprint binding, fail-closed behavior, custom-only
 initialization, runtime retry, incremental PCM scheduling, adaptive model
 batching, cancellation, and local-only default routing using synthetic protocol fixtures.
+
+## License
+
+The original Alfred source code in this repository is licensed under the [Apache License, Version 2.0](LICENSE) (SPDX identifier `Apache-2.0`).
+
+Third-party code, dependencies and model weights retain their respective licenses and notices. This license grant does not cover voice recordings, voice profiles, embedded audio samples, other media or personal data. It grants no rights to anyone’s voice or likeness.
