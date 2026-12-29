@@ -67,3 +67,21 @@ test('background load and first recheck share a single model',async()=>{
  assert.equal(loads,1)
  assert.equal(result.text,'Call David')
 })
+
+test('relative reminders agree on the duration alone without rewriting instructions',async()=>{
+ const {reconcile}=worker()
+ const {parseReminder}=await import('../reminders.js')
+ const words='one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ')
+ for(const kind of ['in','every'])for(const [i,word] of words.entries()){
+  const prefix='Remind me '+kind+' '
+  const title=' minutes to call Dana on 555 1234'
+  const first=prefix+word+title,second=prefix+(i+1)+title
+  assert.equal(reconcile(first,second),first)
+  assert.equal(reconcile(second,first),second)
+  assert.equal(parseReminder(first,1000).op,'add')
+  assert.deepEqual(parseReminder(first,1000),parseReminder(second,1000))
+  for(const conflict of [prefix+(i+2)+title,second.replace('Dana','David'),second.replace('1234','1235'),second.replace('minutes','hours'),second.replace('call','do not call')])
+   assert.equal(reconcile(first,conflict),null)
+ }
+ assert.equal(reconcile('Remind me in five minutes to buy two','Remind me in 5 minutes to buy 2'),null)
+})

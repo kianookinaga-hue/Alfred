@@ -55,6 +55,15 @@ function needsReview(text){
  if(pause.test(q))return false;
  return !q||sensitive.test(q)||/\b(?:computer|batcomputer|talking|talk|grip clock)\b|^alfred['’]s\b/.test(q);
 }
+// Compare only the relative duration. Keep names and message numbers literal.
+const durationWords='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+function durationForm(text){
+ return text.replace(/^(remind me (?:in|every) )([a-z]+)(?= (?:second|minute|hour|day)s? (?:to|about|that) \S)/,
+  (match,prefix,word)=>{
+   const n=durationWords.indexOf(word);
+   return n>0?prefix+n:match;
+  });
+}
 function reconcile(first,second){
  const a=normal(first),b=normal(second);
  if(!b)return null;
@@ -64,6 +73,7 @@ function reconcile(first,second){
  const timeForm=s=>comparable(s).replace(/^remind me to-morrow /,'remind me tomorrow ')
    .replace(/^(remind me (?:today |tomorrow )?at )(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/,
      (_,prefix,h)=>prefix+('zero one two three four five six seven eight nine ten eleven twelve'.split(' ').indexOf(h)));
+ if(a.startsWith('remind me ')&&durationForm(comparable(first))===durationForm(comparable(second)))return first;
  if(a.startsWith('remind me ')&&timeForm(first)===timeForm(second))return second;
  // Pausing playback is reversible. Never infer an external action on disagreement.
  if(pause.test(b)&&/^alfred\b/.test(a))return second;
