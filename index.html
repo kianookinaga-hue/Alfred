@@ -533,6 +533,7 @@ style="display:none">
 
   </div>
 
+  <div id="mic-level" hidden style="text-align:center;font-size:12px;color:var(--muted)"></div>
   <div id="notice" role="status"></div><div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
 
 </section>
@@ -1668,7 +1669,26 @@ async function startBarge({gesture=false}={}) {
     hearingModules.catch(()=>{});
     const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable4"),import("./voice-initiative.mjs?v=6")]);
     duplexModules.catch(()=>{});
-    const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer({quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
+    const meter=el("mic-level");
+    let lastFrame=-Infinity,lastSound=-Infinity,hearingState="Connecting";
+    function showInput(){
+      if(!active||id!==session||speakerAbort.signal.aborted)return;
+      const now=performance.now();
+      const signal=now-lastFrame>1200?"No audio frames":now-lastSound<650?"Sound detected":"Quiet";
+      meter.textContent=signal+" · "+hearingState;
+      meter.hidden=false;
+    }
+    const meterTimer=setInterval(showInput,250);
+    speakerAbort.signal.addEventListener("abort",()=>{
+      clearInterval(meterTimer);
+      if(captureSpeakerAbort===speakerAbort)meter.hidden=true;
+    },{once:true});
+    function hearingStatus(state,quality){
+      const name=quality==="parakeet"?"Parakeet":quality==="moonshine"?"Quick":"Whisper";
+      hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:"Recognition unavailable";
+      showInput();
+    }
+    const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer({onStatus:hearingStatus,quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
     recognizerReady.catch(()=>{});
     const speaker=await ownerSpeakerRequest("status",speakerKey,undefined,speakerAbort.signal);
     if(!active||id!==session)return;
@@ -1728,6 +1748,8 @@ async function startBarge({gesture=false}={}) {
     }
     function capture(frame) {
       if (!active || id !== session) return;
+      lastFrame=performance.now();
+      for(const sample of frame)if(Math.abs(sample)>.01){lastSound=lastFrame;break}
       if(speaking)lastPlaybackFrame=performance.now();
       if(verifiedMode){
         if(enrolling){
@@ -1784,7 +1806,7 @@ async function startBarge({gesture=false}={}) {
     captureSource.connect(captureNode);
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
-    notice(verifiedMode?(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Owner recognition active. Listening…"):"Microphone ready. Listening on device…");
+    notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
     micGraphReady=true;lastInputAt=performance.now();
     hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
     return true;

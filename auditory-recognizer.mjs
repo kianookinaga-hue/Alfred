@@ -1,5 +1,5 @@
-// Local model adapter for createAuditoryCore; no speech API or automatic fallback.
-export function createLocalRecognizer({quality="tiny",makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
+// Local model adapter for createAuditoryCore; no remote speech API.
+export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker=()=>new Worker("./whisper-trial-worker.js",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
  let worker=null, pending=null, ready=false, loading=null, generation=0;
  function close(reason=new Error("Local recognizer closed")){
   generation++;
@@ -17,6 +17,8 @@ export function createLocalRecognizer({quality="tiny",makeWorker=()=>new Worker(
  function load(){
   if(ready)return Promise.resolve();
   if(loading)return loading;
+  const attempt=generation;
+  onStatus("loading",quality);
   worker=makeWorker();const current=worker;
   current.onerror=()=>{if(worker===current)close(new Error("Local recognition worker failed"));};
   current.onmessageerror=()=>{if(worker===current)close(new Error("Local recognition message failed"));};
@@ -34,7 +36,19 @@ export function createLocalRecognizer({quality="tiny",makeWorker=()=>new Worker(
    else if(typeof data.text==="string")p.resolve(data.text.trim());
    else p.reject(new Error("Invalid transcript"));
   };
-  loading=request("load",null,loadTimeout).catch(error=>{if(worker===current)close(error);throw error;});return loading;
+  loading=request("load",null,loadTimeout).then(()=>{
+   if(worker===current)onStatus("ready",quality);
+  }).catch(error=>{
+   if(worker===current)close(error);
+   if(worker||generation!==attempt+1||error.message==="Local recognizer closed")throw error;
+   if(quality==="parakeet"){
+    quality="moonshine";
+    return load();
+   }
+   onStatus("failed",quality);
+   throw error;
+  });
+  return loading;
  }
  return {load,close,async recognize(audio){
   if(!(audio instanceof Float32Array)||!audio.length||audio.length>320000)throw new Error("Expected 16 kHz mono PCM");

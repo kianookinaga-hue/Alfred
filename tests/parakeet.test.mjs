@@ -35,3 +35,50 @@ test('Parakeet remains local and requires independent agreement on actions',asyn
  assert.equal((await turn()).text,line)
  assert.equal(checks,2)
 })
+
+import {createLocalRecognizer} from '../auditory-recognizer.mjs'
+test('Parakeet load failure retries Quick once in the same session',async()=>{
+ const modes=[],states=[]
+ const r=createLocalRecognizer({quality:'parakeet',onStatus:(...s)=>states.push(s),makeWorker:()=>({
+  terminate(){},postMessage({quality,type}){
+   if(type==='load')modes.push(quality)
+   queueMicrotask(()=>this.onmessage({data:type==='transcribe'?{type:'result',text:'Hello'}:quality==='parakeet'?{type:'error',message:'memory'}:{type:'ready'}}))
+  }
+ })})
+ await Promise.all([r.load(),r.load()])
+ assert.deepEqual(modes,['parakeet','moonshine'])
+ assert.deepEqual(states,[['loading','parakeet'],['loading','moonshine'],['ready','moonshine']])
+ assert.equal(await r.recognize(new Float32Array(1000)),'Hello')
+ r.close()
+})
+test('closing the microphone cancels loading without restarting',async()=>{
+ let starts=0
+ const r=createLocalRecognizer({quality:'parakeet',makeWorker:()=>({terminate(){},postMessage(){starts++}})})
+ const waiting=r.load()
+ r.close()
+ await assert.rejects(waiting,/closed/)
+ assert.equal(starts,1)
+})
+test('audio activity is distinct from recognition readiness and clears on mute',()=>{
+ const html=readFileSync('index.html','utf8')
+ const setup=html.slice(html.indexOf('    const meter=el("mic-level")'),html.indexOf('    const recognizerReady=hearingModules'))
+ const capture=html.slice(html.indexOf('      lastFrame=performance.now();'),html.indexOf('      if(speaking)lastPlaybackFrame='))
+ let now=1000,tick
+ const meter={},controller=new AbortController()
+ const {hear,feed}=new Function('el','performance','speakerAbort','setInterval','clearInterval',
+  'const active=true,id=1,session=1,captureSpeakerAbort=speakerAbort;'+setup+
+  'return {hear:hearingStatus,feed(frame){'+capture+'}}')(()=>meter,{now:()=>now},controller,f=>{tick=f;return 1},()=>{tick=null})
+ hear('loading','parakeet')
+ assert.equal(meter.textContent,'No audio frames · Loading Parakeet')
+ feed([0,0]);tick()
+ assert.equal(meter.textContent,'Quiet · Loading Parakeet')
+ feed([0,-.1]);tick()
+ assert.equal(meter.textContent,'Sound detected · Loading Parakeet')
+ hear('ready','moonshine')
+ assert.equal(meter.textContent,'Sound detected · Quick ready')
+ now+=1500;tick()
+ assert.equal(meter.textContent,'No audio frames · Quick ready')
+ controller.abort()
+ assert.equal(meter.hidden,true)
+ assert.equal(tick,null)
+})
