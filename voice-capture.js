@@ -66,14 +66,14 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
   let noiseFloor = 0.003;
   const ambient=[];
   let calibrated=false,activeFrames=0;
-  let pauseHistory=0;
+  let pauseHistory=0,completedPreview=null;
   let attempted = false, previewEnd = 0, silentSeconds = 0;
 
   function reset() {
     prefix = [];
     frames = [];
     activeFrames=strong=voiced=quiet=elapsed=0;
-    attempted = false;previewEnd=0;silentSeconds=0;
+    completedPreview=null;attempted = false;previewEnd=0;silentSeconds=0;
   }
 
   return {
@@ -138,7 +138,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       }
 
       // Predict the exact frame slice the final silence trim would retain.
-      // The normal pause threshold still controls submission.
+      // A completed, non-actionable exchange may end on a shorter clean pause.
       // A premature preview ties up the only decoder for a second full pass.
       // After a false start, give the next two pauses a little more time.
       const previewDelay=pauseHistory?0.36:(silentSeconds>=0.096?0.16:0.25);
@@ -146,9 +146,12 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         attempted=true;
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
         previewEnd=frames.length-trim;
-        if(preview(frames.slice(0,previewEnd))===false){previewEnd=0;attempted=false;}
+        const check=preview(frames.slice(0,previewEnd));
+        completedPreview=typeof check==="function"?check:null;
+        if(check===false){previewEnd=0;attempted=false;}
       }
-      if (quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
+      const simple=!live&&!pauseHistory&&previewEnd&&quiet>=0.38&&silentSeconds>=0.15&&completedPreview?.();
+      if (!simple && quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 || strong>=0.096 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
       if(utterance&&voiced<0.16)utterance.brief=true;
@@ -357,7 +360,7 @@ function createConversationAttention({clock=Date.now,windowMs=90000}={}){
 
 // A tentative local transcript has no route to actions or UI. Only consume it
 // after finalization, and only if the exact same frame objects were retained.
-function createTurnPreview(decode,signal){
+function createTurnPreview(decode,signal,isSimple=null){
  let pending=null;
  signal.addEventListener("abort",()=>{pending=null},{once:true});
  return {
@@ -365,7 +368,15 @@ function createTurnPreview(decode,signal){
    if(pending||signal.aborted)return;
    const result=Promise.resolve().then(()=>{signal.throwIfAborted();return decode(frames)})
     .then(text=>({text}),error=>error?.uncertain?{error}:null);
-   pending={frames,result};
+   const job=pending={frames,result};
+   if(!isSimple)return;
+   let complete=false;
+   result.then(value=>{
+    if(pending===job&&typeof value?.text==="string"&&!signal.aborted){
+     try{complete=isSimple(value.text)===true;}catch{}
+    }
+   });
+   return ()=>pending===job&&complete&&!signal.aborted;
   },
   async finish(frames){
    const job=pending;

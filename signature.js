@@ -48,5 +48,10 @@
   }
   return pcm;
  }
- root.AlfredSignature={lines:Object.freeze(lines),intent,prepared};
+ function fastTurn(text){
+  if(/[,;:…–—-]$/.test(text.trim()))return false;
+  const key=intent(text);
+  return key==="here"||key==="thanks";
+ }
+ root.AlfredSignature={fastTurn,lines:Object.freeze(lines),intent,prepared};
 })(globalThis);

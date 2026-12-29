@@ -36,3 +36,29 @@ test('clean 16k silence starts decoding at 160 ms while a soft ending retains it
   assert.equal(preview.length,23)
  }
 })
+
+const {fastTurn}=new Function(readFileSync('signature.js','utf8')+';return globalThis.AlfredSignature')()
+async function pauseFrames(text,resume=false){
+ const job=createTurnPreview(()=>text,new AbortController().signal,fastTurn)
+ const d=createUtteranceDetector(16000,{preview:f=>job.start(f)})
+ const loud=()=>d.push(new Float32Array(512).fill(.1))
+ for(let i=0;i<18;i++)loud()
+ for(let n=1;n<35;n++){
+  if(resume&&n===10)loud()
+  const end=d.push(new Float32Array(512))
+  if(end)return n
+  await new Promise(r=>setImmediate(r))
+ }
+}
+test('only complete local exchanges finish on the shorter pause',async()=>{
+ for(const text of ['Are you there?','Can you hear me?','Thank you.'])assert.equal(await pauseFrames(text),12)
+ for(const text of ['Hello,','Remind me to','Thanks for the help','Call David','Hello, can you','Not now',''])assert.equal(await pauseFrames(text),21)
+ assert.equal(await pauseFrames('Are you there?',true),30)
+})
+test('Hawaii clock questions are local without intercepting other requests',()=>{
+ const html=readFileSync('index.html','utf8')
+ const fn=new Function('getTime','getDate',html.slice(html.indexOf('  function localCommand(text)'),html.indexOf('    if (command === "clear conversation")'))+'return null;}return localCommand')(()=> '7:15 AM HST',()=> 'Wednesday')
+ assert.equal(fn('Alfred, what time is it?'),'It’s 7:15 AM in Hawaii, sir.')
+ assert.equal(fn("What's today's date?"),'It’s Wednesday in Hawaii, sir.')
+ for(const line of ['What time is it in London?','What day is it tomorrow?','What time is it and call David','What is on my calendar?'])assert.equal(fn(line),null)
+})
