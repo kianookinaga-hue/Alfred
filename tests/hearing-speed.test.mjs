@@ -62,12 +62,13 @@ for(const mode of ['ready','download failure','inference failure']){
   assert.equal(calls.length,mode==='ready'?1:2)
  })
 }
-test('quick hearing is default only without an explicit saved model',()=>{
+test('Parakeet is default only without an explicit saved model',()=>{
  const html=readFileSync('index.html','utf8')
  const assign=html.match(/try\{(el\("hearing-quality"\).value=.*?);/)[1]
+ assert.match(html,/<option value="parakeet" selected>/)
  for(const value of [null,'tiny','base','gpu','moonshine','parakeet']){
   const field={}
   new Function('el','localStorage',assign)(()=>field,{getItem:()=>value})
-  assert.equal(field.value,value||'moonshine')
+  assert.equal(field.value,value||'parakeet')
  }
 })

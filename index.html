@@ -592,7 +592,7 @@ style="display:none">
   <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
     <label for="hearing-quality">On-device transcription</label>
-    <select id="hearing-quality"><option value="moonshine">Quick · Moonshine Tiny English</option><option value="parakeet">Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
+    <select id="hearing-quality"><option value="moonshine">Quick · Moonshine Tiny English</option><option value="parakeet" selected>Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
     <small>Reopen Alfred after changing this setting. Parakeet runs on this device. Use Wi-Fi for the first load. It needs substantial memory and can be slower. Switch back to Quick if it fails.</small>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
@@ -2042,7 +2042,7 @@ window.addEventListener("pageshow",()=>{void voiceSession.refresh();resumeHandsF
 window.addEventListener("focus",()=>{void voiceSession.refresh();resumeHandsFreeAudio();});
 window.addEventListener("offline",()=>{voiceSession.suspend();notice("Network offline. Alfred will reconnect automatically.");});
 window.addEventListener("online",()=>{void voiceSession.refresh();});
-try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"moonshine";
+try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"parakeet";
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);

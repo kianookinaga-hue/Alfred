@@ -202,11 +202,11 @@ Third-party code, dependencies and model weights retain their respective license
 
 ### Parakeet in everyday voice mode
 
-In Settings, select Parakeet under On-device transcription and reopen Alfred.
+Parakeet is the default for devices without a saved model choice. To change an existing preference, select Parakeet under Settings → On-device transcription and reopen Alfred.
 Use Wi-Fi. The first download is about 662 MB plus runtime files and the existing
 second recogniser for ambiguous commands. Cache storage is best effort. The browser
 can evict weights, and devices with limited memory may terminate the tab. Select
-Quick and reopen to restore the smaller default. No microphone sample is included
+Quick and reopen to use the smaller model. No microphone sample is included
 in model downloads. Existing owner verification and reply handling remain in place.
 
 The browser uses ONNX Runtime Web 1.22.0 (MIT) and the pinned, quantised
