@@ -533,8 +533,7 @@ style="display:none">
 
   </div>
 
-  <div id="mic-level" hidden style="text-align:center;font-size:12px;color:var(--muted)"></div>
-  <div id="notice" role="status"></div><div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
+  <div id="notice" role="status"></div>
 
 </section>
 
@@ -592,9 +591,13 @@ style="display:none">
   <p id="module-description"></p>
   <div id="mobile-workspace" hidden></div>
   <div id="voice-settings" hidden>
+    <label><input type="checkbox" id="social-voice"> Greetings and conversational follow-ups</label>
+    <small>Reminders stay active. Reopen Alfred after changing your voice settings.</small>
+  <div id="mic-level" hidden style="text-align:center;font-size:12px;color:var(--muted)"></div>
+    <div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
     <label for="hearing-quality">On-device transcription</label>
-    <select id="hearing-quality"><option value="moonshine">Quick · Moonshine Tiny English</option><option value="parakeet" selected>Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
-    <small>Reopen Alfred after changing this setting. Parakeet runs on this device. Use Wi-Fi for the first load. It needs substantial memory and can be slower. Switch back to Quick if it fails.</small>
+    <select id="hearing-quality"><option value="moonshine" selected>Quick · Moonshine Tiny English</option><option value="parakeet">Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
+    <small>Parakeet runs on this device. Use Wi-Fi for the first load. It needs substantial memory and can be slower. Switch back to Quick if it fails.</small>
     <label for="voice-provider">Spoken replies</label>
     <select id="voice-provider">
       <option value="local">Alfred 05D.5 (on device)</option>
@@ -1675,10 +1678,11 @@ async function startBarge({gesture=false}={}) {
       if(!active||id!==session||speakerAbort.signal.aborted)return;
       const now=performance.now();
       const signal=now-lastFrame>1200?"No audio frames":now-lastSound<650?"Sound detected":"Quiet";
-      meter.textContent=signal+" · "+hearingState;
+      const label=signal+" · "+hearingState;
+      if(meter.textContent!==label)meter.textContent=label;
       meter.hidden=false;
     }
-    const meterTimer=setInterval(showInput,250);
+    const meterTimer=setInterval(()=>{if(!el("voice-settings").hidden)showInput()},250);
     speakerAbort.signal.addEventListener("abort",()=>{
       clearInterval(meterTimer);
       if(captureSpeakerAbort===speakerAbort)meter.hidden=true;
@@ -1728,8 +1732,10 @@ async function startBarge({gesture=false}={}) {
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
+    const social=el("social-voice").checked;
     const initiative=createVoiceInitiative({
-      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>1200&&localStorage.getItem("alfred-muted")!=="1",
+      social,
+      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>(social?1200:5000)&&localStorage.getItem("alfred-muted")!=="1",
       speak:(text,source)=>speakInitiative(id,text,source),
       greet:()=>brain.greeting(),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
@@ -1953,7 +1959,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       return;
     }
     latestSpeech="";
-    notice("Heard: " + heard);
+    notice(heard);
 
     const simple=AlfredSignature.intent(heard);
     const direct=simple?AlfredSignature.lines[simple]:batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
@@ -1985,7 +1991,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
       conversationAttention.spoke(reply);
       if(!simple)voiceInitiative?.replied(brain.getHistory());
-      voiceInitiative?.refresh();
+      if(el("social-voice").checked)voiceInitiative?.refresh();
     }else if (isCurrent()) notice(voiceStatus.textContent || "Voice playback interrupted.");
   } catch (error) {
     if (isCurrent()) {if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("failure");cancelClone();notice(error.message);}
@@ -2064,7 +2070,11 @@ window.addEventListener("pageshow",()=>{void voiceSession.refresh();resumeHandsF
 window.addEventListener("focus",()=>{void voiceSession.refresh();resumeHandsFreeAudio();});
 window.addEventListener("offline",()=>{voiceSession.suspend();notice("Network offline. Alfred will reconnect automatically.");});
 window.addEventListener("online",()=>{void voiceSession.refresh();});
-try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"parakeet";
+try{
+ el("social-voice").checked=localStorage.getItem("alfred-social-voice")==="on";
+ el("social-voice").onchange=e=>localStorage.setItem("alfred-social-voice",e.target.checked?"on":"off");
+}catch{}
+try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"moonshine";
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);

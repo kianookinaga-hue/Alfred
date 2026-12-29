@@ -86,3 +86,18 @@ test("a failed initial greeting has a single retry when quiet; accepted owner ac
  let second=0;const g=fixture({speak:async()=>{second++;return false;}});
  g.engine.start();await g.advance(500);g.engine.activity();await g.advance(30000);assert.equal(second,1);g.engine.stop();
 });
+test('quiet conversation skips greetings, desktop chatter and follow-ups but delivers appointments',async()=>{
+ const f=fixture({social:false})
+ f.engine.start()
+ await f.advance(2000)
+ f.engine.replied(history)
+ f.setData({desktopState:'connected',events:[{id:'thread:old',text:'Resume?',expiresAt:200000}]})
+ await f.advance(30000)
+ assert.deepEqual(f.spoken,[])
+ assert.deepEqual(f.decisions,[])
+ f.setData({events:[{id:'appointment:1',text:'Appointment due',expiresAt:200000}]})
+ f.engine.refresh()
+ await f.advance(1000)
+ assert.deepEqual(f.spoken,['Appointment due'])
+ f.engine.stop()
+})

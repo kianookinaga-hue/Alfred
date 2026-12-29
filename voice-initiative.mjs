@@ -2,11 +2,11 @@
 // changes; it is not a schedule of things to say. Each turn can create at most
 // one optional idle decision; silence is a valid outcome.
 export function createVoiceInitiative({
- ready,speak,greet,readEvents,decideFollowup,
+ social=true,ready,speak,greet,readEvents,decideFollowup,
  loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
  setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
 }){
- let paused=false;
+ let paused=!social;
  let running=false,opening=false,openingAttempts=0,events=[],desktop=null,desktopEvent=null;
  let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
  let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
@@ -89,7 +89,7 @@ export function createVoiceInitiative({
   try{
    const result=await readEvents(sessionAbort.signal);
    if(!running||sessionAbort.signal.aborted)return;
-   paused=result?.pauseFollowups===true;
+   paused=!social||result?.pauseFollowups===true;
    if(paused){cancelDecision();opening=false;}
    events=(Array.isArray(result?.events)?result.events:[]).filter(valid).slice(0,6);
    if(paused)events=events.filter(e=>/^(appointment|diagnostic|tasks):/.test(e.id));
@@ -115,7 +115,7 @@ export function createVoiceInitiative({
  return {
   start(){
    if(running)return;
-   running=true;opening=true;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
+   running=true;opening=social;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
    wake(400);void sample();
   },
   stop(){

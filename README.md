@@ -202,7 +202,7 @@ Third-party code, dependencies and model weights retain their respective license
 
 ### Parakeet in everyday voice mode
 
-Parakeet is the default for devices without a saved model choice. To change an existing preference, select Parakeet under Settings → On-device transcription and reopen Alfred.
+Quick is the default on devices without a saved model choice. To change an existing preference, select Parakeet under Settings → On-device transcription and reopen Alfred.
 Use Wi-Fi. The first download is about 662 MB plus runtime files and the existing
 second recogniser for ambiguous commands. Cache storage is best effort. The browser
 can evict weights, and devices with limited memory may terminate the tab. Select
@@ -217,3 +217,5 @@ Weights are verified before use and are not part of this repository.
 This port uses greedy TDT decoding with local mel features. The Python lab's
 weighted vocabulary, alternate drafts and narrowband filters are separate.
 Its accuracy and speed measurements do not establish browser or iPhone results.
+
+Voice settings keep optional greetings and conversation follow-ups off by default. Reopen after changing the preference. Appointment, task and diagnostic notices still wait for a quiet gap. The microphone signal and recogniser state are under Settings. Existing hearing model choices and scheduled push notifications are unchanged.
