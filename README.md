@@ -199,3 +199,21 @@ batching, cancellation, and local-only default routing using synthetic protocol 
 The original Alfred source code in this repository is licensed under the [Apache License, Version 2.0](LICENSE) (SPDX identifier `Apache-2.0`).
 
 Third-party code, dependencies and model weights retain their respective licenses and notices. This license grant does not cover voice recordings, voice profiles, embedded audio samples, other media or personal data. It grants no rights to anyone’s voice or likeness.
+
+### Parakeet in everyday voice mode
+
+In Settings, select Parakeet under On-device transcription and reopen Alfred.
+Use Wi-Fi. The first download is about 662 MB plus runtime files and the existing
+second recogniser for ambiguous commands. Cache storage is best effort. The browser
+can evict weights, and devices with limited memory may terminate the tab. Select
+Quick and reopen to restore the smaller default. No microphone sample is included
+in model downloads. Existing owner verification and reply handling remain in place.
+
+The browser uses ONNX Runtime Web 1.22.0 (MIT) and the pinned, quantised
+[csukuangfj export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/tree/c71fb9dd741f3f98f5149db796c59affd29341f3)
+of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Weights are verified before use and are not part of this repository.
+This port uses greedy TDT decoding with local mel features. The Python lab's
+weighted vocabulary, alternate drafts and narrowband filters are separate.
+Its accuracy and speed measurements do not establish browser or iPhone results.

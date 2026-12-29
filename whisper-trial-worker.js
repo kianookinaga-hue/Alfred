@@ -1,10 +1,15 @@
 // The only network activity is fetching public model/runtime files. PCM stays in this worker.
-let model,loadCPU,accelerated=false,moonshine=false;
+let parakeet=false,model,loadCPU,accelerated=false,moonshine=false;
 async function initRecognizer(pipeline,quality,progress_callback,gpu){
  const create=options=>pipeline("automatic-speech-recognition",quality==="base"?"Xenova/whisper-base.en":"Xenova/whisper-tiny.en",{...options,progress_callback});
  loadCPU=()=>create({device:"wasm",dtype:"q8"});
  accelerated=false;
  moonshine=false;
+ parakeet=quality==="parakeet";
+ if(parakeet){
+  model=await (await import("./parakeet.mjs")).loadParakeet();
+  return;
+ }
  if(quality==="moonshine"){
   try{
    model=await pipeline("automatic-speech-recognition","onnx-community/moonshine-tiny-ONNX",
@@ -100,6 +105,11 @@ async function review(audio,first,options){
 async function decode(audio){
  const options={return_timestamps:false,do_sample:false,logits_processor:[projectVocabulary]};
  try{
+  if(parakeet){
+   const result=await model(audio);
+   if(!result.text)return {uncertain:true};
+   return needsReview(result.text)?review(audio,result.text,options):result;
+  }
   if(moonshine){
    // Moonshine accepts variable-length speech and has its own vocabulary.
    const result=await model(audio,{do_sample:false,max_new_tokens:Math.max(64,Math.ceil(audio.length/16000*10))});
@@ -132,6 +142,9 @@ self.onmessage=async({data})=>{
   const start=performance.now();
   // Normalize quiet speech conservatively without clipping or amplifying silence.
   let peak=0;for(const x of data.audio)peak=Math.max(peak,Math.abs(x));
+  if(parakeet&&(!Number.isFinite(peak)||peak<.01)){
+   self.postMessage({type:"uncertain"});return;
+  }
   const gain=peak>0.015?Math.min(3,0.8/peak):1;
   const audio=gain>1?Float32Array.from(data.audio,x=>x*gain):data.audio;
   const result=await decode(audio);
