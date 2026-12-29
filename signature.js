@@ -30,8 +30,14 @@
   const data=key&&root.AlfredSamples?.[key];
   if(typeof data!=="string"||data.length>600000||data.length<6400||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
   if(data.length%4!==0)return null;
-  const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
-  const pcm=Float32Array.from(new Int16Array(bytes.buffer),x=>x/32768);
+  // Decode the little-endian PCM directly without two temporary sample arrays.
+  const raw=atob(data);
+  if(raw.length%2)return null;
+  const pcm=new Float32Array(raw.length/2);
+  for(let i=0;i<pcm.length;i++){
+   const word=raw.charCodeAt(2*i)|(raw.charCodeAt(2*i+1)<<8);
+   pcm[i]=((word<<16)>>16)/32768;
+  }
   // Only trim long quiet prefixes on the approved 24 kHz recordings.
   // Keep 100 ms before the first active window to protect soft consonants.
   const block=480;

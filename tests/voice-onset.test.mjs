@@ -22,3 +22,9 @@ test('short lead-ins, quiet openings and silent clips stay intact',()=>{
   assert.equal(play(raw).length,raw.length)
  }
 })
+test('direct PCM decoding preserves every signed 16-bit value and protects overrides',()=>{
+ const raw=Int16Array.from({length:65536},(_,i)=>i-32768)
+ assert.deepEqual(Array.from(play(raw)),Array.from(raw,x=>x/32768))
+ c.AlfredSamples.here=Buffer.alloc(6001).toString('base64')
+ assert.equal(c.AlfredSignature.prepared(c.AlfredSignature.lines.here,null),null)
+})

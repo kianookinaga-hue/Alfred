@@ -72,3 +72,45 @@ test('Parakeet is default only without an explicit saved model',()=>{
   assert.equal(field.value,value||'parakeet')
  }
 })
+
+test('Quick initialises on silence without forwarding a synthetic command',async()=>{
+ const messages=[],calls=[]
+ const self={postMessage:m=>messages.push(m),navigator:{}}
+ const source=readFileSync('whisper-trial-worker.js','utf8')
+  .replace(/await import\("https:\/\/cdn\.jsdelivr\.net[^"]+"\)/,'backend')
+ const backend={env:{backends:{onnx:{wasm:{}}}},pipeline:async()=>async(audio,options)=>{
+  calls.push({audio,options});return {text:'Send a message'}
+ }}
+ let preload
+ new Function('self','backend','setTimeout',source)(self,backend,(fn,ms)=>{preload=fn;assert.equal(ms,12000)})
+ await self.onmessage({data:{type:'load',quality:'moonshine'}})
+ assert.equal(typeof preload,'function')
+ assert.equal(calls.length,1)
+ assert.ok(calls[0].audio.every(v=>v===0))
+ assert.equal(calls[0].options.max_new_tokens,2)
+ assert.deepEqual(messages.map(x=>x.type),['ready'])
+})
+
+test('ordinary speech resets preload but commands check immediately',async()=>{
+ const timers=new Map(),loads=[],messages=[]
+ const self={postMessage:m=>messages.push(m),navigator:{}}
+ const code=readFileSync('whisper-trial-worker.js','utf8').replace(/await import\("https:\/\/cdn\.jsdelivr\.net[^"]+"\)/,'backend')
+ let line='Hello'
+ const backend={env:{backends:{onnx:{wasm:{}}}},pipeline:async(_,name)=>{
+  loads.push(name)
+  return async()=>({text:line})
+ }}
+ new Function('self','backend','setTimeout','clearTimeout',code)(self,backend,fn=>{timers.set(fn,true);return fn},fn=>timers.delete(fn))
+ await self.onmessage({data:{type:'load',quality:'moonshine'}})
+ const [original]=timers.keys()
+ const talk=()=>self.onmessage({data:{type:'transcribe',audio:new Float32Array(16000).fill(.3)}})
+ await talk()
+ assert.equal(loads.length,1)
+ assert.equal(timers.size,1)
+ assert.ok(!timers.has(original))
+ line='Call David'
+ await talk()
+ assert.equal(loads.length,2)
+ assert.equal(timers.size,0)
+ assert.equal(messages.at(-1).text,line)
+})

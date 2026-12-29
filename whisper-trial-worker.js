@@ -89,7 +89,13 @@ function reconcile(first,second){
     /^how (?:can|do) i (?:fix|improve) (?:you|your) /.test(a))return second;
  return null;
 }
-let checker;
+let checker,preloadTimer;
+function scheduleChecker(){
+ clearTimeout(preloadTimer);
+ if(moonshine&&!checker){
+  preloadTimer=setTimeout(()=>{if(moonshine)void prepareChecker().catch(()=>{});},12000);
+ }
+}
 function prepareChecker(){
  if(!checker)checker=loadCPU().catch(error=>{checker=null;throw error});
  return checker;
@@ -135,8 +141,13 @@ self.onmessage=async({data})=>{
   env.backends.onnx.wasm.numThreads=self.crossOriginIsolated&&self.navigator?.hardwareConcurrency>=4?2:1;
   const progress_callback=p=>self.postMessage({type:"progress",status:p.status,progress:p.progress});
   await initRecognizer(pipeline,data.quality,progress_callback,self.navigator?.gpu);
+  // Initialise the fast decoder on local silence, outside the first spoken turn.
+  // Never route, review or publish a warm-up transcript.
+  if(moonshine){
+   try{await model(new Float32Array(8000),{do_sample:false,max_new_tokens:2});}catch{}
+  }
   self.postMessage({type:"ready",accelerated});
-  if(moonshine)void prepareChecker().catch(()=>{});
+  scheduleChecker();
  }else if(data.type==="transcribe"){
   if(!model||!(data.audio instanceof Float32Array)||data.audio.length>320000)throw Error("Model not ready or invalid sample");
   const start=performance.now();
@@ -147,7 +158,9 @@ self.onmessage=async({data})=>{
   }
   const gain=peak>0.015?Math.min(3,0.8/peak):1;
   const audio=gain>1?Float32Array.from(data.audio,x=>x*gain):data.audio;
+  clearTimeout(preloadTimer);
   const result=await decode(audio);
+  scheduleChecker();
   if(result.uncertain){self.postMessage({type:"uncertain"});return;}
   if(typeof result.text!=="string")throw Error("Invalid transcript");
   self.postMessage({type:"result",text:result.text.trim(),elapsed:performance.now()-start});
