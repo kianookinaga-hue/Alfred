@@ -27,9 +27,9 @@
  // text and may be rendered by the existing voice model, never by reusing a
  // clip whose exact text differs. No extra provider call to select wording.
  const alternatives={
-  here:["I'm here.","Right here. Go ahead."],
+  here:["I'm here.","Go on."],
   thanks:["My pleasure.","You're welcome."],
-  back:["Welcome back.","Good to have you back. Ready when you are."],
+  back:["Welcome back.","Ready when you are."],
   done:["Well done.","Good work."],
   space:["Understood. I'll give you some space."]
  };
