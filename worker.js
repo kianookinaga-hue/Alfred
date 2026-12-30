@@ -1,3 +1,4 @@
+import {appNetworkReply,appNetworkResponse} from "./app-network.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -156,6 +157,12 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    if(url.pathname==="/app-network.html"||url.pathname==="/api/app-network"){
+      if(!security||incidentDenied(security))return json({error:"Security controller unavailable"},503);
+      if(!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
+      return appNetworkResponse(request,env,{json:url.pathname==="/api/app-network"});
+    }
+
     if (url.pathname === "/alfred-05d5.wav" || url.pathname === "/voice-05d5-samples.json") {
       const headers = {"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"};
       if (request.method !== "GET" || !security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))
@@ -330,7 +337,7 @@ export default {
             });
           }
 
-          const runtimeReply=await runtimeDecision(body.message,env,request);
+          const runtimeReply=(await appNetworkReply(body.message,env))?.reply??await runtimeDecision(body.message,env,request);
           const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(body.message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(body.message) ? describeAwareness(await readAwareness(env)) : (await extendedDecision(body.message.trim(), env)) ?? (await localDecision(body.message.trim(), env));
           if (localReply !== null) {
             try {
@@ -785,7 +792,7 @@ const replica = {
       }
       const honoluluIntent=honoluluReadIntent(message);
       if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
-      const runtimeReply=await runtimeDecision(message,env,request);
+      const runtimeReply=(await appNetworkReply(message,env))?.reply??await runtimeDecision(message,env,request);
       const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
@@ -1127,7 +1134,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/app-network"||path==="/internal/app-network/status"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);return appNetworkResponse(request,this.env,{json:path.endsWith("/status")});}if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
@@ -1164,6 +1171,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
+ const networkResult=await appNetworkReply(b.text,env);if(networkResult)return json(networkResult);
  const notification=notificationIntent(b.text);
  if(notification)return json({handled:true,reply:describeNotifications(await readNotificationHistory(env),notification)});
  const calendarResult=await calendarVoice(b.text,env);if(calendarResult)return json(calendarResult);
