@@ -69,12 +69,12 @@ export async function appNetworkReply(text,env){
   const {checks}=await appNetworkSnapshot(env);
   const label=k=>checks[k].state==="available"?"available":"not verified";
   const desktop=checks.desktop.state==="recent"?"recently synchronized":checks.desktop.state==="stale"?"last synchronization is stale":"not confirmed";
-  return {handled:true,reply:"Batcomputer display synchronization is "+desktop+", sir. The shared calendar is "+label("calendar")+", the shared file library is "+label("library")+", and the published journal archive is "+label("journal")+". Other apps retain their own login and permissions; their live activity is not verified. Open App Network to review them.",launchPath:"/app-network.html"};
+  return {handled:true,reply:"Batcomputer display synchronization is "+desktop+". The shared calendar is "+label("calendar")+", the shared file library is "+label("library")+", and the published journal archive is "+label("journal")+". Other apps retain their own login and permissions; their live activity is not verified. Open App Network to review them.",launchPath:"/app-network.html"};
  }
- if(intent.kind==="hub")return {handled:true,reply:"App Network is ready to open, sir. Select the link on screen.",launchPath:"/app-network.html"};
+ if(intent.kind==="hub")return {handled:true,reply:"App Network is ready. Select the link on screen.",launchPath:"/app-network.html"};
  const a=appMap.get(intent.id);
- if(!a?.url)return {handled:true,reply:a.label+" has no verified live deployment, sir. No application was opened.",launchPath:"/app-network.html?app="+a.id};
- return {handled:true,reply:"I've prepared the "+a.label+" link, sir. Select it on screen or in App Network. Its existing sign-in stays in place.",launchPath:"/app-network.html?app="+a.id};
+ if(!a?.url)return {handled:true,reply:a.label+" has no verified live deployment. No application was opened.",launchPath:"/app-network.html?app="+a.id};
+ return {handled:true,reply:"I've prepared the "+a.label+" link. Select it on screen or in App Network; its existing sign-in still applies.",launchPath:"/app-network.html?app="+a.id};
 }
 const escaped=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
