@@ -2,6 +2,7 @@
 // conversational decision. It never installs a schedule or executes a tool.
 import {liveSnapshot} from "./live-awareness.js";
 import {cleanHistory} from "./conversation-continuity.js";
+import {shouldOfferSocialFollowup} from "./personality.js";
 import {runConversation} from "./conversation-model.js";
 import {RUNTIME_MIRROR} from "./persistent-runtime.js";
 const MIN=60000,HOUR=60*MIN;
@@ -59,7 +60,7 @@ export function parseVoiceFollowup(raw){
 export function eligibleVoiceHistory(history){
  const turns=cleanHistory(history,4);
  const last=turns.at(-1),owner=turns.at(-2);
- if(last?.role!=="assistant"||owner?.role!=="user")return null;
+ if(last?.role!=="assistant"||owner?.role!=="user"||!shouldOfferSocialFollowup(turns))return null;
  if(/\b(?:hold on|be quiet|stay quiet|stop talking|leave me alone|no more|not now|give me (?:a moment|a minute)|good ?bye|good night|going to sleep|don't (?:talk|speak|ask)|do not (?:talk|speak|ask))\b/i.test(owner.content))return null;
  return turns.map(x=>({role:x.role,content:x.content.slice(0,500)}));
 }
