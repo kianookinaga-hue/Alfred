@@ -681,7 +681,7 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=6"></script>
-<script src="signature.js?v=3"></script>
+<script src="signature.js?v=4"></script>
 
 <script src="pocket-voice-core.js?v=05d5-release6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
@@ -1113,17 +1113,17 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
     if (hour < 12) {
 
-      return "Good morning, sir. How are you getting on today?";
+      return "Good morning. Ready when you are.";
 
     }
 
     if (hour < 18) {
 
-      return "Good afternoon, sir. What's on your mind?";
+      return "Good afternoon. Ready when you are.";
 
     }
 
-    return "Good evening, sir. I trust the day hasn't been entirely disastrous.";
+    return "Good evening. I'm here.";
 
   }
 
@@ -1154,9 +1154,9 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
     // calendar requests on their existing routes.
     const clockQuery=command.replace(/^(?:hey )?alfred[, ]+/,"").replace(/[.!?]+$/,"");
     if(/^(?:what time is it|what['’]s the time|tell me the time)(?: in hawaii)?$/.test(clockQuery))
-      return "It’s "+getTime().replace(/ HST$/,"")+" in Hawaii, sir.";
+      return "It’s "+getTime().replace(/ HST$/,"")+" in Hawaii.";
     if(/^(?:what day is it|what['’]s (?:the date|today['’]s date)|what is today['’]s date)$/.test(clockQuery))
-      return "It’s "+getDate()+" in Hawaii, sir.";
+      return "It’s "+getDate()+" in Hawaii.";
 
     if (command === "clear conversation") {
 
@@ -1164,7 +1164,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
       saveMemory();
 
-      return "Conversation cleared, sir.";
+      return "Conversation cleared.";
 
     }
 
@@ -1476,7 +1476,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
     signal?.throwIfAborted();
     if (busy && !busy.signal?.aborted) {
-      return "One moment, sir.";
+      return "One moment.";
     }
     // An interrupted request must never block a new turn or clear its busy state.
     const responseToken = { signal };
@@ -1971,7 +1971,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     notice(heard);
 
     const simple=AlfredSignature.intent(heard);
-    const direct=simple?AlfredSignature.lines[simple]:batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
+    const direct=simple?AlfredSignature.replyFor(simple,brain.getHistory()):batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
     if(!isCurrent())return;
     // The voice engine has its own inactivity timeout. Never let a network
     // deadline interrupt an answer that is already synthesizing or playing.
