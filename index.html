@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <link rel="preload" as="script" href="voice-capture.js?v=18">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release5">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
 <link rel="modulepreload" href="./auditory-recognizer.mjs">
 <link rel="modulepreload" href="./whisper-local.js">
 <link rel="modulepreload" href="./duplex-engine.mjs?v=stable4">
@@ -679,10 +679,10 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=5"></script>
+<script src="speech-queue.js?v=6"></script>
 <script src="signature.js?v=3"></script>
 
-<script src="pocket-voice-core.js?v=05d5-release5"></script>
+<script src="pocket-voice-core.js?v=05d5-release6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=18"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -911,8 +911,8 @@ const pocketUtterances=[];
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
- makeWorker:()=>new Worker("./inference-worker.js?v=54"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=54"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=55"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=55"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.

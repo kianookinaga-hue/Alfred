@@ -94,7 +94,8 @@ globalThis.AlfredEarlySpeech = class {
     // Short, complete conversational sentences can start TTS immediately.
     for(const boundary of text.slice(0,221).matchAll(/[.!?]\s+/g)) {
       const end=boundary.index+1;
-      if(end<10||end>220)continue;
+      if(end>220)continue;
+      if(end<10&&!/^(?:yes|no|done|ready|all set|of course)(?:, sir)?[.!]$/i.test(text.slice(0,end)))continue;
       const first=text.slice(0,end).trim();
       if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
       this.first=first;

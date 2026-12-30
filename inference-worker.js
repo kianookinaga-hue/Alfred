@@ -37,6 +37,9 @@ const MODEL_STEMS = {
 
 const MAX_FRAMES = 500;
 const CHUNK_GAP_SEC = 0.25;
+function chunkGapSamples(rate, lowLatency) {
+    return Math.max(1, Math.floor(rate * (lowLatency ? 0.09 : CHUNK_GAP_SEC)));
+}
 const LSD_STEPS = 1;
 
 let runtime = null;
@@ -1798,14 +1801,7 @@ async function runGenerationPipeline(
             isGenerating &&
             chunkIndex < chunks.length - 1
         ) {
-            const silence = new Float32Array(
-                Math.max(
-                    1,
-                    Math.floor(
-                        CHUNK_GAP_SEC * currentSampleRate
-                    )
-                )
-            );
+            const silence = new Float32Array(chunkGapSamples(currentSampleRate, lowLatency));
 
             emit(
                 "audio_chunk",

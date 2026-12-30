@@ -86,3 +86,36 @@ test('long answers split on natural boundaries with every word preserved',()=>{
  assert.equal(line.slice(0,n),'We have an appointment with Dr. Hill at nine,')
  assert.equal(line.slice(0,n)+' '+line.slice(n).trim(),line)
 })
+test('buffered speech shortens long silence while preserving soft consonants and short pauses',()=>{
+ const {env}=setup()
+ const c=env.cloneContext
+ let output
+ c.createBuffer=(_,n,rate)=>{output=new Float32Array(n);return {duration:n/rate,getChannelData:()=>output}}
+ const player=new AlfredPocketVoice.StreamPlayer(c,{stable:true,lead:.015})
+ const pcm=new Float32Array(36000)
+ pcm.fill(.01,6000,9000)
+ pcm.fill(-.001,21000,25000)
+ pcm.fill(.1,27000,30000)
+ const original=pcm.slice()
+ player.push(pcm)
+ player.endPhrase()
+ const expected=new Float32Array(1440+3000+4800+9000+2400)
+ expected.set(pcm.slice(6000,9000),1440)
+ expected.set(pcm.slice(21000,30000),9240)
+ assert.deepEqual(output,expected)
+ assert.deepEqual(pcm,original)
+ player.cancel()
+})
+test('stream starts after a slow first chunk when subsequent chunks are fast enough',()=>{
+ const {env,nodes}=setup()
+ const c=env.cloneContext
+ let ms=0
+ const player=new AlfredPocketVoice.StreamPlayer(c,{stable:true,lead:.015,clock:()=>ms})
+ for(const step of [850,95,95,95,95]){
+  ms+=step;c.currentTime=ms/1000
+  player.push(new Float32Array(5760).fill(.03))
+ }
+ assert.equal(nodes[0].at,1.04+.015)
+ assert.equal(player.underruns,0)
+ player.cancel()
+})

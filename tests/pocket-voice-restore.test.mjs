@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=54"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=55"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -174,6 +174,8 @@ test("worker decode batches adapt to estimated playback buffer without changing 
  const source=await readFile(new URL("../inference-worker.js",import.meta.url),"utf8");
  const scope={self:{location:{origin:"https://alfred.test"},postMessage(){}},console:{log(){}}};
  vm.createContext(scope);vm.runInContext(source,scope);
+ assert.equal(scope.chunkGapSamples(24000,true),2160);
+ assert.equal(scope.chunkGapSamples(24000,false),6000);
  const threshold=scope.playbackDecodeThreshold;
  assert.equal(threshold(true,true,0),3);assert.equal(threshold(false,true,.2),3);
  assert.equal(threshold(false,true,.8),6);assert.equal(threshold(false,true,1.3),12);

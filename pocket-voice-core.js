@@ -270,11 +270,36 @@
     return gap>=30?gap:Math.min(4000,text.length);
   }
 
+  // Only edit near-silence in fully buffered phrases. Keep both edges of
+  // internal pauses and leave breaths, pitch and voiced samples intact.
+  function tightenPauses(pcm){
+    let start=0,out=0,copy=null;
+    while(start<pcm.length){
+      if(Math.abs(pcm[start])>.0005){start++;continue;}
+      let end=start+1;
+      while(end<pcm.length&&Math.abs(pcm[end])<=.0005)end++;
+      if(!start&&end===pcm.length)return pcm;
+      const keep=!start?1440:end===pcm.length?2400:4800;
+      if(end-start>keep+480){
+        const left=!start?0:end===pcm.length?keep:keep/2;
+        const cut=start+left;
+        if(!copy)copy={data:new Float32Array(pcm.length),offset:0};
+        copy.data.set(pcm.subarray(copy.offset,cut),out);
+        out+=cut-copy.offset;
+        copy.offset=end-(keep-left);
+      }
+      start=end;
+    }
+    if(!copy)return pcm;
+    copy.data.set(pcm.subarray(copy.offset),out);
+    return copy.data.subarray(0,out+pcm.length-copy.offset);
+  }
+
   class StreamPlayer {
     constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
       this.completeReply=completeReply;
       this.stable=stable;
-      this.streaming=false;
+      this.streaming=false;this.probe=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
       if(context.createBiquadFilter){
@@ -301,13 +326,19 @@
         }
         if(this.streaming){this.streaming=false;this.waitForPhrase=true;}
         this.held.push(pcm);this.heldSamples+=pcm.length;
-        const elapsed=this.clock()-this.started;
-        if(!this.waitForPhrase&&this.held.length>=2&&this.heldSamples>=RATE*.4){
-          if(elapsed<=650*this.heldSamples/RATE){
+        // Separate initial model latency from sustained throughput. Require
+        // two fast intervals after a slow start before releasing the reserve.
+        const now=this.clock(),elapsed=now-this.started;
+        const duration=1000*this.heldSamples/RATE;
+        if(!this.waitForPhrase&&this.held.length>=2&&duration>=400){
+          const caughtUp=this.probe&&this.held.length>=3&&
+            duration-this.probe.duration>=400&&now-this.probe.at<=.65*(duration-this.probe.duration);
+          if(elapsed<=.65*duration||caughtUp){
             this.streaming=true;
             this.flush();
-          }else this.waitForPhrase=true;
+          }
         }
+        if(!this.probe)this.probe={at:now,duration};
         return;
       }
       if(this.completeReply){
@@ -333,7 +364,7 @@
     endPhrase(){
       this.flush();
       this.streaming=false;
-      this.waitForPhrase=false;
+      this.waitForPhrase=false;this.probe=null;
       this.started=this.clock();
     }
     flush(){
@@ -344,7 +375,7 @@
         let offset=0;
         for(const chunk of this.held){samples.set(chunk,offset);offset+=chunk.length;}
         this.held=[];this.heldSamples=0;
-        this.schedule(samples);
+        this.schedule(this.stable&&!this.streaming&&!this.waitForPhrase?tightenPauses(samples):samples);
         return;
       }
       const chunks=this.held;

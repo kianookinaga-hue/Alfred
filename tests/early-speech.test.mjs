@@ -20,3 +20,11 @@ test("abbreviations and partial punctuation don't start a premature voice reques
  assert.equal(await speech.finish("The appointment is with Dr. Smith."),true);
  assert.deepEqual(sent,["The appointment is with Dr. Smith."]);
 });
+test('short complete answers start before the second sentence, without replay',async()=>{
+ const sent=[]
+ const speech=new AlfredEarlySpeech(text=>{sent.push(text);return true})
+ speech.update("Yes, sir. Let")
+ assert.deepEqual(sent,["Yes, sir."])
+ await speech.finish("Yes, sir. Let me explain.")
+ assert.deepEqual(sent,["Yes, sir.","Let me explain."])
+})
