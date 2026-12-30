@@ -23,6 +23,26 @@
   if(/^(?:i finished it|i've finished it|all done|i fixed it|i solved it)$/.test(s))return "done";
   return null;
  }
+ // Prefer original fast acknowledgements when fresh. Alternatives are original
+ // text and may be rendered by the existing voice model, never by reusing a
+ // clip whose exact text differs. No extra provider call to select wording.
+ const alternatives={
+  here:["I'm here.","Right here. Go ahead."],
+  thanks:["My pleasure.","You're welcome."],
+  back:["Welcome back.","Good to have you back. Ready when you are."],
+  done:["Well done.","Good work."],
+  space:["Understood. I'll give you some space."]
+ };
+ function replyFor(key,history=[]){
+  if(!Object.hasOwn(lines,key))return null;
+  const recent=(Array.isArray(history)?history.slice(-12):[]).filter(t=>t&&typeof t.content==="string");
+  const previous=recent.filter(t=>t.role==="assistant").slice(-3).map(t=>t.content.trim());
+  const preference=recent.findLast(t=>t.role==="user"&&/^(?:(?:hey )?alfred[, ]+)?(?:(?:please )?(?:don't|do not|stop) (?:call(?:ing)?|address(?:ing)?) me (?:as )?sir|(?:please )?(?:you can |you may |do )?call me sir)[.!? ]*$/i.test(t.content.trim().replace(/’/g,"'")));
+  const noSir=preference&&/\b(?:don't|do not|stop)\b/i.test(preference.content.replace(/’/g,"'"));
+  const usedSir=previous.some(t=>/\bsir\b/i.test(t));
+  if(!alternatives[key]||(!previous.includes(lines[key])&&(!(usedSir||noSir)||! /\bsir\b/i.test(lines[key]))))return lines[key];
+  return alternatives[key].find(t=>!previous.includes(t))||alternatives[key][0];
+ }
  const keyFor=text=>Object.keys(lines).find(k=>lines[k]===text.replace("I am curious","I'm curious"));
  function prepared(text,approval){
   if(approval)return null;
@@ -53,5 +73,5 @@
   const key=intent(text);
   return key==="here"||key==="thanks";
  }
- root.AlfredSignature={fastTurn,lines:Object.freeze(lines),intent,prepared};
+ root.AlfredSignature={fastTurn,lines:Object.freeze(lines),intent,prepared,replyFor};
 })(globalThis);
