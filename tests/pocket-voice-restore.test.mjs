@@ -127,7 +127,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/<option value="elevenlabs">/);
  assert.match(html,/id="test-original-voice"/);
  assert.match(html,/id="approve-original-voice" hidden/);
- assert.match(html,/unlockCloneAudio\(\);\s*return speakOriginal\(t,cloneEpoch\)/);
+ assert.match(html,/unlockCloneAudio\(\);\s*return speakOriginal\(t,cloneEpoch,null,\(\)=>\{\},turnMetrics\)/);
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
@@ -251,10 +251,10 @@ test("stopping a complete reply discards pending audio and stops active audio",a
 });
 test("network timeout expires before playback and a multi-sentence turn speaks only once",async()=>{
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
- const script=html.slice(html.indexOf("async function submitVoiceTurn"),html.indexOf("document.getElementById('owner-lock')",html.indexOf("async function submitVoiceTurn")));
+ const script=html.slice(html.indexOf("function showVoiceTurnMetrics"),html.indexOf("document.getElementById('owner-lock')",html.indexOf("async function submitVoiceTurn")));
  const calls=[],receipts=[],notices=[],timers=new Set();
  const reply="Very good, sir. Shall we continue?";
- const env={active:true,processing:false,turn:0,session:1,performance,AbortController,
+ const env={active:true,processing:false,turn:0,session:1,performance,AbortController,AlfredPocketVoice:P,
   setTimeout:fn=>{timers.add(fn);return fn},clearTimeout:fn=>timers.delete(fn),
   AlfredSignature:{intent:()=>null},batCommand:()=>null,
   el:()=>({classList:{add(){},remove(){}}}),notice:x=>notices.push(x),
