@@ -892,7 +892,7 @@ function speakWithDeviceVoice(text, epoch) {
   });
 }
 
-function connectSpeech(role){remoteRole=role;clearTimeout(remoteRetry);if(remoteSocket&&remoteSocket.readyState<2)return;const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/speech-bridge');remoteSocket=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{try{ws.send(JSON.stringify({key:getAccessKey(),role}))}catch(e){ws.close(1000);const st=document.getElementById('sc-status');if(st)st.textContent=e.message;clearTimeout(remoteRetry)}};ws.onclose=e=>{if(remoteSocket!==ws)return;remoteJob?.finish(false);const st=document.getElementById('sc-status');if(st)st.textContent=e.code===1008?'AUTHENTICATION FAILED // reload and verify access key':'DISCONNECTED // reconnecting';voiceStatus.textContent='Speech bridge disconnected';if(e.code!==1008)remoteRetry=setTimeout(()=>connectSpeech(role),2500);else{localStorage.removeItem('alfred-key');const b=document.getElementById('sc-start');if(b)b.disabled=false}};ws.onmessage=async e=>{if(typeof e.data!=='string'){remoteJob?.chunk(new Float32Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch{return}if(m.type==='ready'){voiceStatus.textContent='Speech bridge connected';const st=document.getElementById('sc-status');if(st)st.textContent='ONLINE // awaiting requests';return}if(role==='core'&&m.type==='speak'){if(window.coreBusy||window.coreTesting){ws.send(JSON.stringify({type:'failed',id:m.id}));return}window.coreBusy=true;let monitorNext=0;try{await bootPromise;await exchange('generate',{text:String(m.text).slice(0,4000),voice:'custom'},'stream_ended',[],pcm=>{if(ws.readyState===1)for(let i=0;i<pcm.length;i+=32768)ws.send(pcm.slice(i,i+32768).buffer);if(document.getElementById('sc-monitor')?.checked&&cloneContext?.state==='running'){const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);monitorNext=Math.max(monitorNext,cloneContext.currentTime+.12);n.start(monitorNext);monitorNext+=b.duration;}});ws.send(JSON.stringify({type:'done',id:m.id}));}catch{if(ws.readyState===1)ws.send(JSON.stringify({type:'failed',id:m.id}))}finally{window.coreBusy=false}return}if(m.type==='offline'||m.id===remoteJob?.id){if(m.type==='done')remoteJob?.finish(true);else if(m.type==='offline'||m.type==='failed')remoteJob?.finish(false)}};}
+function connectSpeech(role){remoteRole=role;clearTimeout(remoteRetry);if(remoteSocket&&remoteSocket.readyState<2)return;const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/speech-bridge');remoteSocket=ws;ws.binaryType='arraybuffer';ws.onopen=()=>{try{ws.send(JSON.stringify({key:getRelayAccessKey(),role}))}catch(e){ws.close(1000);const st=document.getElementById('sc-status');if(st)st.textContent=e.message;clearTimeout(remoteRetry)}};ws.onclose=e=>{if(remoteSocket!==ws)return;remoteJob?.finish(false);const st=document.getElementById('sc-status');if(st)st.textContent=e.code===1008?'AUTHENTICATION FAILED // reload and verify access key':'DISCONNECTED // reconnecting';voiceStatus.textContent='Speech bridge disconnected';if(e.code!==1008)remoteRetry=setTimeout(()=>connectSpeech(role),2500);else{localStorage.removeItem('alfred-key');const b=document.getElementById('sc-start');if(b)b.disabled=false}};ws.onmessage=async e=>{if(typeof e.data!=='string'){remoteJob?.chunk(new Float32Array(e.data));return}let m;try{m=JSON.parse(e.data)}catch{return}if(m.type==='ready'){voiceStatus.textContent='Speech bridge connected';const st=document.getElementById('sc-status');if(st)st.textContent='ONLINE // awaiting requests';return}if(role==='core'&&m.type==='speak'){if(window.coreBusy||window.coreTesting){ws.send(JSON.stringify({type:'failed',id:m.id}));return}window.coreBusy=true;let monitorNext=0;try{await bootPromise;await exchange('generate',{text:String(m.text).slice(0,4000),voice:'custom'},'stream_ended',[],pcm=>{if(ws.readyState===1)for(let i=0;i<pcm.length;i+=32768)ws.send(pcm.slice(i,i+32768).buffer);if(document.getElementById('sc-monitor')?.checked&&cloneContext?.state==='running'){const b=cloneContext.createBuffer(1,pcm.length,24000);b.copyToChannel(pcm,0);const n=cloneContext.createBufferSource();n.buffer=b;n.connect(cloneContext.destination);monitorNext=Math.max(monitorNext,cloneContext.currentTime+.12);n.start(monitorNext);monitorNext+=b.duration;}});ws.send(JSON.stringify({type:'done',id:m.id}));}catch{if(ws.readyState===1)ws.send(JSON.stringify({type:'failed',id:m.id}))}finally{window.coreBusy=false}return}if(m.type==='offline'||m.id===remoteJob?.id){if(m.type==='done')remoteJob?.finish(true);else if(m.type==='offline'||m.type==='failed')remoteJob?.finish(false)}};}
 function remoteSpeak(t,epoch){return new Promise(resolve=>{
 if(remoteSocket?.readyState!==1){voiceStatus.textContent='Speech Core offline';resolve(false);return}
 let next=0,last=null,finished=false,parts=[],length=0;const id=crypto.randomUUID();speaking=true;
@@ -1013,7 +1013,12 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;document.addEventListener('DOMContentLoaded',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>function getAccessKey(){let k=(localStorage.getItem('alfred-key')||'').trim();if(!k){k=(prompt('Enter your Alfred access key')||'').trim();if(!k)throw Error('Access key required');localStorage.setItem('alfred-key',k)}return k;} function resetAlfredAccess(){localStorage.removeItem('alfred-key');return getAccessKey();}</script><script>"use strict";
+let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;document.addEventListener('DOMContentLoaded',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>// The UI is only served after owner login. Never cache or prompt for that
+// credential again: ordinary same-origin APIs use the signed HttpOnly session.
+try{if(localStorage.getItem('alfred-key')!=='session')localStorage.removeItem('alfred-key')}catch{}
+function getAccessKey(){try{localStorage.setItem('alfred-key','session')}catch{}return 'session';}
+function getRelayAccessKey(){const key=(prompt('Enter the authorized speech relay key')||'').trim();if(!key)throw Error('Relay key required');return key;}
+function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}location.assign('/unlock');}</script><script>"use strict";
 
 (() => {
 
@@ -1320,10 +1325,8 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
       if (response.status === 401 || response.status === 403) {
 
-        localStorage.removeItem("alfred-key");
-        throw new Error(
-          "Authentication required. Send again to enter your access key."
-        );
+        resetAlfredAccess();
+        throw new Error("Owner session expired. Sign in again.");
 
       }
 
@@ -1577,17 +1580,20 @@ async function startBarge({gesture=false}={}) {
   const id = session;
   try {
     const Audio = window.AudioContext || window.webkitAudioContext;
-    const context = new Audio({sampleRate:16000});
+    if(!navigator.mediaDevices?.getUserMedia||!Audio){const e=Error("Open Alfred directly in Safari to enable microphone access.");e.name="MediaUnsupported";throw e;}
+    let context;
+    try{context=new Audio({sampleRate:16000})}catch{context=new Audio()}
     captureContext = context;
     const resumed = context.resume();
     resumed.catch(() => {});
     let stream;
     try{
-      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+      try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}})}
+      catch(e){if(e?.name!=="OverconstrainedError"&&e?.name!=="TypeError")throw e;stream=await navigator.mediaDevices.getUserMedia({audio:true})}
     }catch(error){
       if(!gesture&&error?.name==="NotAllowedError"){
         let permission;try{permission=await navigator.permissions?.query({name:"microphone"});}catch{}
-        if(permission?.state==="granted"){const e=Error("Tap once to activate the microphone.");e.name="AudioActivationRequired";throw e;}
+        if(permission?.state!=="denied"){const e=Error("Tap once to activate the microphone.");e.name="AudioActivationRequired";throw e;}
       }
       throw error;
     }
@@ -1803,8 +1809,7 @@ async function transcribeBatch(audio, signal) {
     signal,
   });
   let response = await send();
-  if (response.status === 401) { resetAlfredAccess(); response = await send(); }
-  if (response.status === 401) localStorage.removeItem("alfred-key");
+  if (response.status === 401) { resetAlfredAccess(); throw Error("Owner session expired. Sign in again."); }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Transcription failed");
   return String(result.text || "");
@@ -1994,7 +1999,7 @@ const voiceSession=createHandsFreeSession({
   if(phase==="active")keepScreenAwake();
   else if(!enabled)notice("Microphone off.");
  },
- onError:(error,needsActivation)=>notice(needsActivation?"Tap anywhere once to activate audio.":error?.name==="NotAllowedError"?"Microphone permission unavailable. Allow access, then tap to retry.":"Microphone unavailable: "+(error?.message||"Check your connection."))
+ onError:(error,needsActivation)=>notice(needsActivation?"Tap anywhere once to activate audio.":error?.name==="NotAllowedError"?"Microphone permission unavailable. Open Safari, allow microphone access, then tap to retry.":error?.name==="OwnerSessionExpired"?"Session expired. Sign in again.":"Microphone unavailable: "+(error?.message||"Check your connection."))
 });
 function resumeHandsFreeAudio(){
  if(document.hidden||!active)return;

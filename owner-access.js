@@ -26,6 +26,13 @@ export async function ownerSession(request,env,now=Date.now(),revokedBefore=0,ve
  if(Number(exp)<=seconds||Number(exp)>seconds+ttl||(revokedBefore>0&&(Number(exp)-ttl)*1000<revokedBefore))return false;
  return equal(sig,await signature(secret,"alfred-owner-v1:"+exp+"."+nonce+(version?":"+version:"")));
 }
+// An already authenticated browser may use its HttpOnly owner session for
+// ordinary app operations. Reauthentication/security controls and external
+// integrations retain their existing bearer-key requirements.
+const sessionPaths=new Set(["/api/alfred","/api/speaker/status","/api/speaker/enroll","/api/speaker/turn","/api/voice","/api/transcribe","/api/runtime-event","/api/voice-awareness","/api/voice-followup","/api/live-hint","/api/mobile-tools","/api/batcomputer","/api/organizer","/api/duties","/api/intent","/api/device-action","/api/memory","/api/reflections","/api/initiative"]);
+export async function browserApiSession(request,env,url,revokedBefore=0,version=""){
+ return request.method==="POST"&&sessionPaths.has(url.pathname)&&request.headers.get("Origin")===url.origin&&await ownerSession(request,env,Date.now(),revokedBefore,version);
+}
 function response(body,status=200,extra={}){return new Response(body,{status,headers:{...headers,...extra}});}
 function loginPage(error=false,core=false,version="",setup=false,calendar=false){
  return response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Restricted access</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><style>body{background:#08090a;color:#ddd;font:16px system-ui;display:grid;min-height:100vh;place-items:center;margin:0}main{width:min(340px,85vw);padding:24px;border:1px solid #353535;background:#111}h1{font-size:20px;letter-spacing:2px}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0}input,button{padding:13px;background:#171717;color:#eee;border:1px solid #555;border-radius:4px}button{cursor:pointer;font-weight:bold}p{color:#aaa}</style><main><h1>RESTRICTED ACCESS</h1><p>Owner authentication required.</p>'+(error?'<p role="alert">Access denied.</p>':'')+'<form action="/unlock" method="post"><label for="key">Private access key</label><input id="key" name="key" type="password" autocomplete="current-password" required maxlength="512"><input type="hidden" name="core" value="'+(core?'1':'0')+'">'+(version?wordField():'')+'<input type="hidden" name="setup" value="'+(setup?'1':'0')+'"><input type="hidden" name="calendar" value="'+(calendar?'1':'0')+'"><button type="submit">'+(setup?'VERIFY OWNER AND OPEN CODEWORD SETUP':'UNLOCK')+'</button></form><p style="line-height:1.6">'+(version?'Codeword protection is active.':'Codeword protection is not yet enrolled. Sign in to create your private passphrase.')+'</p><a style="color:#eee" href="/unlock?setup=1">CODEWORD SETUP</a></main></html>',error?401:200,{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"});
@@ -88,6 +95,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
  if(path==="/api/notifications"&&await ownerSession(request,env,Date.now(),revokedBefore,version))return null;
  const websocket=path==="/api/speech-bridge";
  if(path.startsWith("/api/")&&!websocket){
+   if(await browserApiSession(request,env,url,revokedBefore,version))return null;
    if(version&&!await ownerSession(request,env,Date.now(),revokedBefore,version))return response("Owner sign-in required",401);
    // API authentication is still enforced by the Worker. Rate-limit rejected credentials.
    if(request.method==="POST"&&request.headers.get("Authorization")!=="Bearer "+env.DIAGNOSTIC_KEY&&env.OWNER_ATTEMPTS&&!await limited(env,request))return response("Too many attempts",429,{"Retry-After":"60"});

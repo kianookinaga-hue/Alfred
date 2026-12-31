@@ -204,7 +204,11 @@ function classifyAlfredFocus(input,{focused=false,spoken=[]}={}){
 
 async function ownerSpeakerRequest(action,key,audio,signal){
  const response=await fetch("/api/speaker/"+action,{method:"POST",headers:{Authorization:"Bearer "+key,...(audio?{"Content-Type":"audio/wav"}:{})},body:audio,signal,cache:"no-store"});
- const data=await response.json();
+ const data=await response.json().catch(()=>({}));
+ if(response.status===401){
+  try{localStorage.removeItem("alfred-key")}catch{}
+  const e=Error("Owner session expired. Sign in again.");e.name="OwnerSessionExpired";throw e;
+ }
  if(!response.ok)throw Error(data.error||"Speaker recognition unavailable");
  return data;
 }

@@ -39,7 +39,7 @@ import { deviceAction } from "./device-actions.mjs";
 
 import { spokenAnswer } from "./spoken-answer.js";
 import { CONTINUITY, recentConversation, recallLastReply, saveTurn } from "./conversation-continuity.js";
-import { ownerGate, protectAsset, ownerSession } from "./owner-access.js";
+import { ownerGate, protectAsset, ownerSession, browserApiSession } from "./owner-access.js";
 import { incidentCall, incidentDenied } from "./incident-control.js";
 export { IncidentControl } from "./incident-control.js";
 
@@ -203,14 +203,10 @@ export default {
         });
       }
 
-      const authorization =
-        request.headers.get("Authorization");
-
-      if (
-        !env.DIAGNOSTIC_KEY ||
-        authorization !==
-          `Bearer ${env.DIAGNOSTIC_KEY}`
-      ) {
+      const authorization=request.headers.get("Authorization");
+      const bearer=!!env.DIAGNOSTIC_KEY&&authorization===`Bearer ${env.DIAGNOSTIC_KEY}`;
+      const signedBrowser=!bearer&&!!security&&!incidentDenied(security)&&await browserApiSession(request,env,url,security.revokedBefore||0,security.codewordVersion||"");
+      if (!bearer&&!signedBrowser) {
         return Response.json({
           error: "Unauthorized"
         }, {

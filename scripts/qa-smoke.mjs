@@ -39,6 +39,13 @@ try{
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
  r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
+ for(const authorization of ["Bearer stale-key","Bearer session",null]){
+  r=await mf.dispatchFetch(origin+"/api/speaker/status",{method:"POST",headers:{Origin:origin,Cookie:cookie,...(authorization?{Authorization:authorization}:{})},body:"{}"});
+  check("signed browser microphone authorization "+(authorization||"cookie only"),r.status===200);
+ }
+ r=await mf.dispatchFetch(origin+"/api/speaker/status",{method:"POST",headers:{Origin:"https://foreign.invalid",Cookie:cookie},body:"{}"});
+ check("foreign origin cannot use signed browser microphone authorization",r.status===401);
+
  r=await post("/api/alfred",{message:"Remember I prefer dark interfaces"});
  check("shared memory command persists",r.ok&&/saved/.test((await r.json()).reply));
  r=await post("/api/chat",{message:"What do you remember?"});
