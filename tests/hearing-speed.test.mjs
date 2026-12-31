@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const worker=()=>new Function('self',readFileSync('whisper-trial-worker.js','utf8')+';return {initRecognizer,decode}')({})
+const worker=()=>{const messages=[];const api=new Function('self',readFileSync('whisper-trial-worker.js','utf8')+';return {initRecognizer,decode}')({postMessage:m=>messages.push(m)});return {...api,messages}}
 for(const mode of ['tiny','base','unsupported','load failure','device loss','gpu']){
  test('local hearing backend '+mode, async()=>{
   const w=worker(), devices=[],pcm=new Float32Array(1600)
@@ -20,6 +20,7 @@ for(const mode of ['tiny','base','unsupported','load failure','device loss','gpu
   await w.initRecognizer(pipeline,['tiny','base'].includes(mode)?mode:'gpu',()=>{},gpu)
   for(let i=0;i<2;i++)assert.equal((await w.decode(pcm)).text,'hello')
   assert.deepEqual(devices,mode==='gpu'?['webgpu']:mode.includes(' ')?['webgpu','wasm']:['wasm'])
+  assert.deepEqual(w.messages,mode==='device loss'?[{type:'mode',quality:'tiny'}]:[])
  })
 }
 const detector=new Function(readFileSync('voice-capture.js','utf8')+';return createUtteranceDetector')()
@@ -60,6 +61,7 @@ for(const mode of ['ready','download failure','inference failure']){
   await w.initRecognizer(load,'moonshine',()=>{})
   for(let i=0;i<2;i++)assert.equal((await w.decode(audio)).text,mode==='ready'?'quick':'fallback')
   assert.equal(calls.length,mode==='ready'?1:2)
+  assert.deepEqual(w.messages,mode==='inference failure'?[{type:'mode',quality:'tiny'}]:[])
  })
 }
 test('Quick is default only without an explicit saved model',()=>{
