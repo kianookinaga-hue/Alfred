@@ -1,5 +1,5 @@
-// Native speech recognition is opt-in and fail-closed: no service may
-// recognize audio unless the browser explicitly supports processLocally.
+// Local-native recognition is fail-closed. The separate Apple system
+// speech route requires explicit opt-in because processing is not guaranteed local.
 (function(root){
 "use strict";
 const LANG="en-US", OPTIONS={langs:[LANG],processLocally:true};
@@ -22,8 +22,15 @@ async function probe(scope=root,report=()=>{}){
   return {state:"unsupported",reason:"Native local English recognition is not ready ("+String(state)+")."};
  }catch(e){report({processLocally:"error",capabilityError:String(e?.name||"Error")});return {state:"unsupported",reason:"Native local recognition capability check failed."};}
 }
+// Capability detection never starts or constructs the system recognizer.
+function probeApple(scope=root,report=()=>{}){
+ const SR=scope.webkitSpeechRecognition;
+ report({speechRecognition:typeof scope.SpeechRecognition==="function",webkitSpeechRecognition:typeof SR==="function",availableResult:null,processLocally:"not-enforced",speechProcessing:"system-may-be-remote"});
+ if(typeof SR!=="function")return {state:"unsupported",reason:"Apple system speech recognition is not exposed in this browser."};
+ return {state:"available",SR,policy:"apple-system"};
+}
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,state="IDLE",speechActive=false,listeningSince=null,lastActivity=null;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
  const setState=value=>{state=value;emit();};
@@ -47,8 +54,10 @@ function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=
   let r;
   try{
    r=new SR();
-   if(!("processLocally" in r))throw Error("Local-only native hearing is unavailable.");
-   r.processLocally=true;if(r.processLocally!==true)throw Error("Could not enforce device-only recognition.");
+   if(allowSystemRecognition!==true){
+    if(!("processLocally" in r))throw Error("Local-only native hearing is unavailable.");
+    r.processLocally=true;if(r.processLocally!==true)throw Error("Could not enforce device-only recognition.");
+   }
    r.lang=LANG;r.continuous=false;r.interimResults=true;r.maxAlternatives=1;
    current=r;const token=epoch;
    const valid=()=>live&&current===r&&epoch===token;
@@ -96,7 +105,7 @@ function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=
    r.onerror=e=>{if(!valid())return;if(e.error==="no-speech"){emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
    r.onend=()=>{if(!valid())return;if(interim&&!isBusy()){commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
    r.start();return true;
-  }catch(e){emit({processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
+  }catch(e){emit(allowSystemRecognition===true?{recognitionStartError:String(e?.name||"Error")}:{processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
  }
  return {start(){stop();live=true;empty=0;return open();},stop,markAudio,canInitiate,runExclusive,interrupt,get state(){return state;},get active(){return live;}};
 }
@@ -117,5 +126,5 @@ function createBleedGate({calibrationMs=250,sustainedMs=150,minRms=0.08}={}){
   if(at-above<sustainedMs)return false;fired=true;return true;
  }};
 }
-root.AlfredNativeHearing={probe,install,create,likelyEcho,createBleedGate,INTERIM_SOFT_COMMIT_MS};
+root.AlfredNativeHearing={probe,install,create,likelyEcho,createBleedGate,INTERIM_SOFT_COMMIT_MS,probeApple};
 })(typeof window!=="undefined"?window:globalThis);

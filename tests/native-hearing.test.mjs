@@ -18,10 +18,10 @@ test("download capability is explicit, no microphone start",async()=>{
  assert.equal(await install(Download),true);
 });
 const flush=()=>new Promise(setImmediate);
-function harness(){
+function harness(Recognizer=SR,allowSystemRecognition=false){
  let timers=new Map(),id=0,spoken=[],statuses=[],faults=[],release,clock=0;
- const engine=create({SR,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},onStatus:t=>statuses.push(t),onFault:t=>faults.push(t),now:()=>clock,delay:f=>{timers.set(++id,f);return id},cancel:i=>timers.delete(i)});
- return {engine,spoken,statuses,faults,advance:ms=>clock+=ms,finish:()=>release?.(),run(){const tasks=[...timers.values()];timers.clear();tasks.forEach(f=>f())},last:()=>SR.instances.at(-1)};
+ const engine=create({SR:Recognizer,allowSystemRecognition,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},onStatus:t=>statuses.push(t),onFault:t=>faults.push(t),now:()=>clock,delay:f=>{timers.set(++id,f);return id},cancel:i=>timers.delete(i)});
+ return {engine,spoken,statuses,faults,advance:ms=>clock+=ms,finish:()=>release?.(),run(){const tasks=[...timers.values()];timers.clear();tasks.forEach(f=>f())},last:()=>Recognizer.instances.at(-1)};
 }
 function result(r,t,final=true){r.onresult({resultIndex:0,results:[Object.assign([{transcript:t}],{isFinal:final})]})}
 test("one final result routes once; no mic during reply; rearm after playback",async()=>{
@@ -139,4 +139,73 @@ test("native fallback diagnostics report the actual decoder and recognition outc
  assert.match(html,/nativeReport\(\{localModel:quality,localModelState:state\}\)/);
  assert.match(html,/nativeReport\(\{lastRecognitionMs:ms,lastRecognitionAccepted:accepted,state:fallbackState\(\)\}\)/);
  assert.match(html,/debugFallback=nativeMode&&nativeDebug.path==="local-fallback"/);
+});
+
+class AppleSR{
+ static instances=[];
+ constructor(){AppleSR.instances.push(this)}
+ start(){assert.equal("processLocally" in this,false);this.started=true;this.onstart?.()}
+ abort(){this.aborted=true;this.onend?.()}
+}
+test("Apple capability probe is separate and never starts or constructs a recognizer",async()=>{
+ const messages=[],before=AppleSR.instances.length;
+ const info=ctx.AlfredNativeHearing.probeApple({webkitSpeechRecognition:AppleSR},p=>messages.push(p));
+ assert.equal(info.state,"available");assert.equal(info.policy,"apple-system");
+ assert.equal(AppleSR.instances.length,before);
+ assert.equal(messages.at(-1).processLocally,"not-enforced");
+ assert.equal(messages.at(-1).speechProcessing,"system-may-be-remote");
+ assert.equal(ctx.AlfredNativeHearing.probeApple({SpeechRecognition:SR}).state,"unsupported");
+ assert.equal((await probe({webkitSpeechRecognition:AppleSR})).state,"unsupported");
+ const strict=harness(AppleSR);assert.equal(strict.engine.start(),false);assert.equal(strict.last().started,undefined);
+});
+test("opted-in Apple recognition restarts after responses and normal silence",async()=>{
+ const h=harness(AppleSR,true);assert.equal(h.engine.start(),true);
+ const r=h.last();result(r,"Hey Alfred");await flush();
+ assert.deepEqual(h.spoken,["Hey Alfred"]);assert.equal(r.aborted,true);
+ h.finish();await flush();h.run();assert.notEqual(h.last(),r);assert.equal(h.last().started,true);
+ for(let i=0;i<5;i++){h.advance(5000);h.last().onerror({error:"no-speech"});h.run();}
+ assert.equal(h.engine.state,"LISTENING");assert.equal(h.faults.length,0);h.engine.stop();
+});
+test("Apple interruption invalidates the old turn and rearms without duplicate results",async()=>{
+ const h=harness(AppleSR,true);h.engine.start();const old=h.last();
+ result(old,"Tell me something");await flush();h.engine.markAudio();
+ assert.equal(h.engine.interrupt(),true);h.run();assert.equal(h.engine.state,"LISTENING");
+ const newMic=h.last();assert.notEqual(newMic,old);result(old,"stale");h.finish();await flush();
+ assert.deepEqual(h.spoken,["Tell me something"]);assert.equal(h.last(),newMic);h.engine.stop();
+});
+test("Apple proactive speech respects quiet time and reopens the mic after playback",async()=>{
+ const h=harness(AppleSR,true);h.engine.start();const old=h.last();
+ assert.equal(h.engine.canInitiate(),false);h.advance(1200);assert.equal(h.engine.canInitiate(),true);
+ old.onspeechstart();assert.equal(await h.engine.runExclusive(()=>true),false);
+ old.onspeechend();h.advance(1200);let finish;
+ const play=h.engine.runExclusive(()=>new Promise(r=>finish=r));assert.equal(old.aborted,true);
+ h.engine.markAudio();assert.equal(h.engine.state,"SPEAKING");assert.equal(h.engine.canInitiate(),false);
+ finish(true);assert.equal(await play,true);h.run();assert.equal(h.engine.state,"LISTENING");assert.notEqual(h.last(),old);h.engine.stop();
+});
+test("Apple errors are fail-closed and never restart without a new manual session",()=>{
+ const h=harness(AppleSR,true);h.engine.start();const r=h.last();r.onerror({error:"not-allowed"});
+ h.run();assert.equal(h.engine.active,false);assert.equal(h.last(),r);assert.match(h.faults[0],/not-allowed/);
+});
+test("Apple UI requires consent before starting and uses the existing local fallback when unsupported",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const snippet=html.slice(html.indexOf("function activationNeeded("),html.indexOf("async function startBarge("));
+ let calls=0,fallback=0,opts;
+ const factory=new Function("AlfredNativeHearing","startBarge","nativeReport","nativeStatus","setVoiceAudioSession","notice","prewarmVoice","el","window","document", "const nativeMode=true,appleSpeechMode=true;let appleSpeechConsent=false,nativeCapability={state:'available',policy:'apple-system',SR:1},nativeHearing,session=1,active=true;"+snippet+";return {start:startSelectedHearing,consent(){appleSpeechConsent=true},unsupported(){nativeCapability={state:'unsupported',reason:'Unavailable'}}}");
+ const runtime=factory({create:o=>{opts=o;return {start(){calls++;return true}}}},()=>{fallback++;return true},()=>{},()=>{},()=>{},()=>{},()=>{},()=>({checked:false}),{}, {hidden:false});
+ await assert.rejects(()=>runtime.start({gesture:true}),/Consent|consent|Accept/);assert.equal(calls,0);
+ runtime.consent();assert.equal(await runtime.start({gesture:true}),true);assert.equal(opts.allowSystemRecognition,true);assert.equal(calls,1);
+ runtime.unsupported();assert.equal(await runtime.start({gesture:true}),true);assert.equal(fallback,1);
+ assert.match(html,/appleSpeechMode=nativeMode&&new URLSearchParams/);
+ assert.match(html,/Audio may be sent to Apple or the browser's speech service/);
+ assert.match(html,/consent.checked=false/);
+ assert.match(html,/if\(!appleSpeechConsent\)\{voiceSession.fault\(\)/);
+});
+test("Apple capability does not bypass owner voice verification",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const snippet=html.slice(html.indexOf("async function prepareNativeHearing("),html.indexOf("function activationNeeded("));
+ for(const [configured,enrolled] of [[true,false],[false,true],[false,false]]){
+  const prepare=new Function("AlfredNativeHearing","ownerSpeakerRequest","getAccessKey","localStorage","nativeReport","nativeStatus","el","window","const appleSpeechMode=true;let nativePreparing=false,nativeCapability=null,appleSpeechConsent=false;"+snippet+";return async()=>{await prepareNativeHearing();return nativeCapability}");
+  const out=await prepare({probeApple:()=>({state:"available",policy:"apple-system",SR:AppleSR})},async()=>({configured}),()=>"",{getItem:()=>enrolled?"1":null},()=>{},()=>{},()=>({}),{})();
+  assert.equal(out.state,configured||enrolled?"unsupported":"available");
+ }
 });

@@ -41,6 +41,11 @@ try{
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
  r=await mf.dispatchFetch(origin+"/?native=1",{headers:{Cookie:cookie}});
  check("signed native hearing mode serves original UI with native adapter",r.ok&&(await r.text()).includes("native-hearing.js"));
+ r=await mf.dispatchFetch(origin+"/?native=1&apple=1",{redirect:"manual"});
+ check("Apple system speech route requires owner authentication",!r.ok);
+ r=await mf.dispatchFetch(origin+"/?native=1&apple=1",{headers:{Cookie:cookie}});
+ const appleHTML=await r.text();
+ check("authenticated Apple system speech route includes explicit opt-in and processing notice",r.ok&&appleHTML.includes('id="apple-speech-consent"')&&appleHTML.includes("offline recognition is not guaranteed"));
  r=await mf.dispatchFetch(origin+"/native-hearing.js",{redirect:"manual"});
  check("native hearing adapter is private",!r.ok||!(await r.text()).includes("AlfredNativeHearing={probe,install,create,"));
  r=await mf.dispatchFetch(origin+"/native-hearing.js",{headers:{Cookie:cookie}});
