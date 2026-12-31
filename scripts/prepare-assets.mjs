@@ -1,3 +1,5 @@
+import {embedVoice} from "./voice-bootstrap.mjs";
+import {writeFile} from "node:fs/promises";
 import {readFile, mkdir, copyFile, rm} from "node:fs/promises";
 import {resolve} from "node:path";
 // The existing explicit browser-file list is the source of truth.
@@ -9,4 +11,5 @@ for(const file of files) if(!/^[A-Za-z0-9_.-]+$/.test(file)) throw Error("Unsupp
 await rm(".public",{recursive:true,force:true});
 await mkdir(".public",{recursive:true});
 for(const file of files) await copyFile(resolve(file),resolve(".public",file));
+await writeFile(".public/index.html",await embedVoice(await readFile("index.html","utf8")));
 console.log("Prepared "+files.length+" browser assets.");

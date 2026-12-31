@@ -61,7 +61,7 @@ test('closing the microphone cancels loading without restarting',async()=>{
 })
 test('audio activity is distinct from recognition readiness and clears on mute',()=>{
  const html=readFileSync('index.html','utf8')
- const setup=html.slice(html.indexOf('    const meter=el("mic-level")'),html.indexOf('    const recognizerReady=hearingModules'))
+ const setup=html.slice(html.indexOf('    const meter=el("mic-level")'),html.indexOf('    const recognizerReady='))
  const capture=html.slice(html.indexOf('      lastFrame=performance.now();'),html.indexOf('      if(speaking)lastPlaybackFrame='))
  let now=1000,tick
  const meter={},controller=new AbortController()
