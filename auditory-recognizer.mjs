@@ -1,7 +1,7 @@
 // Local model adapter. Only local audio is passed to the recognition worker.
 // Recover from worker/model failures without relaxing uncertain-speech or
 // owner-verification gates. Explicit close is terminal for this session.
-export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker=()=>new Worker("./whisper-trial-worker.js?v=hearing-accuracy2",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
+export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker=()=>new Worker("./whisper-trial-worker.js?v=hearing-flow3",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
  const choices=quality==="parakeet"?["parakeet","moonshine","tiny"]:
   ["moonshine","gpu","base"].includes(quality)?[quality,"tiny"]:["tiny"];
  let selected=0,worker=null,pending=null,ready=false,loading=null,closed=false;
@@ -41,7 +41,7 @@ export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker
    if(p.type==="transcribe"&&data.type==="uncertain"){
     pending=null;clearTimeout(p.timer);
     p.reject(Object.assign(new Error(data.reason==="checker-unavailable"?
-      "Local word-check model unavailable. Please repeat that":"I couldn’t confirm the words. Please repeat that"),{uncertain:true}));
+      "Instruction could not be checked. Please repeat it":"Instruction unclear. Please repeat it"),{uncertain:true,reason:data.reason||"command-disagreement"}));
     return;
    }
    if(p.type==="load"&&data.type==="ready"){

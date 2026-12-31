@@ -105,8 +105,8 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         }
       }
       const threshold=calibrated?noiseFloor*(frames.length?1.16:1.45):
-        Math.min(.025,noiseFloor*(frames.length?1.8:3));
-      const loud=level>Math.max(.004,threshold);
+        Math.min(.025,noiseFloor*(frames.length?1.5:2.25));
+      const loud=level>Math.max(.0028,threshold);
 
       if(loud&&level>=Math.max(0.015,noiseFloor*5))strong+=seconds;
       if (!frames.length) {
