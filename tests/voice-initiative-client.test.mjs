@@ -101,3 +101,12 @@ test('quiet conversation skips greetings, desktop chatter and follow-ups but del
  assert.deepEqual(f.spoken,['Appointment due'])
  f.engine.stop()
 })
+
+test("V18 real event hints trigger an immediate bounded read, with cleanup and coalescing",async()=>{
+ let notify,stopped=0,reads=0;
+ const f=fixture({subscribe(cb){notify=cb;return()=>stopped++},readEvents:async()=>{reads++;return {events:[]}}});
+ f.engine.start();await f.advance(500);assert.equal(reads,1);
+ notify();notify();await f.advance(499);assert.equal(reads,1);
+ await f.advance(1);assert.equal(reads,2);notify();notify();await f.advance(1000);assert.equal(reads,3);
+ f.engine.stop();assert.equal(stopped,1);notify();await f.advance(30000);assert.equal(reads,3);
+});

@@ -110,8 +110,35 @@ export class PushCenter {
    return "retry";
   });
  }
+ // Hibernating owner-only signal channel. The only wire payload is a
+ // generic refresh hint; protected data is read separately with fresh auth.
+ async liveEvents(request){
+  const epoch=Number(request.headers.get("X-Alfred-Epoch"));
+  const sec=await this.checkinSecurity();
+  if(!Number.isFinite(epoch)||!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==epoch)return json({error:"Access unavailable"},403);
+  if(this.state.getWebSockets("alfred-live").length>=4)return json({error:"Too many live sessions"},429);
+  const pair=new WebSocketPair(),client=pair[0],server=pair[1];
+  this.state.acceptWebSocket(server,["alfred-live"]);
+  server.serializeAttachment({epoch,expires:Date.now()+15*60000});
+  return new Response(null,{status:101,webSocket:client});
+ }
+ async signalLiveEvents(){
+  if(typeof this.state.getWebSockets!=="function")return;
+  const sockets=this.state.getWebSockets("alfred-live");
+  if(!sockets.length)return;
+  const sec=await this.checkinSecurity();
+  for(const ws of sockets)try{
+   const a=ws.deserializeAttachment();
+   if(!sec||incidentDenied(sec)||!a||a.epoch!==(sec.revokedBefore||0)||a.expires<=Date.now()){ws.close(1008,"Session expired");continue;}
+   ws.send("refresh");
+  }catch{}
+ }
+ webSocketMessage(ws){try{ws.close(1008,"Read-only channel")}catch{}}
+ webSocketClose(ws,code,reason){try{ws.close(code,reason)}catch{}}
+ webSocketError(ws){try{ws.close(1011,"Connection error")}catch{}}
  async fetch(request){
   try{
+   if(new URL(request.url).pathname==="/live-events"&&request.headers.get("Upgrade")?.toLowerCase()==="websocket")return this.liveEvents(request);
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
    const b=await request.json(),app=b.app;
    if(b.action==="voice-reminder"&&app==="alfred"){
@@ -128,9 +155,11 @@ export class PushCenter {
     if(!event)return json({error:"Invalid runtime event"},400);
     const r=await advanceRuntime(this.env,this.state.storage,event,b.epoch);
     if(!r)return json({error:"Runtime event not confirmed"},503);
+    if(!r.duplicate)await this.signalLiveEvents().catch(()=>{});
     if(r.researchCompleted)await this.notifyRuntimeResult(r.view,r.researchCompleted,b.epoch).catch(()=>false);
     return json({ok:true,view:r.view,duplicate:r.duplicate===true});
    }
+   if(b.action==="live-refresh"&&app==="alfred"){await this.signalLiveEvents();return json({ok:true});}
    if(b.action==="runtime-status"&&app==="alfred"){
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(b.epoch||0))return json({error:"Runtime access unavailable"},403);
@@ -211,6 +240,7 @@ export class PushCenter {
    console.error("[PUSH] Receipt completion unavailable",e?.name||"Error");
    try{await store.put("delivery:"+id,{at:Date.now(),tag,accepted:result.ok,error:result.error||null})}catch{}
   }
+  if(row.app==="alfred")await this.signalLiveEvents().catch(()=>{});
   console.log("[PUSH]",row.app,tag,result.ok?"accepted":result.error);
   return diagnostic?result:result.ok;
  }
@@ -339,7 +369,7 @@ export async function pushApi(request,env,app,epoch){
  if(request.method!=="POST"||request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Forbidden"},403);
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
- return centerCall(env,{action:["voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

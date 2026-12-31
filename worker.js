@@ -186,6 +186,14 @@ export default {
     // Calendar is a separate installable app, protected by the same owner session.
     if (url.pathname.startsWith("/calendar/")) return calendarRoute(request, env, organizer);
 
+    if(url.pathname==="/api/live-events"){
+      if(request.method!=="GET"||request.headers.get("Origin")!==url.origin||request.headers.get("Upgrade")?.toLowerCase()!=="websocket")return json({error:"Forbidden"},403);
+      if(!security||incidentDenied(security)||!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
+      if(!env.PUSH_CENTER)return json({error:"Unavailable"},503);
+      const headers=new Headers({"Upgrade":"websocket","X-Alfred-Epoch":String(security.revokedBefore||0)});
+      return env.PUSH_CENTER.get(env.PUSH_CENTER.idFromName("owner")).fetch("https://push.internal/live-events",{headers});
+    }
+
     if(url.pathname==="/api/speech-bridge"){if(request.headers.get("Upgrade")?.toLowerCase()!=="websocket"||request.headers.get("Origin")!==url.origin)return new Response("Forbidden",{status:403});if(!env.SPEECH_BRIDGE)return new Response("Unavailable",{status:503});return env.SPEECH_BRIDGE.get(env.SPEECH_BRIDGE.idFromName("private")).fetch(request);}
     // ALFRED API
 
@@ -996,6 +1004,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
       env.MEMORY.put(BAT_KEYS.status,JSON.stringify({updated:now,openApps:cleanApps,build:"Batcomputer OS",noteEdits:body.noteEdits===true,photoEdits:body.photoEdits===true,fileActions:body.fileActions===true}))
     ]);
     if(!Number.isFinite(previousStatus?.updated)||now-previousStatus.updated>=120000)await runtimeSignal(env,{kind:"desktop",id:crypto.randomUUID(),updated:now});
+    else await centerCall(env,{app:"alfred",action:"live-refresh"}).catch(()=>{});
     const commands=await env.MEMORY.get(BAT_KEYS.queue,"json");
     return json({ok:true,commands:(Array.isArray(commands)?commands:[]).filter(x=>now-x.created<120000&&(BAT_APPS.has(x.app)||(body.noteEdits===true&&x.kind==="note-edit")||(body.photoEdits===true&&x.kind==="photo-edit")||(body.fileActions===true&&x.kind==="local-file"))).slice(0,12)});
   }

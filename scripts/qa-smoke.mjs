@@ -57,6 +57,21 @@ try{
  r=await mf.dispatchFetch(origin+"/api/speaker/status",{method:"POST",headers:{Origin:"https://foreign.invalid",Cookie:cookie},body:"{}"});
  check("foreign origin cannot use signed browser microphone authorization",r.status===401);
 
+ // Actual WebSocket upgrade, cross-origin denial and push notification
+ // invalidation with no private data carried on the wire.
+ r=await mf.dispatchFetch(origin+"/api/live-events",{headers:{Upgrade:"websocket",Origin:origin},redirect:"manual"});
+ check("live event socket rejects unauthenticated upgrade",r.status!==101);
+ r=await mf.dispatchFetch(origin+"/api/live-events",{headers:{Upgrade:"websocket",Origin:"https://foreign.invalid",Cookie:cookie},redirect:"manual"});
+ check("live event socket rejects foreign origin",r.status!==101);
+ r=await mf.dispatchFetch(origin+"/api/live-events",{headers:{Upgrade:"websocket",Origin:origin,Cookie:cookie},redirect:"manual"});
+ check("authenticated live event socket upgrades",r.status===101&&r.webSocket);
+ const ws=r.webSocket;ws.accept();
+ const liveHint=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error("No live event received")),5000);ws.addEventListener("message",event=>{clearTimeout(timeout);resolve(event.data)},{once:true});});
+ const eventStart=performance.now();
+ r=await post("/api/organizer",{action:"add",entry:{kind:"task",title:"Synthetic live event",date:"",time:""}});
+ check("organizer changes emit a private payload-free refresh hint",r.ok&&await liveHint==="refresh");
+ console.log("PROFILE synthetic organizer write to event delivery (ms)",Math.round(performance.now()-eventStart));
+ ws.close(1000,"QA complete");
  r=await post("/api/alfred",{message:"Remember I prefer dark interfaces"});
  check("shared memory command persists",r.ok&&/saved/.test((await r.json()).reply));
  r=await post("/api/chat",{message:"What do you remember?"});
@@ -75,6 +90,11 @@ try{
   const signed=await mf.dispatchFetch(origin+path,{headers:{Cookie:cookie}});
   check("private voice accessible to owner "+path,signed.ok&&signed.headers.get("Content-Type")===type&&signed.headers.get("Cache-Control").includes("no-store")&&await signed.text()==="synthetic-private-test");
  }
+ r=await post("/api/notifications",{action:"live-refresh"});
+ check("notification management cannot emit internal realtime signals",r.status===400);
+ r=await mf.dispatchFetch(origin+"/api/live-events",{headers:{Upgrade:"websocket",Origin:origin,Cookie:cookie},redirect:"manual"});
+ const pushWs=r.webSocket;pushWs.accept();
+ const pushHint=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error("No notification refresh received")),5000);pushWs.addEventListener("message",event=>{clearTimeout(timeout);resolve(event.data)},{once:true});});
  const s=await makeSub("success"),f=await makeSub("failure");
  for(const sub of [s,f]){
   r=await post("/api/notifications",{action:"enable",subscription:sub});
@@ -86,6 +106,7 @@ try{
  }
  r=await post("/api/alfred",{message:"List my notifications"});
  const history=await r.json();
+ check("notification delivery wakes foreground awareness without revealing notification contents",await pushHint==="refresh");pushWs.close(1000,"QA complete");
  check("actual persisted push receipts recalled via speech brain",r.status===200&&/Notification test received/.test(history.reply)&&/provider accepted/.test(history.reply)&&/attempt failed/.test(history.reply));
  const countSuccess=()=>requests.filter(x=>x.host==="web.push.apple.com"&&x.path==="/success").length;
  const before=countSuccess();

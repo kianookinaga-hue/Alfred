@@ -33,7 +33,7 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
  let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
@@ -57,7 +57,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  }
  function pauseRecognition(){if(continuous&&current)clearInterim();else retire();}
  async function runExclusive(play){if(!canInitiate())return false;const token=epoch;pauseRecognition();setState("PROCESSING");try{return await play();}finally{if(live&&epoch===token)resumeListening();}}
- function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;acceptedAt=null;pauseRecognition();resumeListening(0);return true;}
+ function interrupt(){if(!live||(state!=="SPEAKING"&&!(continuous&&liveDuplex&&state==="PROCESSING")))return false;epoch++;committedAt=null;acceptedAt=null;pauseRecognition();resumeListening(0);return true;}
  const clear=()=>{if(timer!==null)cancel(timer);timer=null;if(watchdog!==null)cancel(watchdog);watchdog=null;};
  function retire(){clearInterim();const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
  function stop(){live=false;epoch++;clear();retire();committedAt=null;acceptedAt=null;quietUntil=0;setState("IDLE");}
@@ -92,7 +92,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty});later(ms);
    }
    r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);state="LISTENING";emit({recognizerStartupMs:Math.max(0,Math.round(listeningSince-openingAt))});onStatus("Native hearing · listening");};
-   r.onspeechstart=()=>{if(valid()&&!turnBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();emit();onStatus("Native hearing · speech detected");}};
+   r.onspeechstart=()=>{if(valid()&&!turnBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();onActivity();emit();onStatus("Native hearing · speech detected");}};
    r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
    function scheduleSoft(){
     // A stable partial can precede a pause within a sentence. Respect
@@ -141,7 +141,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      const start=Math.max(first,discardThrough);
      const text=read(start,end);
      finalCursor=end;
-     if(state==="SPEAKING"){
+     if(state==="SPEAKING"||(liveDuplex&&state==="PROCESSING")){
       // Do not use discardThrough for interruption detection: the same
       // interim slot may later become a genuine user final transcript.
       const candidate=read(first,event.results.length);
@@ -157,7 +157,8 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
       }
       bargeDraft=norm;
       if(!control&&!finalCandidate&&now()-(bargeSince??now())<BARGE_CONFIRM_MS){discardThrough=Math.max(discardThrough,event.results.length);return;}
-      onInterrupt();interrupt();quietUntil=0;
+      const bargeMs=Math.max(0,Math.round(now()-(bargeSince??now()))),interruptedState=state;
+      onInterrupt();interrupt();quietUntil=0;emit({bargeConfirmMs:bargeMs,interruptedState});
       bargeDraft="";bargeSince=null;bargeSlot=-1;
       // Restore just this interruption slot so the final words can route
       // once, rather than requiring the user to repeat them.
@@ -165,7 +166,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
       if(finalCandidate){
        if(!control){changedAt=now();commit(candidate,"barge-final");}
       }else{
-       bargePending=true;interim=candidate;changedAt=now();lastActivity=changedAt;speechActive=true;emit({bargeIn:"interim-interrupt"});
+       bargePending=true;interim=candidate;changedAt=now();lastActivity=changedAt;speechActive=true;onActivity();onInterim(candidate);emit({bargeIn:"interim-interrupt"});
       }
       return;
      }
@@ -179,7 +180,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      partialConfidence=draft?Math.min(...Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>Number(event.results[Math.max(end,discardThrough)+i][0]?.confidence)||0)):0;
      if(draft!==interim){cancelSoft();interim=draft;changedAt=now();}
      else if(adaptiveEndpoint&&((lastConfidence>=.95)!==(partialConfidence>=.95)||(lastConfidence>=.85)!==(partialConfidence>=.85)))cancelSoft();
-     if(interim){lastActivity=now();emit();}
+     if(interim){lastActivity=now();if(draft!==previousDraft&&!isEcho(draft)){onActivity();onInterim(draft);}emit();}
      if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=text===previousDraft&&previousChange!==null?previousChange:now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}
      else {emit();scheduleSoft();}
      return;

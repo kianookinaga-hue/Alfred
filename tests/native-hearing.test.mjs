@@ -190,7 +190,7 @@ test("Apple UI requires consent before starting and uses the existing local fall
  const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
  const snippet=html.slice(html.indexOf("function activationNeeded("),html.indexOf("async function startBarge("));
  let calls=0,fallback=0,opts;
- const factory=new Function("AlfredNativeHearing","startBarge","nativeReport","nativeStatus","setVoiceAudioSession","notice","prewarmVoice","el","window","document", "const nativeMode=true,appleSpeechMode=true;let appleSpeechConsent=false,nativeCapability={state:'available',policy:'apple-system',SR:1},nativeHearing,session=1,active=true;"+snippet+";return {start:startSelectedHearing,consent(){appleSpeechConsent=true},unsupported(){nativeCapability={state:'unsupported',reason:'Unavailable'}}}");
+ const factory=new Function("AlfredNativeHearing","startBarge","nativeReport","nativeStatus","setVoiceAudioSession","notice","prewarmVoice","el","window","document", "const AlfredVoice={createVoiceInitiative:()=>({start(){}})},subscribeLiveAwareness=()=>{},nativeMode=true,appleSpeechMode=true;let voiceInitiative,appleSpeechConsent=false,nativeCapability={state:'available',policy:'apple-system',SR:1},nativeHearing,session=1,active=true;"+snippet+";return {start:startSelectedHearing,consent(){appleSpeechConsent=true},unsupported(){nativeCapability={state:'unsupported',reason:'Unavailable'}}}");
  const runtime=factory({create:o=>{opts=o;return {start(){calls++;return true}}}},()=>{fallback++;return true},()=>{},()=>{},()=>{},()=>{},()=>{},()=>({checked:false}),{}, {hidden:false});
  await assert.rejects(()=>runtime.start({gesture:true}),/Consent|consent|Accept/);assert.equal(calls,0);
  runtime.consent();assert.equal(await runtime.start({gesture:true}),true);assert.equal(opts.allowSystemRecognition,true);assert.equal(calls,1);
@@ -354,4 +354,18 @@ test("V17 remembers the Apple options, but a new browser has no speech processin
  assert.match(html,/Remember my choice until I turn it off/);
  assert.match(html,/if\(appleSpeechMode&&appleSpeechConsent&&nativeCapability\?\.policy==="apple-system"/);
  assert.match(html,/event.key===APPLE_HEARING_PREFS.consent/);
+});
+
+test("V18 live duplex interrupts during reasoning before audio and routes a new final once",async()=>{
+ let clock=0,interruptions=0,spoken=[],debug=[],partials=[],done=[];
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,liveDuplex:true,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>done.push(r))},onInterrupt:()=>interruptions++,onInterim:t=>partials.push(t),onDebug:x=>debug.push(x),now:()=>clock});
+ engine.start();const r=AppleSR.instances.at(-1);
+ speechResults(r,["Tell me about"]);assert.deepEqual(partials,["Tell me about"]);assert.equal(spoken.length,0);
+ speechResults(r,"Tell me about the build");await flush();assert.equal(engine.state,"PROCESSING");
+ speechResults(r,"Tell me about the build",["Actually what is"]);clock=120;
+ speechResults(r,"Tell me about the build",["Actually what is the time"]);assert.equal(interruptions,1);
+ speechResults(r,"Tell me about the build","Actually what is the time");await flush();
+ assert.deepEqual(spoken,["Tell me about the build","Actually what is the time"]);
+ assert.ok(debug.some(x=>x.interruptedState==="PROCESSING"&&x.bargeConfirmMs===120));
+ done[0]();await flush();assert.equal(engine.state,"PROCESSING");done[1]();await flush();engine.stop();
 });

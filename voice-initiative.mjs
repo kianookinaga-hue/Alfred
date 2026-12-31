@@ -4,12 +4,13 @@
 export function createVoiceInitiative({
  social=true,ready,speak,greet,readEvents,decideFollowup,
  loadSeen=()=>[],saveSeen=()=>{},now=Date.now,
- setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000
+ setTimer=setTimeout,clearTimer=clearTimeout,pollMs=20000,quietMs=12000,subscribe=null,refreshMinMs=1000
 }){
  let paused=!social;
  let running=false,opening=false,openingAttempts=0,events=[],desktop=null,desktopEvent=null;
  let pending=null,working=false,reading=false,lastSpoke=-Infinity,lastDecision=-Infinity;
  let wakeTimer=null,pollTimer=null,revision=0,decisionAbort=null,sessionAbort=null;
+ let unsubscribe=null,refreshTimer=null,dirty=false,lastRead=-Infinity;
  const seen=new Map(),attempts=new Map();
  try{for(const entry of loadSeen()||[])if(Array.isArray(entry)&&typeof entry[0]==="string"&&Number.isFinite(entry[1])&&entry[1]>now()-86400000)seen.set(entry[0],entry[1]);}catch{}
  const remember=id=>{
@@ -83,12 +84,21 @@ export function createVoiceInitiative({
    if(running&&(opening||events.some(valid)||valid(desktopEvent)||pending))wake(0);
   }
  }
+ function invalidate(){
+  if(!running)return;
+  dirty=true;
+  if(reading||refreshTimer!==null)return;
+  const wait=Math.max(0,lastRead+refreshMinMs-now());
+  if(!wait){void sample();return;}
+  refreshTimer=setTimer(()=>{refreshTimer=null;void sample();},wait);
+ }
  async function sample(){
   if(!running||reading)return;
-  reading=true;
+  dirty=false;reading=true;lastRead=now();
+  const attempt=sessionAbort;
   try{
-   const result=await readEvents(sessionAbort.signal);
-   if(!running||sessionAbort.signal.aborted)return;
+   const result=await readEvents(attempt.signal);
+   if(!running||attempt!==sessionAbort||attempt.signal.aborted)return;
    paused=!social||result?.pauseFollowups===true;
    if(paused){cancelDecision();opening=false;}
    events=(Array.isArray(result?.events)?result.events:[]).filter(valid).slice(0,6);
@@ -106,10 +116,11 @@ export function createVoiceInitiative({
    }else{desktop=null;desktopEvent=null;}
    if(paused)desktopEvent=null;
    wake(0);
-  }catch{events=[];desktopEvent=null;}
+  }catch{if(attempt===sessionAbort){events=[];desktopEvent=null;}}
   finally{
+   if(attempt!==sessionAbort)return;
    reading=false;
-   if(running){if(pollTimer!==null)clearTimer(pollTimer);pollTimer=setTimer(()=>{pollTimer=null;void sample();},pollMs);}
+   if(running){if(dirty)invalidate();if(pollTimer!==null)clearTimer(pollTimer);pollTimer=setTimer(()=>{pollTimer=null;void sample();},pollMs);}
   }
  }
  return {
@@ -117,9 +128,12 @@ export function createVoiceInitiative({
    if(running)return;
    running=true;opening=social;openingAttempts=0;attempts.clear();sessionAbort=new AbortController();
    wake(400);void sample();
+   if(subscribe)try{unsubscribe=subscribe(invalidate,sessionAbort.signal);}catch{}
   },
   stop(){
    running=false;opening=false;events=[];desktopEvent=null;cancelDecision();sessionAbort?.abort();
+   try{unsubscribe?.();}catch{}unsubscribe=null;dirty=false;reading=false;lastRead=-Infinity;
+   if(refreshTimer!==null)clearTimer(refreshTimer);refreshTimer=null;
    if(wakeTimer!==null)clearTimer(wakeTimer);if(pollTimer!==null)clearTimer(pollTimer);wakeTimer=pollTimer=null;
   },
   // Acoustic activity is just a local veto. No raw audio goes to this agent.
@@ -132,7 +146,7 @@ export function createVoiceInitiative({
    if(!paused&&Array.isArray(history)&&history.length>=2)pending={history:history.slice(-4),at:now()+quietMs};
    wake(0);
   },
-  refresh(){if(running)void sample();},
+  refresh(){invalidate();},
   wake
  };
 }
