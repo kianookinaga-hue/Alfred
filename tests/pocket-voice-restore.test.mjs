@@ -282,3 +282,29 @@ test("V15 bounded cache reuses exact generated audio across turns, expires, and 
  now=60001;const next=e.generate("Fourth.",()=>{});w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");assert.equal((await next).replayed,undefined);
  await e.warm(ref("10","b".repeat(64)));assert.equal(e.replies.size,0);assert.equal(e.replay,null);
 });
+
+test("V16 startup shares one model load while the private reference is still resolving",async()=>{
+ const worker=new FakeWorker();
+ worker.postMessage=function(message){this.messages.push(message);if(message.type==="encode_voice")queueMicrotask(()=>this.emit("voice_encoded"));};
+ const e=new P.PocketEngine({makeWorker:()=>worker,timeout:1000});
+ const loading=e.prepare();assert.equal(e.prepare(),loading);
+ const warm=e.warm(ref());assert.deepEqual(worker.messages.map(m=>m.type),["load"]);
+ assert.equal(e.readyDigest,null);
+ worker.emit("loaded");await Promise.all([loading,warm]);
+ assert.deepEqual(worker.messages.map(m=>m.type),["load","encode_voice"]);
+ assert.equal(e.readyDigest,ref().digest);
+ await e.prepare();assert.equal(worker.messages.length,2);
+});
+test("V16 starts independent recording lookup and model initialization concurrently, then verifies the reference before encoding",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const source=html.slice(html.indexOf("function warmOriginalVoice(){"),html.indexOf("function speakOriginal("));
+ const events=[];let releaseModel,releaseRef;
+ const reference=ref();
+ const scope={pocketReference:null,originalWarm:null,voiceStatus:{},AlfredPocketVoice:{approved:()=>null,loadReference:()=>{events.push("reference");return new Promise(r=>releaseRef=r)}},pocketEngine:{prepare:()=>{events.push("models");return new Promise(r=>releaseModel=r)},warm:async r=>{assert.equal(r,reference);events.push("encode")}}};
+ vm.createContext(scope);vm.runInContext(source,scope);
+ const startup=scope.warmOriginalVoice();
+ assert.deepEqual(events,["models","reference"]);
+ releaseModel();await Promise.resolve();assert.equal(events.length,2);
+ releaseRef(reference);await startup;
+ assert.deepEqual(events,["models","reference","encode"]);
+});

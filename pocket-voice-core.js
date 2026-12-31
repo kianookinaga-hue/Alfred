@@ -120,7 +120,7 @@
       Object.assign(this,{makeWorker,makeCompatibilityWorker,onStatus,clock,timeout,cancelGrace});
       this.compatibilitySpent=false;
       this.cacheEntries=Math.max(1,Math.min(4,Math.floor(cacheEntries)||1));this.replies=new Map();
-      this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;
+      this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;this.loading=null;this.modelsReady=false;
     }
     create(compatibility=false) {
       const worker=(compatibility ? this.makeCompatibilityWorker : this.makeWorker)();
@@ -133,7 +133,7 @@
     break(error) {
       const job=this.pending;this.pending=null;
       if(job){clearTimeout(job.timer);job.reject(error);}
-      const worker=this.worker;this.worker=null;this.readyDigest=null;this.replay=null;this.replies.clear();
+      const worker=this.worker;this.worker=null;this.modelsReady=false;this.readyDigest=null;this.replay=null;this.replies.clear();
       try{worker?.terminate();}catch{}
     }
     arm(job) {
@@ -183,28 +183,40 @@
         try {this.worker.postMessage({type,data},transfer);} catch(e) {this.break(e);}
       });
     }
+    // Model initialization is independent of the private reference lookup.
+    // Share a single startup across prewarming and real speech requests.
+    prepare() {
+      if(this.worker&&this.modelsReady)return Promise.resolve();
+      if(this.loading)return this.loading;
+      if(this.pending)return Promise.reject(err("The original voice is busy."));
+      const promise=(async()=>{
+        try{
+          try{await this.command("load",{customOnly:true},"loaded");}
+          catch(error){
+            // The existing iPhone compatibility fallback uses the same model.
+            if(!this.makeCompatibilityWorker||this.compatibilitySpent)throw error;
+            this.compatibilitySpent=true;
+            this.onStatus("Retrying the same model in iPhone compatibility mode…");
+            this.create(true);
+            await this.command("load",{customOnly:true},"loaded");
+          }
+          this.modelsReady=true;
+        }catch(error){this.break(error);throw error;}
+      })();
+      this.loading=promise;
+      promise.finally(()=>{if(this.loading===promise)this.loading=null;}).catch(()=>{});
+      return promise;
+    }
     warm(reference) {
       if(this.readyDigest===reference.digest && this.worker) return Promise.resolve();
       if(this.warming){
         if(this.warming.digest!==reference.digest)return Promise.reject(err("Another voice is being restored."));
         return this.warming.promise;
       }
-      if(this.pending)return Promise.reject(err("The original voice is busy."));
+      if(this.pending&&!this.loading)return Promise.reject(err("The original voice is busy."));
       const promise=(async()=>{
         try {
-          if(!this.worker){
-            try{await this.command("load",{customOnly:true},"loaded");}
-            catch(error){
-              // The original iOS studio used a main-thread compatibility shim.
-              // Retry the SAME model/reference once only when native startup fails.
-              // A failed shim cannot be reloaded safely until page refresh.
-              if(!this.makeCompatibilityWorker||this.compatibilitySpent)throw error;
-              this.compatibilitySpent=true;
-              this.onStatus("Retrying the same model in iPhone compatibility mode…");
-              this.create(true);
-              await this.command("load",{customOnly:true},"loaded");
-            }
-          }
+          await this.prepare();
           const audio=new Float32Array(reference.pcm);
           await this.command("encode_voice",{audio},"voice_encoded",undefined,[audio.buffer]);
           this.replay=null;this.replies.clear();this.readyDigest=reference.digest;

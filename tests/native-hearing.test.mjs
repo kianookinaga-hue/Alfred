@@ -327,3 +327,14 @@ test("V15 only advances a very confident pre-end-stable local acknowledgment to 
  start(.98,50);tick(250);await flush();assert.equal(spoken.length,2);tick(100);await flush();assert.equal(spoken.length,3);engine.stop();
  const r=start(.98,250);tick(200);r.onresult({results:[Object.assign([{transcript:"Hey Alfred",confidence:.9}],{isFinal:false})]});tick(50);await flush();assert.equal(spoken.length,3);tick(100);await flush();assert.equal(spoken.length,4);engine.stop();
 });
+
+test("V16 recognizer startup timing measures actual onstart, not the start request",()=>{
+ let clock=10;const debug=[];
+ class Delayed extends SR{start(){assert.equal(this.processLocally,true)}}
+ const engine=create({SR:Delayed,route:t=>t,respond:()=>{},now:()=>clock,onDebug:p=>debug.push(p)});
+ assert.equal(engine.start(),true);
+ assert.ok(debug.every(p=>p.recognizerStartupMs===undefined));
+ clock=185;Delayed.instances.at(-1).onstart();
+ assert.equal(debug.at(-1).recognizerStartupMs,175);assert.equal(debug.at(-1).state,"LISTENING");
+ engine.stop();
+});

@@ -69,7 +69,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  }
  function open(){
   if(!live||!visible()||current)return false;
-  let r;
+  let r;const openingAt=now();
   try{
    r=new SR();
    if(allowSystemRecognition!==true){
@@ -91,7 +91,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     if(empty>=3){fault(reason);return;}
     emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty});later(ms);
    }
-   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);setState("LISTENING");onStatus("Native hearing · listening");};
+   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);state="LISTENING";emit({recognizerStartupMs:Math.max(0,Math.round(listeningSince-openingAt))});onStatus("Native hearing · listening");};
    r.onspeechstart=()=>{if(valid()&&!turnBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();emit();onStatus("Native hearing · speech detected");}};
    r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
    function scheduleSoft(){
