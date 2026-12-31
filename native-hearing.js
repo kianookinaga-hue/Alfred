@@ -33,7 +33,7 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
  let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
@@ -41,7 +41,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  const cancelSoft=()=>{if(soft!==null)cancel(soft);soft=null;};
  const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;speechActive=false;};
  function markStage(stage,at=now()){
-  if(!live||acceptedAt===null||!["firstTextMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
+  if(!live||acceptedAt===null||!["requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
   stages[stage]=Math.max(0,Math.round(at-acceptedAt));emit({turnTiming:{...stages}});
  }
  function markAudio(at=now()){
@@ -107,7 +107,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     // the shorter threshold. Never accelerate an open-ended quiet request.
     const ultra=adaptiveEndpoint&&continuous&&exact&&partialConfidence>=.95&&
       changedAt!==null&&speechEnd-changedAt>=PRE_END_STABLE_MS;
-    const wait=ultra?HIGH_CONFIDENCE_END_MS:exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
+    const wait=ultra?(realtimeEndpoint&&speechEnd-changedAt>=250?150:HIGH_CONFIDENCE_END_MS):exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
     soft=delay(()=>{
      soft=null;if(!valid()||speechActive||turnBusy())return;

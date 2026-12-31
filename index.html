@@ -6,13 +6,13 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=9"></script>
+<script src="native-hearing.js?v=20"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
-<link rel="preload" as="script" href="speech-queue.js?v=9">
+<link rel="preload" as="script" href="speech-queue.js?v=20">
 <link rel="preload" as="script" href="signature.js?v=19">
 <link rel="preload" as="script" href="main-thread-worker-shim.js?v=49">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release11">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=20">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -705,10 +705,10 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=9"></script>
+<script src="speech-queue.js?v=20"></script>
 <script src="signature.js?v=19"></script>
 
-<script src="pocket-voice-core.js?v=05d5-release11"></script>
+<script src="pocket-voice-core.js?v=20"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -937,9 +937,10 @@ const pocketUtterances=[];
 let originalWarm=null;
 const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
+ realtime:typeof nativeMode!=="undefined"&&nativeMode,
  cacheEntries:typeof nativeMode!=="undefined"&&nativeMode?4:1,
- makeWorker:()=>new Worker("./inference-worker.js?v=55"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=55"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=56"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=56"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.
@@ -974,6 +975,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
    let player;
    speaking=true;
    try{
+     if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstPhraseMs");
      unlockCloneAudio();
      const prepared=!preview&&AlfredSignature.prepared(String(text).trim(),AlfredPocketVoice.approved());
      if(!cloneContext)throw Error("Audio is unavailable on this device.");
@@ -985,10 +987,11 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      if(epoch!==cloneEpoch)return false;
      if(cloneContext.state!=="running")throw Error("Tap Test voice to unlock audio.");
      const started=performance.now();
+     if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("voiceReadyMs");
      if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstSynthesisMs");
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
+       stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,fastHistory:!preview&&pocketEngine.hasFastHistory?.()===true,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
        onFirst:at=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeHearing.markAudio(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      item.player=player;
@@ -1339,6 +1342,7 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
         message,
         stream: Boolean(streamReply),
         speechPipeline: Boolean(streamReply),
+        speechTiming: Boolean(streamReply)&&typeof nativeMode!=="undefined"&&nativeMode,
         history,
         memory: memory.facts.slice(-100)
           .filter(fact => typeof fact?.content === "string")
@@ -1356,6 +1360,7 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
         body = JSON.stringify(payload);
       }
 
+      if(streamReply&&typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("requestStartMs");
       const response = await fetch(API, {
 
         method: "POST",
@@ -1374,6 +1379,7 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
 
       });
 
+      if(streamReply&&typeof nativeHearing!=="undefined"&&!externalSignal?.aborted)nativeHearing?.markStage?.("responseHeadersMs");
       if (response.status === 401 || response.status === 403) {
 
         resetAlfredAccess();
@@ -1411,6 +1417,10 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
               try {
                 const event=JSON.parse(data);
                 if(event.error) throw new Error(event.error);
+                if(event.timing&&typeof nativeReport==="function"&&!externalSignal?.aborted){
+                  const {contextMs,providerOpenMs}=event.timing;
+                  if(Number.isFinite(contextMs)&&Number.isFinite(providerOpenMs))nativeReport({serverTiming:{contextMs,providerOpenMs}});
+                }
                 if(event.speechReady===true){if(!externalSignal?.aborted)onProgress?.(full,true);continue;}
                 text = event.response;
               } catch(error) {
@@ -1659,6 +1669,7 @@ function nativeReport(patch){
  if(patch.hasInterim===false||patch.state==="PROCESSING"||patch.state==="SPEAKING"||patch.state==="IDLE")nativeSpeculation?.clear();
  if(typeof navigator!=="undefined"&&navigator.audioSession&&nativeDebug.path!=="local-fallback")patch={...patch,audioSessionType:navigator.audioSession.type,audioSessionState:navigator.audioSession.state};
  const changed=Object.entries(patch).some(([key,value])=>nativeDebug[key]!==value);
+ if(patch.commitReason)nativeDebug.serverTiming=null;
  Object.assign(nativeDebug,patch);
  if(changed)el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
  if(nativeDebug.path!=="local-fallback"&&patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();if(!nativeDebug.keepMicOpen)void startNativeBargeMonitor();}
@@ -1738,7 +1749,7 @@ async function startSelectedHearing({gesture=false}={}){
  const keepMicOpen=allowSystemRecognition&&typeof appleQuietMic!=="undefined"&&appleQuietMic;
  nativeReport({keepMicOpen,bargeIn:keepMicOpen?"natural-transcript":"standby"});
  nativeHearing=AlfredNativeHearing.create({
-  SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,adaptiveEndpoint:true,liveDuplex:true,
+  SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,adaptiveEndpoint:true,liveDuplex:true,realtimeEndpoint:true,
   onInterim:text=>{if(current()){notice(text);nativeSpeculation?.observe(text);}},
   onActivity:()=>voiceInitiative?.activity(),
   canFastCommit:text=>typeof AlfredSignature!=="undefined"&&AlfredSignature.fastTurn(text),
@@ -2132,7 +2143,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversati
       if(!isCurrent())return false;
       el("waveform").classList.add("speaking");
       return speak(sentence).catch(()=>false);
-    },{terminalBoundary:typeof nativeMode!=="undefined"&&nativeMode,earlyClause:typeof nativeMode!=="undefined"&&nativeMode});
+    },{terminalBoundary:typeof nativeMode!=="undefined"&&nativeMode,earlyClause:typeof nativeMode!=="undefined"&&nativeMode,realtimeClause:typeof nativeMode!=="undefined"&&nativeMode});
     const reply = await (direct || alfredConversationEndpoint.complete(heard,controller.signal,(full,ready=false)=>{
       // The queue waits for a complete sentence and shields abbreviations.
       if(isCurrent()&&!full.includes("Diagnostic:")){if(full.trim()&&typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstTextMs");if(ready&&nativeMode)early?.seal(full);else early?.update(full);}

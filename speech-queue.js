@@ -84,7 +84,7 @@ globalThis.AlfredSpeechQueue = class {
 // Start complete sentences as they arrive. The original speech adapter already
 // generates and schedules them in order, including when playback overlaps inference.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue,{terminalBoundary=false,earlyClause=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
+  constructor(enqueue,{terminalBoundary=false,earlyClause=false,realtimeClause=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.realtimeClause=realtimeClause;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
   queue(text) {
     if(!this.first)this.first=text;
     this.pending.push(Promise.resolve(this.enqueue(text,this.previous.slice(-400))).catch(()=>false));
@@ -104,6 +104,13 @@ globalThis.AlfredEarlySpeech = class {
       if(this.earlyClause&&!this.first){
         const clause=/^([^;]{24,96});\s+/.exec(trimmed);
         if(clause&&!/[\x60<>\"“”\[\]\n]|https?:|www\.|[.!?]\s/i.test(clause[1]))end=clause[1].length+1;
+      }
+      // A complete first main clause can start while the following clause is
+      // still arriving, but never split a list, a quotation or a subordinate clause.
+      if(this.realtimeClause&&!this.first&&!end){
+        const m=/^([^,]{18,84}),\s+(?:and|but)\s+(?:I|we|you|he|she|they|it|there|that|this)\b/i.exec(trimmed);
+        if(m&&!/^(?:if|although|though|while|when|because|unless|since|after|before|once|whether|as)\b/i.test(m[1])&&
+          !/[\x60<>"“”\[\]\n]|https?:|www\.|[.!?]\s/i.test(m[1])&&/\b(?:am|is|are|was|were|have|has|had|can|could|will|would|should|do|did|does|need|think|know|seems?|looks?|works?|understand|found|checked|remember|agree|see|said|feel|feels)\b/i.test(m[1]))end=m[1].length+1;
       }
       for(const boundary of trimmed.matchAll(this.terminalBoundary?/[.!?](?:\s+|$)/g:/[.!?]\s+/g)) {
         const n=boundary.index+1;

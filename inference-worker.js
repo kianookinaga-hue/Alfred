@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 52;
+const BUILD = 56;
 
 const ORT_VERSION = "1.18.0";
 
@@ -1404,7 +1404,7 @@ function splitIntoBestSentences(text) {
 
 /* SPEECH GENERATION */
 
-async function startGeneration(text, voiceName, lowLatency = false) {
+async function startGeneration(text, voiceName, lowLatency = false, fastStart = false) {
     if (generationActive) return;
 
     generationActive = true;
@@ -1444,7 +1444,7 @@ async function startGeneration(text, voiceName, lowLatency = false) {
                 voiceName,
                 chunks,
                 framesAfterEos,
-                lowLatency
+                lowLatency, fastStart
             );
         }
 
@@ -1473,7 +1473,8 @@ async function startGeneration(text, voiceName, lowLatency = false) {
 // During the start of a streaming reply decode smaller batches to avoid
 // the original 3-frame / 12-frame startup gap. Larger batches resume when
 // enough audio is buffered. This changes batching, not voice conditioning.
-function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds) {
+function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart=false) {
+    if (lowLatency && fastStart) return 2;
     if (firstAudio) return 3;
     if (!lowLatency) return 12;
     if (bufferedSeconds < 0.6) return 3;
@@ -1497,7 +1498,7 @@ async function runGenerationPipeline(
     voiceName,
     chunks,
     framesAfterEos,
-    lowLatency = false
+    lowLatency = false, fastStart = false
 ) {
     const baseFlowState =
         voiceConditioningCache.get(voiceName);
@@ -1778,7 +1779,7 @@ async function runGenerationPipeline(
                 (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate -
                 (performance.now() - firstAudioAt) / 1000
             );
-            const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds);
+            const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart && totalFrames<=4);
 
             if (
                 finalFrame ||
@@ -1953,7 +1954,7 @@ self.onmessage = async function (event) {
             await startGeneration(
                 data.text,
                 data.voice || currentVoiceName,
-                data.lowLatency === true
+                data.lowLatency === true, data.fastStart === true
             );
         }
 

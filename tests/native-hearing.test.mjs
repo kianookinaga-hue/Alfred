@@ -369,3 +369,12 @@ test("V18 live duplex interrupts during reasoning before audio and routes a new 
  assert.ok(debug.some(x=>x.interruptedState==="PROCESSING"&&x.bargeConfirmMs===120));
  done[0]();await flush();assert.equal(engine.state,"PROCESSING");done[1]();await flush();engine.stop();
 });
+
+test("V20 only commits an exact 95%+ stable acknowledgment in 150ms after explicit speech end",async()=>{
+ let clock=0,seq=0,spoken=[],timers=new Map();
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,adaptiveEndpoint:true,realtimeEndpoint:true,canFastCommit:t=>t==="Hey Alfred",route:t=>t,respond:t=>spoken.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ const start=text=>{engine.start();let r=AppleSR.instances.at(-1);r.onspeechstart();r.onresult({results:[Object.assign([{transcript:text,confidence:.98}],{isFinal:false})]});tick(250);r.onspeechend();return r};
+ start("Hey Alfred");tick(149);await flush();assert.deepEqual(spoken,[]);tick(1);await flush();assert.deepEqual(spoken,["Hey Alfred"]);engine.stop();
+ const r=start("Hey Alfred set a timer");tick(1000);await flush();assert.equal(spoken.length,1);r.onresult({results:[Object.assign([{transcript:"Hey Alfred set a timer",confidence:.98}],{isFinal:true})]});await flush();assert.equal(spoken.length,2);engine.stop();
+});

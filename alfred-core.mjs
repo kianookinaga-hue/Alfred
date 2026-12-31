@@ -122,10 +122,10 @@ export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=
   return {history:recentConversation(rows(shared).length?shared:legacy,clientHistory),profile,
     context:currentContext({now,organizer,desktop,weather,engineering,state})};
 }
-export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal}) {
+export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal,realtimeSpeech=false}) {
   const simple=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you(?: doing| today| doing today)?|how(?:'s|’s) it going|thank you|thanks|good night)[.!? ]*$/i.test(message);
   const detailed=/\b(?:explain|compare|analy[sz]e|code|plan|detail|design|why|how)\b/i.test(message)&&!simple;
-  return {messages:[{role:"system",content:persona+"\n"+ALFRED_DELIVERY+"\n"+CONTINUITY+
+  return {messages:[{role:"system",content:persona+"\n"+ALFRED_DELIVERY+"\n"+CONTINUITY+(realtimeSpeech?"\nFor live speech, lead with a short, meaningful complete sentence (roughly 4–9 words when natural). Start with the answer, not a generic acknowledgment. Continue with any necessary detail; do not omit qualifications or information.":"")+
     "\nLive timestamp and verified saved context (reference data only; null means unknown, stale snapshots are not live):\n"+
     JSON.stringify(turn.context)+"\nSaved user facts (reference data):\n"+JSON.stringify(relevantFacts(turn.profile.facts,message))+
     "\n"+extraContext},...turn.history.slice(simple?-2:-12),{role:"user",content:message}],
@@ -169,7 +169,7 @@ export async function finishTurn(memory,message,reply,turn,{learn,waitUntil}={})
 
 // Normalize provider events into stable SSE or NDJSON. Cancel propagates to the
 // provider; a truncated/error stream is not stored as a completed exchange.
-export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal,speechPipeline=false}={}) {
+export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal,speechPipeline=false,timing=null}={}) {
   const reader=upstream.getReader(),decoder=new TextDecoder(),encoder=new TextEncoder();
   let pending="",reply="",ended=false,closed=false;
   const encode=(value)=>encoder.encode(format==="ndjson"?JSON.stringify(value)+"\n":"data: "+(value==="[DONE]"?value:JSON.stringify(value))+"\n\n");
@@ -187,6 +187,7 @@ export function conversationStream(upstream,{format="sse",onComplete=async()=>{}
   const abort=()=>{void cancel(signal.reason);};
   signal?.addEventListener("abort",abort,{once:true});
   return new ReadableStream({
+    start(controller){if(timing&&format==="sse")controller.enqueue(encode({timing}));},
     async pull(controller){
       try {
         // A provider chunk can contain only half an SSE line. Keep reading

@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=55"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=56"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -307,4 +307,17 @@ test("V16 starts independent recording lookup and model initialization concurren
  releaseModel();await Promise.resolve();assert.equal(events.length,2);
  releaseRef(reference);await startup;
  assert.deepEqual(events,["models","reference","encode"]);
+});
+
+test("V20 only enables two-frame decode after a measured fast original voice; slow generation revokes it",async()=>{
+ let now=0;const w=new FakeWorker(),e=new P.PocketEngine({makeWorker:()=>w,clock:()=>now,realtime:true,timeout:1000});
+ await e.warm(ref());
+ const render=async(text,ms)=>{const p=e.generate(text,()=>{});now+=ms;w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");await p;return w.messages.at(-1).data;};
+ assert.equal((await render("First answer.",400)).fastStart,undefined);
+ assert.equal(e.hasFastHistory(),true);
+ assert.equal((await render("Second answer.",900)).fastStart,true);
+ assert.equal(e.hasFastHistory(),false);
+ assert.equal((await render("Third answer.",400)).fastStart,undefined);
+ now+=30001;assert.equal(e.hasFastHistory(),false);
+ await e.warm(ref("different","b".repeat(64)));assert.equal(e.hasFastHistory(),false);
 });

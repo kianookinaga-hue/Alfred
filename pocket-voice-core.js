@@ -116,9 +116,9 @@
   }
 
   class PocketEngine {
-    constructor({makeWorker,makeCompatibilityWorker=null,onStatus=()=>{},clock=()=>performance.now(),timeout=180000,cancelGrace=2500,cacheEntries=1}={}) {
+    constructor({makeWorker,makeCompatibilityWorker=null,onStatus=()=>{},clock=()=>performance.now(),timeout=180000,cancelGrace=2500,cacheEntries=1,realtime=false}={}) {
       Object.assign(this,{makeWorker,makeCompatibilityWorker,onStatus,clock,timeout,cancelGrace});
-      this.compatibilitySpent=false;
+      this.compatibilitySpent=false;this.realtime=realtime;this.fastHistory=null;
       this.cacheEntries=Math.max(1,Math.min(4,Math.floor(cacheEntries)||1));this.replies=new Map();
       this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;this.loading=null;this.modelsReady=false;
     }
@@ -133,7 +133,7 @@
     break(error) {
       const job=this.pending;this.pending=null;
       if(job){clearTimeout(job.timer);job.reject(error);}
-      const worker=this.worker;this.worker=null;this.modelsReady=false;this.readyDigest=null;this.replay=null;this.replies.clear();
+      const worker=this.worker;this.worker=null;this.modelsReady=false;this.readyDigest=null;this.replay=null;this.replies.clear();this.fastHistory=null;
       try{worker?.terminate();}catch{}
     }
     arm(job) {
@@ -219,12 +219,16 @@
           await this.prepare();
           const audio=new Float32Array(reference.pcm);
           await this.command("encode_voice",{audio},"voice_encoded",undefined,[audio.buffer]);
-          this.replay=null;this.replies.clear();this.readyDigest=reference.digest;
+          this.replay=null;this.replies.clear();this.fastHistory=null;this.readyDigest=reference.digest;
         } catch(e) {this.break(e);throw e;}
       })();
       this.warming={digest:reference.digest,promise};
       promise.finally(()=>{if(this.warming?.promise===promise)this.warming=null;}).catch(()=>{});
       return promise;
+    }
+    hasFastHistory() {
+      const h=this.fastHistory;
+      return !!(this.realtime&&h&&h.digest===this.readyDigest&&this.clock()-h.at<30000);
     }
     generate(text,onChunk) {
       if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
@@ -248,11 +252,15 @@
       if(this.cacheEntries===1)this.replies.clear();
       const chunks=[];
       let samples=0;
-      return this.command("generate",{text,voice:"custom",lowLatency:true},"stream_ended",pcm=>{
+      return this.command("generate",{text,voice:"custom",lowLatency:true,...(this.hasFastHistory()?{fastStart:true}:{})},"stream_ended",pcm=>{
         samples+=pcm.length;
         if(samples<=RATE*8)chunks.push(pcm.slice());
         onChunk(pcm);
       }).then(result=>{
+        // Adopt a smaller startup batch only after actual sustained generation
+        // on this exact voice and worker. Interrupts and slow runs revoke it.
+        this.fastHistory=result.ok&&result.audioSeconds>=.8&&result.generatedMs<=550*result.audioSeconds?
+          {digest:this.readyDigest,at:this.clock()}:null;
         if(result.ok&&samples<=RATE*8){
           this.replay={text,digest:this.readyDigest,chunks,seconds:result.audioSeconds,at:this.clock()};
           this.replies.set(text,this.replay);
@@ -265,7 +273,7 @@
     cancel() {
       const job=this.pending;
       if(job?.type!=="generate" || job.cancelled)return;
-      job.cancelled=true;
+      job.cancelled=true;this.fastHistory=null;
       clearTimeout(job.timer);
       job.timer=setTimeout(()=>this.break(err("Local speech cancellation timed out.")),this.cancelGrace);
       try{this.worker.postMessage({type:"stop",data:{}});}catch(e){this.break(e);}
@@ -324,9 +332,9 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false}={}) {
       this.completeReply=completeReply;
-      this.stable=stable;this.adaptiveStart=adaptiveStart;
+      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;
       this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
@@ -375,7 +383,7 @@
         const duration=1000*this.heldSamples/RATE;
         // A shorter reserve is allowed only after two empirically fast chunks.
         // Slow or irregular generation retains the ordinary reserve/full phrase.
-        const quick=this.adaptiveStart&&this.held.length>=2&&duration>=320&&elapsed<=.5*duration&&
+        const quick=this.adaptiveStart&&this.held.length>=2&&duration>=320&&(elapsed<=.5*duration||this.fastHistory)&&
           this.previousChunkAt!==null&&now-this.previousChunkAt<=.4*(1000*pcm.length/RATE);
         if(!this.waitForPhrase&&this.held.length>=2&&(duration>=400||quick)){
           const caughtUp=this.probe&&this.held.length>=3&&
