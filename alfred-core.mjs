@@ -96,14 +96,18 @@ export function relevantFacts(facts,message) {
     .sort((a,b)=>b.score-a.score||b.i-a.i).slice(0,10).map(x=>x.fact);
 }
 
+// Cache only immutable formatting rules, never live context, memory or owner data.
+let hstDateFormat,hstTimeFormat;
+const dateFormat=()=>hstDateFormat??=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",weekday:"long",year:"numeric",month:"long",day:"numeric"});
+const timeFormat=()=>hstTimeFormat??=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",hour:"numeric",minute:"2-digit",hour12:true,timeZoneName:"short"});
+
 export function currentContext({now=Date.now(),organizer,desktop,weather,engineering,state}={}) {
   const date=new Date(now);
-  const format=opts=>new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",...opts}).format(date);
   const snapshot=Array.isArray(organizer)?liveSnapshot(organizer,engineering,now):null;
   const heartbeat=Number.isFinite(desktop?.updated)&&desktop.updated>0&&desktop.updated<=now;
   const connected=heartbeat&&now-desktop.updated<120000;
-  return {date:format({weekday:"long",year:"numeric",month:"long",day:"numeric"}),
-    time:format({hour:"numeric",minute:"2-digit",hour12:true,timeZoneName:"short"}),
+  return {date:dateFormat().format(date),
+    time:timeFormat().format(date),
     locationSetting:"Honolulu, Hawaii",timezone:"Pacific/Honolulu",
     organizer:snapshot?{next:snapshot.upcoming,dueTasks:snapshot.dueTasks,diagnostic:snapshot.diagnostic}:null,
     desktop:{connected,lastSync:heartbeat?new Date(desktop.updated).toISOString():null,

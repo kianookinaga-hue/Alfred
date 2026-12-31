@@ -939,8 +939,8 @@ const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platfor
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
  realtime:typeof nativeMode!=="undefined"&&nativeMode,
  cacheEntries:typeof nativeMode!=="undefined"&&nativeMode?4:1,
- makeWorker:()=>new Worker("./inference-worker.js?v=57"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=57"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=58"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=58"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.
@@ -1118,33 +1118,15 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
 
   }
 
+  // Reuse immutable formatters rather than initializing ICU on every turn.
+  let localTimeFormat,localDateFormat;
   function getTime() {
-
-    return new Date().toLocaleTimeString(
-      "en-US",
-      {
-        timeZone: "Pacific/Honolulu",
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true
-      }
-    ) + " HST";
-
+    localTimeFormat??=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",hour:"numeric",minute:"2-digit",hour12:true});
+    return localTimeFormat.format(new Date())+" HST";
   }
-
   function getDate() {
-
-    return new Date().toLocaleDateString(
-      "en-US",
-      {
-        timeZone: "Pacific/Honolulu",
-        weekday: "long",
-        year: "numeric",
-        month: "long",
-        day: "numeric"
-      }
-    );
-
+    localDateFormat??=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",weekday:"long",year:"numeric",month:"long",day:"numeric"});
+    return localDateFormat.format(new Date());
   }
 
   function greeting() {
@@ -1196,13 +1178,22 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
   }
 
 
-  // Pure local clock inference is safe on a draft; actions remain final-only.
+  // Pure local clock and exact integer arithmetic are safe on a draft; actions remain final-only.
   function previewReadOnly(text) {
     const clockQuery=text.toLowerCase().trim().replace(/^(?:hey )?alfred[, ]+/,"").replace(/[.!?]+$/,"");
     if(/^(?:what time is it|what['’]s the time|tell me the time)(?: in hawaii)?$/.test(clockQuery))
       return "It’s "+getTime().replace(/ HST$/,"")+" in Hawaii, sir.";
     if(/^(?:what day is it|what['’]s (?:the date|today['’]s date)|what is today['’]s date)$/.test(clockQuery))
       return "It’s "+getDate()+" in Hawaii, sir.";
+    // Exact standalone integer operations only. No eval, no units, no
+    // compound commands, no guessed fractional results or contextual maths.
+    const math=clockQuery.match(/^(?:what is |what['’]s |calculate )(-?\d{1,7}) (plus|minus|times|multiplied by|divided by) (-?\d{1,7})$/);
+    if(math){
+      const a=Number(math[1]),b=Number(math[3]),op=math[2];
+      if(op==="divided by"&&b===0)return "Division by zero is undefined, sir.";
+      const result=op==="plus"?a+b:op==="minus"?a-b:op==="divided by"?a/b:a*b;
+      if(Number.isSafeInteger(result))return "That’s "+result+", sir.";
+    }
     return null;
   }
   function localCommand(text) {

@@ -68,6 +68,9 @@ let customVoiceEmbedding = null;
 let currentVoiceName = null;
 
 let voiceConditioningCache = new Map();
+// Text conditioning is independent of the voice. Keep one short-lived exact
+// embedding in this local worker only; never persist transcript or tensors.
+let textEmbeddingCache = null;
 
 let stTensors = [];
 
@@ -932,6 +935,7 @@ async function releaseModels() {
     mimiDecoderSession = null;
 
     voiceConditioningCache.clear();
+    textEmbeddingCache = null;
 }
 
 async function loadModel(language, name, number) {
@@ -1495,6 +1499,23 @@ function customVoiceNoise() {
     };
 }
 
+async function conditionSpeechText(text, cache) {
+    const session = textConditionerSession;
+    const now = performance.now();
+    const prior = textEmbeddingCache;
+    if (cache && prior && prior.session === session && prior.text === text && now-prior.at < 60000)
+        return prior.tensor;
+    const ids = tokenizerProcessor.encodeIds(text);
+    const input = createTensor("int64", BigInt64Array.from(ids,id=>BigInt(id)), [1,ids.length]);
+    const result = await session.run({token_ids:input});
+    let tensor = result[session.outputNames[0]];
+    if (tensor.dims.length === 2)
+        tensor = createTensor("float32",new Float32Array(tensor.data),[1,tensor.dims[0],tensor.dims[1]]);
+    if (cache && isGenerating && session === textConditionerSession && tensor.data?.byteLength <= 524288)
+        textEmbeddingCache = {session,text,tensor,at:performance.now()};
+    return tensor;
+}
+
 async function runGenerationPipeline(
     voiceName,
     chunks,
@@ -1530,8 +1551,9 @@ async function runGenerationPipeline(
     let totalDecodeTime = 0;
 
     const generationStart = performance.now();
+    let nextEmbedding = null;
 
-    for (
+    try { for (
         let chunkIndex = 0;
         chunkIndex < chunks.length;
         chunkIndex++
@@ -1545,39 +1567,17 @@ async function runGenerationPipeline(
             bundleMetadata.mimi_state_manifest
         );
 
-        const ids = tokenizerProcessor.encodeIds(
-            chunks[chunkIndex]
-        );
-
-        const textInput = createTensor(
-            "int64",
-            BigInt64Array.from(
-                ids,
-                id => BigInt(id)
-            ),
-            [1, ids.length]
-        );
-
-        const textResult =
-            await textConditionerSession.run({
-                token_ids: textInput
-            });
-
-        let textEmb =
-            textResult[
-                textConditionerSession.outputNames[0]
-            ];
-
-        if (textEmb.dims.length === 2) {
-            textEmb = createTensor(
-                "float32",
-                new Float32Array(textEmb.data),
-                [
-                    1,
-                    textEmb.dims[0],
-                    textEmb.dims[1]
-                ]
-            );
+        const textEmb = nextEmbedding
+            ? await nextEmbedding
+            : await conditionSpeechText(chunks[chunkIndex], lowLatency && voiceName === "custom");
+        nextEmbedding = null;
+        if (!isGenerating) break;
+        // Only a proven fast model may overlap the next exact text embedding
+        // with independent autoregressive/decoder work. No audio is released
+        // for the next chunk; generation order and original voice are unchanged.
+        if (ultraStart && chunkIndex + 1 < chunks.length) {
+            nextEmbedding = conditionSpeechText(chunks[chunkIndex+1], lowLatency && voiceName === "custom");
+            nextEmbedding.catch(()=>{});
         }
 
         const conditioned =
@@ -1840,6 +1840,12 @@ async function runGenerationPipeline(
                 [silence.buffer]
             );
         }
+    }
+
+    } finally {
+        // Never acknowledge stop or start another job with a conditioner in flight.
+        if (nextEmbedding) await nextEmbedding.catch(()=>{});
+        if (!isGenerating) textEmbeddingCache = null;
     }
 
     if (!isGenerating) return;
