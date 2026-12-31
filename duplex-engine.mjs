@@ -2,7 +2,7 @@
 // reaches recognition or interruption. Partial text is UI-only.
 export function createDuplexEngine({
  recognize,verify,route=text=>text,respond,interrupt=()=>{},onPartial=()=>{},
- onError=()=>{},onOverflow=()=>{},maxPending=3,parallelLocalRecognition=false
+ onError=()=>{},onOverflow=()=>{},onRejected=()=>{},maxPending=3,parallelLocalRecognition=false
 }){
  let epoch=0,active=false,queue=[],draining=false,reply=null;
  const current=generation=>active&&generation===epoch;
@@ -12,8 +12,8 @@ export function createDuplexEngine({
   for(const job of queue.splice(0))job.resolve(false);
  }
  function publish(text,metadata,generation){
-  if(!current(generation)||typeof text!=="string"||!text.trim())return false;
-  if(/^\[\s*(?:BLANK_AUDIO|SILENCE|NO_SPEECH)\s*\]?$/i.test(text.trim()))return false;
+  if(!current(generation))return false;
+  if(typeof text!=="string"||!text.trim()||/^\[\s*(?:BLANK_AUDIO|SILENCE|NO_SPEECH)\s*\]?$/i.test(text.trim())){onRejected("empty");return false;}
   const accepted=route(text.trim(),metadata);
   if(typeof accepted!=="string"||!accepted.trim()||!current(generation))return false;
   reply?.abort();interrupt();
@@ -41,7 +41,7 @@ export function createDuplexEngine({
        const text=local?result.text:await recognize(job.audio,proof);
        if(job.rejectTranscript?.(text))continue;
        accepted=publish(text,{ownerVerified:proof?.matched===true,speechEndedAt:Number.isFinite(job.audio?.speechEndedAt)?job.audio.speechEndedAt:null},job.generation);
-      }
+      }else if(current(job.generation))onRejected("speaker");
      }
     }catch(error){if(current(job.generation))onError(error);}
     finally{job.resolve(accepted);}
