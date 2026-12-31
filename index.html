@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
-<link rel="preload" as="script" href="voice-capture.js?v=18">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
+<link rel="preload" as="script" href="voice-capture.js?v=19">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-turn-latency7">
 <link rel="modulepreload" href="./auditory-recognizer.mjs">
 <link rel="modulepreload" href="./whisper-local.js">
-<link rel="modulepreload" href="./duplex-engine.mjs?v=stable4">
+<link rel="modulepreload" href="./duplex-engine.mjs?v=stable5">
 <link rel="modulepreload" href="./voice-initiative.mjs?v=6">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -596,6 +596,7 @@ style="display:none">
     <small>Reminders stay active. Reopen Alfred after changing your voice settings.</small>
   <div id="mic-level" hidden style="text-align:center;font-size:12px;color:var(--muted)"></div>
     <div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
+    <div id="voice-turn-timing" aria-live="polite" style="font-size:11px;color:#828b94">Voice target: 1,000 ms from speech end to first scheduled audio.</div>
     <label for="hearing-quality">On-device transcription</label>
     <select id="hearing-quality"><option value="moonshine" selected>Quick · Moonshine Tiny English</option><option value="parakeet">Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
     <small>Parakeet runs on this device. Use Wi-Fi for the first load. It needs substantial memory and can be slower. Switch back to Quick if it fails.</small>
@@ -680,12 +681,12 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=6"></script>
+<script src="speech-queue.js?v=7"></script>
 <script src="signature.js?v=5"></script>
 
-<script src="pocket-voice-core.js?v=05d5-release6"></script>
+<script src="pocket-voice-core.js?v=05d5-turn-latency7"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=18"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=19"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -936,7 +937,7 @@ function warmOriginalVoice(){
  promise.finally(()=>{if(originalWarm===promise)originalWarm=null;}).catch(()=>{});
  return promise;
 }
-function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
+function speakOriginal(text,epoch,preview=null,onMetrics=()=>{},turnMetrics=null){
  // Serialize model access, but let the next sentence render during playback.
  const item={text,epoch};
  let release;
@@ -960,6 +961,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        stable:true,lead:0.015,
+       onSchedule:info=>{if(epoch===cloneEpoch&&turnMetrics){turnMetrics.schedule(info);showVoiceTurnMetrics(turnMetrics);}},
        onFirst:at=>{playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      item.player=player;
@@ -1006,11 +1008,11 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
  task.finally(()=>{const i=pocketUtterances.indexOf(item);if(i>=0)pocketUtterances.splice(i,1);}).catch(()=>{});
  return task;
 }
-function speak(t,previousText=""){
+function speak(t,previousText="",turnMetrics=null){
  latestSpeech=t; if(holding)return Promise.resolve(false);
  if(!t.trim()||localStorage.getItem('alfred-muted')==='1')return Promise.resolve(false);
  unlockCloneAudio();
- return speakOriginal(t,cloneEpoch);
+ return speakOriginal(t,cloneEpoch,null,()=>{},turnMetrics);
 }
 
 let greetingStarted=false, bootVoice=null, bootPromise=null;
@@ -1679,7 +1681,7 @@ async function startBarge({gesture=false}={}) {
     const speakerKey=getAccessKey();
     const hearingModules=Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
     hearingModules.catch(()=>{});
-    const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable4"),import("./voice-initiative.mjs?v=6")]);
+    const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable5"),import("./voice-initiative.mjs?v=6")]);
     duplexModules.catch(()=>{});
     const meter=el("mic-level");
     let lastFrame=-Infinity,lastSound=-Infinity,hearingState="Connecting";
@@ -1735,7 +1737,7 @@ async function startBarge({gesture=false}={}) {
         {recognize:frames=>live?live.recognize(frames,f=>recognizer.recognize(localAudio(f))):preview.finish(frames)}),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
-      respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
+      respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>{if(active&&id===session)notice("Recognition interrupted: "+error.message+". Listening again…");},
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
@@ -1944,11 +1946,23 @@ function observeCognitiveTurn(status){
   window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment:cognitiveState.assessment,historySize:cognitiveState.reflection.history.length,predictions:cognitiveState.predictions}}));
  }).catch(()=>{});
 }
-async function submitVoiceTurn(id, readTranscript, replySignal) {
+function showVoiceTurnMetrics(metrics){
+  const m=metrics.snapshot();
+  const ms=n=>n===null?"—":n+" ms";
+  const target=m.withinTarget===null?"":m.withinTarget?" · target met (scheduled)":" · over target";
+  const line=
+    "Last turn: hearing "+ms(m.transcriptMs)+" · first text "+ms(m.firstTextMs)+
+    " · first audio scheduled "+ms(m.scheduledMs)+target+
+    " · scheduling gaps "+m.schedulingGaps+" ("+m.gapMs+" ms).";
+  const meter=el("voice-turn-timing");if(meter.textContent!==line)meter.textContent=line;
+}
+async function submitVoiceTurn(id, readTranscript, replySignal, metadata) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
   const beganAt=performance.now();
+  const turnMetrics=AlfredPocketVoice.createTurnMetrics(metadata?.speechEndedAt);
+  showVoiceTurnMetrics(turnMetrics);
   const controller = new AbortController();
   transcriptionAbort = controller;
   const cancelReply=()=>controller.abort(replySignal.reason);
@@ -1967,6 +1981,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       notice("No clear speech detected. Listening again.");
       return;
     }
+    turnMetrics.transcript();showVoiceTurnMetrics(turnMetrics);
     latestSpeech="";
     notice(heard);
 
@@ -1978,14 +1993,15 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     const early=typeof AlfredEarlySpeech==="undefined"?null:new AlfredEarlySpeech(sentence=>{
       if(!isCurrent())return false;
       el("waveform").classList.add("speaking");
-      return speak(sentence).catch(()=>false);
+      return speak(sentence,"",turnMetrics).catch(()=>false);
     });
     const reply = await (direct || brain.respond(heard,true,controller.signal,full=>{
       // The queue waits for a complete sentence and shields abbreviations.
-      if(isCurrent()&&!full.includes("Diagnostic:"))early?.update(full);
+      if(isCurrent()&&!full.includes("Diagnostic:")){if(full.trim()){turnMetrics.text();showVoiceTurnMetrics(turnMetrics);}early?.update(full);}
     }));
     clearTimeout(timeout);
     if (!isCurrent()) return;
+    turnMetrics.text();showVoiceTurnMetrics(turnMetrics);
     if(direct)brain.recordExchange(heard,reply);
     if (reply.includes("Diagnostic:")) {
       cancelClone();
@@ -1994,7 +2010,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
     }
 
     el("waveform").classList.add("speaking");
-    const played = early?.first ? await early.finish(reply) : await speak(reply);
+    const played = early?.first ? await early.finish(reply) : await speak(reply,"",turnMetrics);
     if (played && isCurrent()){
       if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("success");
       reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt});
