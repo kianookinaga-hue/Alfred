@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=1"></script>
+<script src="native-hearing.js?v=2"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
@@ -538,6 +538,7 @@ style="display:none">
     <p id="native-status" role="status">Checking local native hearing…</p>
     <button id="native-install" type="button" hidden>Install device language</button>
     <a href="/">Use original browser hearing</a>
+    <details id="native-debug"><summary>Native hearing diagnostics</summary><pre id="native-debug-log" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;text-align:left"></pre></details>
   </div>
   <div id="hybrid-controls" hidden>
     <button type="button" id="hybrid-play">Play Alfred / warm voice</button>
@@ -972,7 +973,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        stable:true,lead:0.015,
-       onFirst:at=>{playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
+       onFirst:at=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeHearing.markAudio(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      item.player=player;
      player.notBefore=pocketUtterances.reduce((end,other)=>
@@ -1593,12 +1594,52 @@ async function speakInitiative(id,text,source){
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
 
 let nativeHearing=null,nativeCapability=null,nativePreparing=false;
+const nativeDebug={state:"IDLE",latencyMs:null,path:"checking"};
+function nativeReport(patch){
+ if(!nativeMode)return;
+ Object.assign(nativeDebug,patch);
+ el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
+ if(patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();void startNativeBargeMonitor();}
+ else if(patch.state)stopNativeBargeMonitor();
+}
+let nativeMonitor=null;
+function stopNativeBargeMonitor(){
+ const m=nativeMonitor;nativeMonitor=null;
+ if(!m)return;
+ clearInterval(m.timer);m.source?.disconnect();m.analyser?.disconnect();
+ m.stream?.getTracks().forEach(t=>t.stop());m.context?.close().catch(()=>{});
+}
+async function startNativeBargeMonitor(){
+ if(nativeMonitor||!nativeHearing?.active||!navigator.mediaDevices?.getUserMedia)return;
+ const m={};nativeMonitor=m;
+ const valid=()=>nativeMonitor===m&&nativeHearing?.state==="SPEAKING"&&active&&!document.hidden;
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}});
+  if(!valid()){stream.getTracks().forEach(t=>t.stop());return;}
+  m.stream=stream;const Audio=window.AudioContext||window.webkitAudioContext;
+  m.context=new Audio();await m.context.resume();if(!valid())return;
+  m.source=m.context.createMediaStreamSource(stream);m.analyser=m.context.createAnalyser();m.analyser.fftSize=512;
+  m.source.connect(m.analyser);const samples=new Float32Array(512),gate=AlfredNativeHearing.createBleedGate();
+  nativeReport({bargeIn:"monitoring"});
+  m.timer=setInterval(()=>{
+    if(!valid()){if(nativeMonitor===m)stopNativeBargeMonitor();return;}
+    m.analyser.getFloatTimeDomainData(samples);
+    let squares=0;for(const x of samples)squares+=x*x;
+    if(gate.sample(Math.sqrt(squares/samples.length),performance.now())){
+      // Invalidate pending output before rearming the recognizer.
+      interruptVoiceTurn();nativeHearing?.interrupt();voiceInitiative?.activity();
+      notice("Listening… please continue.");nativeReport({bargeIn:"interrupted"});
+    }
+  },25);
+ }catch{if(nativeMonitor===m){stopNativeBargeMonitor();nativeReport({bargeIn:"unavailable"});}}
+}
+
 function nativeStatus(text){el("native-status").textContent=text;}
 async function prepareNativeHearing(){
  if(nativePreparing)return;
  nativePreparing=true;nativeCapability=null;
  try{
-  const capability=await AlfredNativeHearing.probe(window);
+  const capability=await AlfredNativeHearing.probe(window,nativeReport);
   if(capability.state==="available"){
    // Native Web Speech exposes text, not the raw frames required by our
    // existing speaker identity service. Never bypass an enrolled gate.
@@ -1607,9 +1648,10 @@ async function prepareNativeHearing(){
     nativeCapability={state:"unsupported",reason:"Owner voice verification requires original browser hearing."};
    else nativeCapability=capability;
   }else nativeCapability=capability;
+  nativeReport({path:nativeCapability.state==="available"?"native-processLocally":nativeCapability.state==="downloadable"?"download-required":"local-fallback"});
   el("native-install").hidden=nativeCapability.state!=="downloadable";
   nativeStatus(nativeCapability.state==="available"?"Device-only speech available. Tap microphone to begin.":nativeCapability.state==="downloadable"?"Download English device language, then tap microphone.":nativeCapability.reason+" Tap microphone to use original local hearing.");
- }catch{nativeCapability={state:"blocked"};nativeStatus("Owner recognition status could not be verified. Try reopening Alfred.");}
+ }catch{nativeCapability={state:"blocked"};nativeReport({path:"blocked"});nativeStatus("Owner recognition status could not be verified. Try reopening Alfred.");}
  finally{nativePreparing=false;}
 }
 function activationNeeded(message){const e=Error(message);e.name="AudioActivationRequired";return e;}
@@ -1619,7 +1661,7 @@ async function startSelectedHearing({gesture=false}={}){
  if(!nativeCapability)throw activationNeeded("Wait for the native hearing check, then tap the microphone.");
  if(nativeCapability.state==="downloadable"||nativeCapability.state==="blocked")throw activationNeeded("Complete the native hearing setup first.");
  if(nativeCapability.state!=="available"){
-  nativeStatus(nativeCapability.reason+" Using original local browser hearing.");
+  nativeReport({path:"local-fallback"});nativeStatus(nativeCapability.reason+" Using original local browser hearing.");
   return startBarge({gesture});
  }
  const id=session;
@@ -1630,11 +1672,26 @@ async function startSelectedHearing({gesture=false}={}){
   isBusy:()=>processing||speaking||fastSpeechQueue.running||pocketUtterances.length>0,
   route:text=>current()?handleAlfredTranscript(id,text,false):null,
   respond:text=>submitVoiceTurn(id,async()=>text),
+  onDebug:nativeReport,
+  isEcho:text=>playbackGuard.matches(text,performance.now())||(performance.now()-(nativeDebug.lastAudioAt??-Infinity)<1500&&AlfredNativeHearing.likelyEcho(text,latestSpeech)),
   onStatus:text=>{if(current())nativeStatus(text);},
   onFault:text=>{if(current()){nativeStatus(text);voiceSession.fault();}}
  });
  const started=nativeHearing.start();
- if(started){notice("Native microphone ready. Speak to Alfred.");void prewarmVoice();}
+ if(started){
+  notice("Native microphone ready. Speak to Alfred.");void prewarmVoice();
+  const social=el("social-voice").checked;
+  if(social){
+   const initiative=AlfredVoice.createVoiceInitiative({
+    social:true,ready:()=>current()&&nativeHearing?.canInitiate()&&el("social-voice").checked&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&localStorage.getItem("alfred-muted")!=="1",
+    speak:(text,source)=>nativeHearing?.runExclusive(()=>speakInitiative(id,text,source)),
+    greet:()=>brain.greeting(),readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
+    decideFollowup:async()=>null,
+    loadSeen:()=>JSON.parse(localStorage.getItem(INITIATIVE_SEEN)||"[]"),
+    saveSeen:items=>localStorage.setItem(INITIATIVE_SEEN,JSON.stringify(items))
+   });voiceInitiative=initiative;initiative.start();
+  }
+ }
  return started;
 }
 async function startBarge({gesture=false}={}) {
@@ -1843,7 +1900,7 @@ async function startBarge({gesture=false}={}) {
 
 let captureSpeakerAbort;
 function stopBarge() {
-  nativeHearing?.stop();nativeHearing=null;
+  if(nativeHearing){voiceInitiative?.stop();voiceInitiative=null;}nativeHearing?.stop();nativeHearing=null;stopNativeBargeMonitor();
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;
 
   if (captureNode) {
@@ -1954,7 +2011,8 @@ function observeCognitiveTurn(status){
   window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment:cognitiveState.assessment,historySize:cognitiveState.reflection.history.length,predictions:cognitiveState.predictions}}));
  }).catch(()=>{});
 }
-async function submitVoiceTurn(id, readTranscript, replySignal) {
+// Single injectable conversation transport, keeping authenticated brain routing as default.
+async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversationEndpoint={complete:(heard,signal,onUpdate)=>brain.respond(heard,true,signal,onUpdate)}) {
   if (!active || processing || id !== session) return;
   processing = true;
   const currentTurn = ++turn;
@@ -1990,7 +2048,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal) {
       el("waveform").classList.add("speaking");
       return speak(sentence).catch(()=>false);
     });
-    const reply = await (direct || brain.respond(heard,true,controller.signal,full=>{
+    const reply = await (direct || alfredConversationEndpoint.complete(heard,controller.signal,full=>{
       // The queue waits for a complete sentence and shields abbreviations.
       if(isCurrent()&&!full.includes("Diagnostic:"))early?.update(full);
     }));

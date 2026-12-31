@@ -119,3 +119,13 @@ test('stream starts after a slow first chunk when subsequent chunks are fast eno
  assert.equal(player.underruns,0)
  player.cancel()
 })
+
+test('a subsequent sentence arriving just before the scheduled boundary does not insert lead-time silence',()=>{
+ const {env,nodes}=setup(),c=env.cloneContext;
+ const first=new globalThis.AlfredPocketVoice.StreamPlayer(c,{lead:.015});
+ first.push(new Float32Array(24000));c.currentTime=first.next-.005;
+ const second=new globalThis.AlfredPocketVoice.StreamPlayer(c,{lead:.015});
+ second.notBefore=first.next;second.push(new Float32Array(24000));
+ assert.equal(nodes[1].at,first.next);
+ first.cancel();second.cancel();
+});

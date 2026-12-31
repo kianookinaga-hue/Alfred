@@ -3,29 +3,39 @@
 (function(root){
 "use strict";
 const LANG="en-US", OPTIONS={langs:[LANG],processLocally:true};
-async function probe(scope=root){
+const INTERIM_SOFT_COMMIT_MS=750;
+async function probe(scope=root,report=()=>{}){
+ report({speechRecognition:typeof scope.SpeechRecognition==="function",webkitSpeechRecognition:typeof scope.webkitSpeechRecognition==="function",availableResult:null,processLocally:"pending"});
  const SR=scope.SpeechRecognition||scope.webkitSpeechRecognition;
- if(typeof SR!=="function")return {state:"unsupported",reason:"Native speech recognition is not exposed in this browser."};
+ if(typeof SR!=="function"){report({processLocally:"fallback"});return {state:"unsupported",reason:"Native speech recognition is not exposed in this browser."};}
  try{
   const r=new SR();
-  if(!("processLocally" in r)||typeof SR.available!=="function")return {state:"unsupported",reason:"This browser cannot guarantee local native speech recognition."};
+  if(!("processLocally" in r)||typeof SR.available!=="function"){report({processLocally:"fallback"});return {state:"unsupported",reason:"This browser cannot guarantee local native speech recognition."};}
   r.processLocally=true;
-  if(r.processLocally!==true)return {state:"unsupported",reason:"Local-only recognition could not be enabled."};
-  const state=await SR.available(OPTIONS);
+  if(r.processLocally!==true){report({processLocally:"fallback"});return {state:"unsupported",reason:"Local-only recognition could not be enabled."};}
+  report({processLocally:"succeeded"});
+  const state=await SR.available(OPTIONS);report({availableResult:state});
   if(state==="available")return {state,SR};
   if(state==="downloadable"&&typeof SR.install==="function")return {state,SR};
   return {state:"unsupported",reason:"Native local English recognition is not ready ("+String(state)+")."};
- }catch{return {state:"unsupported",reason:"Native local recognition capability check failed."};}
+ }catch(e){report({processLocally:"error",capabilityError:String(e?.name||"Error")});return {state:"unsupported",reason:"Native local recognition capability check failed."};}
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
- let live=false,current=null,timer=null,watchdog=null,empty=0,epoch=0;
+function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+ let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,state="IDLE",speechActive=false;
+ const emit=(patch={})=>onDebug({state,hasInterim:!!interim,...patch});
+ const setState=value=>{state=value;emit();};
+ const clearInterim=()=>{if(soft!==null)cancel(soft);soft=null;interim="";changedAt=null;speechEnd=null;speechActive=false;};
+ function markAudio(at=now()){if(!live||(state!=="PROCESSING"&&state!=="SPEAKING"))return;const patch=committedAt===null?{}:{latencyMs:Math.max(0,Math.round(at-committedAt))};committedAt=null;state="SPEAKING";emit(patch);}
+ function canInitiate(){return live&&visible()&&state==="LISTENING"&&!interim&&!speechActive&&!isBusy();}
+ async function runExclusive(play){if(!canInitiate())return false;const token=epoch;retire();setState("PROCESSING");try{return await play();}finally{if(live&&epoch===token){setState("IDLE");later();}}}
+ function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;retire();setState("IDLE");later(0);return true;}
  const clear=()=>{if(timer!==null)cancel(timer);timer=null;if(watchdog!==null)cancel(watchdog);watchdog=null;};
- function retire(){const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
- function stop(){live=false;epoch++;clear();retire();}
+ function retire(){clearInterim();const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
+ function stop(){live=false;epoch++;clear();retire();committedAt=null;setState("IDLE");}
  function fault(reason){stop();onFault(reason);}
  function later(ms=240){
-  if(!live)return;
+  if(!live)return;setState("IDLE");
   if(timer!==null)cancel(timer);
   timer=delay(()=>{timer=null;if(!live)return;if(!visible()){stop();return;}if(isBusy()){later(250);return;}open();},ms);
  }
@@ -40,26 +50,52 @@ function create({SR,route,respond,isBusy=()=>false,visible=()=>true,onStatus=()=
    current=r;const token=epoch;
    const valid=()=>live&&current===r&&epoch===token;
    watchdog=delay(()=>{if(valid())fault("Native hearing did not start. Use the local browser fallback.");},5000);
-   r.onstart=()=>{if(!valid())return;if(watchdog!==null)cancel(watchdog);watchdog=delay(()=>{if(valid()){retire();if(++empty>=3)fault("Native hearing stalled. Tap the mic to retry or use local browser hearing.");else later(350);}},45000);onStatus("Native hearing · listening");};
-   r.onspeechstart=()=>{if(valid()&&!isBusy())onStatus("Native hearing · speech detected");};
-   r.onresult=event=>{
-    if(!valid()||isBusy())return;
-    let text="";
-    for(let i=event.resultIndex||0;i<event.results.length;i++)if(event.results[i].isFinal)text+=(text?" ":"")+String(event.results[i][0]?.transcript||"").trim();
-    if(!text.trim())return;
+   r.onstart=()=>{if(!valid())return;if(watchdog!==null)cancel(watchdog);watchdog=delay(()=>{if(valid()){retire();if(++empty>=3)fault("Native hearing stalled. Tap the mic to retry or use local browser hearing.");else later(350);}},45000);setState("LISTENING");onStatus("Native hearing · listening");};
+   r.onspeechstart=()=>{if(valid()&&!isBusy()){speechEnd=null;speechActive=true;onStatus("Native hearing · speech detected");}};
+   r.onspeechend=()=>{if(valid()){speechEnd=now();speechActive=false;}};
+   function commit(text,reason){
+    if(!valid()||isBusy()||!text.trim())return;
+    if(isEcho(text)){retire();setState("IDLE");later();return;}
+    const endpoint=speechEnd??changedAt??now();
     empty=0;retire();
     let accepted;try{accepted=route(text.trim());}catch{fault("Native transcript routing failed.");return;}
-    if(typeof accepted!=="string"||!accepted.trim()){later();return;}
+    if(typeof accepted!=="string"||!accepted.trim()){setState("IDLE");later();return;}
+    committedAt=endpoint;state="PROCESSING";emit({commitReason:reason,latencyMs:null});
     onStatus("Native hearing · responding");
-    // Recognition is stopped during response and playback to prevent self-echo.
-    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token)later();});
+    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token){committedAt=null;setState("IDLE");later();}});
+   }
+   r.onresult=event=>{
+    if(!valid()||isBusy())return;
+    let text="",final=true;
+    for(let i=0;i<event.results.length;i++){const result=event.results[i];const part=String(result[0]?.transcript||"").trim();if(part)text+=(text?" ":"")+part;if(!result.isFinal)final=false;}
+    if(!text||isEcho(text)){clearInterim();emit();return;}
+    if(text!==interim){if(soft!==null)cancel(soft);soft=null;interim=text;changedAt=now();emit();}
+    if(final){commit(text,"final");return;}
+    if(soft===null)soft=delay(()=>{soft=null;if(valid())commit(interim,"interim");},INTERIM_SOFT_COMMIT_MS);
    };
    r.onerror=e=>{if(!valid())return;if(e.error==="no-speech"){retire();if(++empty>=3){fault("Native hearing stopped after repeated silence. Tap the mic to retry.");return;}later(400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
-   r.onend=()=>{if(!valid())return;retire();if(++empty>=3){fault("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.");return;}later(350);};
+   r.onend=()=>{if(!valid())return;if(interim&&!isBusy()){commit(interim,"end");return;}retire();if(++empty>=3){fault("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.");return;}later(350);};
    r.start();return true;
-  }catch(e){fault(e?.message||"Native hearing could not start.");return false;}
+  }catch(e){emit({processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
  }
- return {start(){stop();live=true;empty=0;return open();},stop,get active(){return live;}};
+ return {start(){stop();live=true;empty=0;return open();},stop,markAudio,canInitiate,runExclusive,interrupt,get state(){return state;},get active(){return live;}};
 }
-root.AlfredNativeHearing={probe,install,create};
+function likelyEcho(text,spoken){
+ const tokens=s=>String(s||"").toLowerCase().match(/[a-z0-9']+/g)||[];
+ const heard=tokens(text),tail=tokens(spoken).slice(-5);
+ if(heard.length<3||tail.length<3)return false;
+ const overlap=heard.filter(word=>tail.includes(word)).length;
+ return overlap/heard.length>=0.8&&overlap/tail.length>=0.6;
+}
+// Pure sustained RMS detector; calibrate against initial playback bleed.
+function createBleedGate({calibrationMs=250,sustainedMs=150,minRms=0.08}={}){
+ let start=null,peak=0,above=null,fired=false;
+ return {sample(rms,at){if(fired||!Number.isFinite(rms))return false;if(start===null)start=at;
+  if(at-start<calibrationMs){peak=Math.max(peak,rms);return false;}
+  if(rms<Math.max(minRms,peak*2.5)){above=null;return false;}
+  if(above===null)above=at;
+  if(at-above<sustainedMs)return false;fired=true;return true;
+ }};
+}
+root.AlfredNativeHearing={probe,install,create,likelyEcho,createBleedGate,INTERIM_SOFT_COMMIT_MS};
 })(typeof window!=="undefined"?window:globalThis);
