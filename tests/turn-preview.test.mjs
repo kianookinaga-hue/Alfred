@@ -51,14 +51,14 @@ async function pauseFrames(text,resume=false){
  }
 }
 test('only complete local exchanges finish on the shorter pause',async()=>{
- for(const text of ['Are you there?','Can you hear me?','Thank you.'])assert.equal(await pauseFrames(text),12)
+ for(const text of ['Are you there?','Can you hear me?','Thank you.'])assert.equal(await pauseFrames(text),10) // 320 ms; only completed non-actionable exchanges
  for(const text of ['Hello,','Remind me to','Thanks for the help','Call David','Hello, can you','Not now',''])assert.equal(await pauseFrames(text),21)
  assert.equal(await pauseFrames('Are you there?',true),30)
 })
 test('Hawaii clock questions are local without intercepting other requests',()=>{
  const html=readFileSync('index.html','utf8')
  const fn=new Function('getTime','getDate',html.slice(html.indexOf('  function localCommand(text)'),html.indexOf('    if (command === "clear conversation")'))+'return null;}return localCommand')(()=> '7:15 AM HST',()=> 'Wednesday')
- assert.equal(fn('Alfred, what time is it?'),'It’s 7:15 AM in Hawaii, sir.')
- assert.equal(fn("What's today's date?"),'It’s Wednesday in Hawaii, sir.')
+ assert.equal(fn('Alfred, what time is it?'),'It’s 7:15 AM in Hawaii.')
+ assert.equal(fn("What's today's date?"),'It’s Wednesday in Hawaii.')
  for(const line of ['What time is it in London?','What day is it tomorrow?','What time is it and call David','What is on my calendar?'])assert.equal(fn(line),null)
 })
