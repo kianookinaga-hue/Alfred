@@ -125,3 +125,18 @@ test("a rejected echo does not release proactive lock during active speech",()=>
  let clock=0;const engine=create({SR,route:t=>t,respond:()=>{},now:()=>clock,isEcho:()=>true});
  engine.start();const r=SR.instances.at(-1);r.onspeechstart();result(r,"echo",false);clock=2000;assert.equal(engine.canInitiate(),false);r.onspeechend();clock=3199;assert.equal(engine.canInitiate(),false);clock=3200;assert.equal(engine.canInitiate(),true);engine.stop();
 });
+
+test("native fallback diagnostics report the actual decoder and recognition outcome without native mic monitoring",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const source=html.slice(html.indexOf("const nativeDebug="),html.indexOf("let nativeMonitor=null"));
+ let text="",started=0;
+ const fake={set textContent(value){text=value}};
+ const {report,debug}=new Function("el","startNativeBargeMonitor","stopNativeBargeMonitor","performance","nativeMode",source+";return {report:nativeReport,debug:nativeDebug}")(()=>fake,()=>started++,()=>{},performance,true);
+ report({path:"local-fallback",state:"LISTENING",requestedModel:"moonshine",localModel:"tiny",localModelState:"ready"});
+ report({state:"PROCESSING",lastRecognitionMs:612,lastRecognitionAccepted:true});
+ report({state:"SPEAKING"});
+ assert.equal(started,0);assert.equal(debug.localModel,"tiny");assert.equal(JSON.parse(text).lastRecognitionMs,612);
+ assert.match(html,/nativeReport\(\{localModel:quality,localModelState:state\}\)/);
+ assert.match(html,/nativeReport\(\{lastRecognitionMs:ms,lastRecognitionAccepted:accepted,state:fallbackState\(\)\}\)/);
+ assert.match(html,/debugFallback=nativeMode&&nativeDebug.path==="local-fallback"/);
+});

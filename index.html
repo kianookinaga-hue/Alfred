@@ -1597,9 +1597,10 @@ let nativeHearing=null,nativeCapability=null,nativePreparing=false;
 const nativeDebug={state:"IDLE",latencyMs:null,path:"checking"};
 function nativeReport(patch){
  if(!nativeMode)return;
+ const changed=Object.entries(patch).some(([key,value])=>nativeDebug[key]!==value);
  Object.assign(nativeDebug,patch);
- el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
- if(patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();void startNativeBargeMonitor();}
+ if(changed)el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
+ if(nativeDebug.path!=="local-fallback"&&patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();void startNativeBargeMonitor();}
  else if(patch.state)stopNativeBargeMonitor();
 }
 let nativeMonitor=null;
@@ -1661,7 +1662,7 @@ async function startSelectedHearing({gesture=false}={}){
  if(!nativeCapability)throw activationNeeded("Wait for the native hearing check, then tap the microphone.");
  if(nativeCapability.state==="downloadable"||nativeCapability.state==="blocked")throw activationNeeded("Complete the native hearing setup first.");
  if(nativeCapability.state!=="available"){
-  nativeReport({path:"local-fallback"});nativeStatus(nativeCapability.reason+" Using original local browser hearing.");
+  nativeReport({path:"local-fallback",state:"IDLE",latencyMs:null,localModel:null,localModelState:"connecting",lastRecognitionMs:null,lastRecognitionAccepted:null,localSignal:null});nativeStatus(nativeCapability.reason+" Using original local browser hearing.");
   return startBarge({gesture});
  }
  const id=session;
@@ -1742,6 +1743,9 @@ async function startBarge({gesture=false}={}) {
     const {createLocalRecognizer,createDuplexEngine,createVoiceInitiative,to16k}=AlfredVoice;
     const meter=el("mic-level");
     let lastFrame=-Infinity,lastSound=-Infinity,hearingState="Connecting";
+    const debugFallback=nativeMode&&nativeDebug.path==="local-fallback";
+    let fallbackState=()=>"IDLE";
+    if(debugFallback)nativeReport({requestedModel:el("hearing-quality").value});
     function showInput(){
       if(!active||id!==session||speakerAbort.signal.aborted)return;
       const now=performance.now();
@@ -1749,15 +1753,18 @@ async function startBarge({gesture=false}={}) {
       const label=signal+" · "+hearingState+(meter.dataset?.lastRecognitionMs?" · last recognition "+meter.dataset.lastRecognitionMs+" ms":"");
       if(meter.textContent!==label)meter.textContent=label;
       meter.hidden=false;
+      if(debugFallback)nativeReport({localSignal:signal,state:fallbackState()});
     }
-    const meterTimer=setInterval(()=>{if(!el("voice-settings").hidden)showInput()},250);
+    const meterTimer=setInterval(()=>{if(debugFallback||!el("voice-settings").hidden)showInput()},250);
     speakerAbort.signal.addEventListener("abort",()=>{
       clearInterval(meterTimer);
-      if(captureSpeakerAbort===speakerAbort)meter.hidden=true;
+      if(captureSpeakerAbort===speakerAbort){meter.hidden=true;if(debugFallback)nativeReport({state:"IDLE",localSignal:"Stopped",localModelState:"stopped"});}
     },{once:true});
     function hearingStatus(state,quality){
+      if(!active||id!==session||speakerAbort.signal.aborted)return;
       const name=quality==="parakeet"?"Parakeet":quality==="moonshine"?"Quick":"Whisper";
       hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:state==="recovering"?"Recovering "+name:"Recognition unavailable";
+      if(debugFallback)nativeReport({localModel:quality,localModelState:state});
       showInput();
     }
     const recognizerReady=Promise.resolve().then(()=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=createLocalRecognizer({onStatus:hearingStatus,quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
@@ -1801,6 +1808,7 @@ async function startBarge({gesture=false}={}) {
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
+    fallbackState=()=>!micGraphReady?"IDLE":speaking?"SPEAKING":processing||duplex.recognitionPending?"PROCESSING":"LISTENING";
     const social=el("social-voice").checked;
     const initiative=createVoiceInitiative({
       social,
@@ -1854,6 +1862,7 @@ async function startBarge({gesture=false}={}) {
         void duplex.submit(utterance,rejectCapturedSpeech(utterance,echo)).then(accepted=>{
           if(!active||id!==session)return;
           const ms=Math.round(performance.now()-ended);meter.dataset.lastRecognitionMs=String(ms);
+          if(debugFallback)nativeReport({lastRecognitionMs:ms,lastRecognitionAccepted:accepted,state:fallbackState()});
           if(!accepted&&!processing&&!speaking&&!detector.speaking){if(el("notice").textContent==="Transcribing…")notice("Listening…");}
         });
       }
@@ -1889,7 +1898,7 @@ async function startBarge({gesture=false}={}) {
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
     notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
-    micGraphReady=true;lastInputAt=performance.now();conversationAttention.opened();
+    micGraphReady=true;lastInputAt=performance.now();conversationAttention.opened();if(debugFallback)showInput();
     hearingReady.then(()=>{if(active&&id===session){startInitiative();if(pocketIOS)void prewarmVoice();}}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
     return true;
   } catch (error) {

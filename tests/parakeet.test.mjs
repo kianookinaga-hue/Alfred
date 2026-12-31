@@ -66,7 +66,7 @@ test('audio activity is distinct from recognition readiness and clears on mute',
  let now=1000,tick
  const meter={},controller=new AbortController()
  const {hear,feed}=new Function('el','performance','speakerAbort','setInterval','clearInterval',
-  'const active=true,id=1,session=1,captureSpeakerAbort=speakerAbort;'+setup+
+  'const nativeMode=false,active=true,id=1,session=1,captureSpeakerAbort=speakerAbort;'+setup+
   'return {hear:hearingStatus,feed(frame){'+capture+'}}')(()=>meter,{now:()=>now},controller,f=>{tick=f;return 1},()=>{tick=null})
  hear('loading','parakeet')
  assert.equal(meter.textContent,'No audio frames · Loading Parakeet')
