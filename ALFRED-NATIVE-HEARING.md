@@ -88,3 +88,35 @@ Deterministic timing scenario: 350 ms endpoint + 200 ms first text + 50 ms
 synthesis preparation + 300 ms first PCM + 15 ms scheduling = 915 ms. This is
 a simulated clock assertion, not measured phone/provider performance. Real
 iPhone audio latency must be measured with the native diagnostics.
+
+## V15: adaptive low-latency native playback
+
+The confirmed endpoint remains 350 ms for ordinary qualified acknowledgments.
+Only exact local greeting/thanks acknowledgments with a confidence of at least
+0.95, 200 ms of stability before explicit speech-end and no barge-in draft can
+use 250 ms. A confidence downgrade reschedules the longer guard. Open-ended
+quiet Apple requests remain final-only, and resumed speech cancels the timer.
+The native route reuses up to four exact completed synthesized phrases for the
+same reference digest (60-second lookup TTL, 16 seconds of PCM total); the
+cache is RAM-only and cleared on voice changes or worker failure. The reference,
+model, provider and original waveform generation remain unchanged. Existing
+warmup and model download cache are retained; audio context resume now overlaps
+reference preparation. First-clause synthesis may start at a natural semicolon
+boundary for native conversational replies, while later clauses and technical
+text keep ordinary sentence grouping. The 320 ms adaptive startup reserve applies
+only after at least two very fast PCM chunks; the normal 400 ms threshold and
+slow-phrase buffering remain. This lowers waiting time on eligible turns, not
+the inference runtime itself. No extra inference calls or paid services.
+
+Timing tests exercise the 250/350 ms endpoint thresholds and adaptive playback
+with synthetic chunks. They do not establish actual Apple recognition or
+on-device ONNX speed; the device latency diagnostics remain authoritative for
+scheduled first audio, subject to hardware output delay.
+
+Local wall-clock comparison (Node, five simultaneous mock recognizer runs per
+version, each with confidence 0.98 and 220 ms of pre-end stability): V14 median
+349 ms, V15 median 249 ms. This measures the actual timer/callback, not voice
+capture or inference. Synthetic PCM, two 160 ms chunks arriving at 40 ms
+intervals, schedules V15 first audio at 95 ms from synthesis start vs V14
+requiring the third chunk (135 ms). Slow chunks never use the shorter reserve.
+The 500–800 ms end-to-end goal remains unverified on hardware.

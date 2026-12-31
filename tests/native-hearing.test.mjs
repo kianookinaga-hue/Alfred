@@ -316,3 +316,14 @@ test("V14 explicit speechend and a punctuated native question use the 350ms fast
  engine.start();let r=SR.instances.at(-1);r.onspeechstart();result(r,"What's the time?",false);r.onspeechend();tick(349);await flush();assert.equal(spoken.length,0);tick(1);await flush();assert.deepEqual(spoken,["What's the time?"]);engine.stop();
  engine.start();r=SR.instances.at(-1);r.onspeechstart();result(r,"Could you tell me the",false);r.onspeechend();tick(350);await flush();assert.equal(spoken.length,1);engine.stop();
 });
+
+test("V15 only advances a very confident pre-end-stable local acknowledgment to 250ms",async()=>{
+ let clock=0,seq=0,spoken=[],timers=new Map();
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,adaptiveEndpoint:true,canFastCommit:t=>t==="Hey Alfred",route:t=>t,respond:t=>spoken.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ const start=(confidence,preEnd)=>{engine.start();let r=AppleSR.instances.at(-1);r.onspeechstart();r.onresult({results:[Object.assign([{transcript:"Hey Alfred",confidence}],{isFinal:false})]});tick(preEnd);r.onspeechend();return r};
+ start(.98,250);tick(249);await flush();assert.equal(spoken.length,0);tick(1);await flush();assert.equal(spoken.length,1);engine.stop();
+ start(.90,250);tick(250);await flush();assert.equal(spoken.length,1);tick(100);await flush();assert.equal(spoken.length,2);engine.stop();
+ start(.98,50);tick(250);await flush();assert.equal(spoken.length,2);tick(100);await flush();assert.equal(spoken.length,3);engine.stop();
+ const r=start(.98,250);tick(200);r.onresult({results:[Object.assign([{transcript:"Hey Alfred",confidence:.9}],{isFinal:false})]});tick(50);await flush();assert.equal(spoken.length,3);tick(100);await flush();assert.equal(spoken.length,4);engine.stop();
+});

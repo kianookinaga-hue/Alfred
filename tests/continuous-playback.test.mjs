@@ -143,3 +143,28 @@ test("Apple output gain uses a memoryless soft limiter after EQ and leaves defau
  player.cancel();assert.ok(nodes.every(n=>n.disconnected));
  nodes.length=0;const original=new AlfredPocketVoice.StreamPlayer(c);assert.equal(nodes.some(n=>n.name==="shaper"),false);assert.equal(nodes.at(-1).to,dest);original.cancel();
 });
+
+test("V15 adaptive reserve starts after 320ms of very fast PCM, never on a single or slow chunk",()=>{
+ const run=(adaptiveStart,steps)=>{
+  let ms=0;const {env,nodes}=setup(),c=env.cloneContext;
+  const p=new AlfredPocketVoice.StreamPlayer(c,{stable:true,lead:.015,adaptiveStart,clock:()=>ms});
+  for(const step of steps){ms+=step;c.currentTime=ms/1000;p.push(new Float32Array(3840).fill(.1))}
+  const result={nodes:nodes.length,first:nodes[0]?.at,underruns:p.underruns};
+  p.cancel();return result;
+ };
+ assert.equal(run(true,[40]).nodes,0);
+ assert.equal(run(false,[40,40]).nodes,0);
+ const fast=run(true,[40,40]);assert.equal(fast.nodes,1);assert.ok(Math.abs(fast.first-.095)<1e-9);assert.equal(fast.underruns,0);
+ assert.equal(run(true,[200,200]).nodes,0);
+});
+
+test("V15 resumes the audio context while the original model warms, and waits for both before generation",async()=>{
+ const {env,nodes,calls}=setup();
+ let releaseModel,releaseAudio,modelStarted=false,audioStarted=false;
+ env.warmOriginalVoice=()=>{modelStarted=true;return new Promise(r=>releaseModel=r)};
+ env.cloneContext.resume=()=>{audioStarted=true;return new Promise(r=>releaseAudio=r)};
+ const reply=env.speakOriginal("A new answer.",0);
+ await settle();assert.equal(modelStarted,true);assert.equal(audioStarted,true);assert.deepEqual(calls,[]);
+ releaseModel({label:"original"});await settle();assert.deepEqual(calls,[]);
+ releaseAudio();await settle();assert.deepEqual(calls,["A new answer."]);nodes[0].onended();assert.equal(await reply,true);
+});

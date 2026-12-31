@@ -164,3 +164,14 @@ test("V14 streamed terminal dialogue can speak before provider completion while 
  second.update("I can ask Dr. Smith about 2.5 metres.");assert.deepEqual(pending,["I can ask Dr. Smith about 2.5 metres."]);
  await second.finish("I can ask Dr. Smith about 2.5 metres.");assert.equal(pending.length,1);
 });
+
+test("V15 native speech may start a long opening clause without splitting code or replaying text",async()=>{
+ const parts=[];const q=new AlfredEarlySpeech(t=>{parts.push(t);return true},{terminalBoundary:true,earlyClause:true});
+ q.update("We can make a start on the project; ");
+ assert.deepEqual(parts,["We can make a start on the project;"]);
+ q.update("We can make a start on the project; the remaining work is quite manageable.");
+ await q.finish("We can make a start on the project; the remaining work is quite manageable.");
+ assert.deepEqual(parts,["We can make a start on the project;","the remaining work is quite manageable."]);
+ const technical=[];const other=new AlfredEarlySpeech(t=>{technical.push(t);return true},{terminalBoundary:true,earlyClause:true});
+ other.update("Copy this command `console.log(123)`; ");assert.deepEqual(technical,[]);
+});

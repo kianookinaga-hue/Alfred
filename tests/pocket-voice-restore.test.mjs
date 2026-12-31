@@ -267,3 +267,18 @@ test("network timeout expires before playback and a multi-sentence turn speaks o
  assert.deepEqual(calls,[reply]);
  assert.deepEqual(receipts,["turn"]);assert.equal(timers.size,0);
 });
+
+test("V15 bounded cache reuses exact generated audio across turns, expires, and never crosses voice reference changes",async()=>{
+ let now=0;
+ const w=new FakeWorker(),e=new P.PocketEngine({makeWorker:()=>w,clock:()=>now,timeout:1000,cacheEntries:4});
+ await e.warm(ref());
+ const make=async(text,seconds=1)=>{const p=e.generate(text,()=>{});w.emit("audio_chunk",{data:new Float32Array(24000*seconds).fill(.2)});w.emit("stream_ended");return p};
+ await make("Right.");await make("Very good.");let seen=0;
+ assert.equal((await e.generate("Right.",p=>{seen+=p.length;p.fill(0)})).replayed,true);assert.equal(seen,24000);
+ await e.generate("Right.",p=>assert.ok(p.every(x=>x>.1)));
+ assert.equal(w.messages.filter(m=>m.type==="generate").length,2);
+ await make("Third.",8);await make("Fourth.",8);
+ assert.ok(e.replies.size<=4);assert.ok([...e.replies.values()].reduce((n,r)=>n+r.seconds,0)<=16);
+ now=60001;const next=e.generate("Fourth.",()=>{});w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");assert.equal((await next).replayed,undefined);
+ await e.warm(ref("10","b".repeat(64)));assert.equal(e.replies.size,0);assert.equal(e.replay,null);
+});

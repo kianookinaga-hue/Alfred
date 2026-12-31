@@ -5,6 +5,7 @@
 const LANG="en-US", OPTIONS={langs:[LANG],processLocally:true};
 const INTERIM_SOFT_COMMIT_MS=750;
 const CONFIRMED_END_MS=350;
+const HIGH_CONFIDENCE_END_MS=250,PRE_END_STABLE_MS=200;
 const NATURAL_SILENCE_MS=3000;
 const INITIATIVE_QUIET_MS=1200;
 const BARGE_CONFIRM_MS=120;
@@ -32,7 +33,7 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
  let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
@@ -102,12 +103,16 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     const exact=!!(speechEnd!==null&&!bargePending&&(!continuous||partialConfidence>=.85)&&canFastCommit(interim));
     if(continuous&&!exact)return;
     const complete=speechEnd!==null&&/[?!]$/.test(interim)&&!/(?:\b(?:and|or|but|because|to|the|a|an|if|when|with)|[,;:])[?!]$/i.test(interim);
-    const wait=exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
+    // Only a very confident, unchanged, non-actionable acknowledgment gets
+    // the shorter threshold. Never accelerate an open-ended quiet request.
+    const ultra=adaptiveEndpoint&&continuous&&exact&&partialConfidence>=.95&&
+      changedAt!==null&&speechEnd-changedAt>=PRE_END_STABLE_MS;
+    const wait=ultra?HIGH_CONFIDENCE_END_MS:exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
     soft=delay(()=>{
      soft=null;if(!valid()||speechActive||turnBusy())return;
      if(continuous){if(speechEnd===null||bargePending||partialConfidence<.85||!canFastCommit(interim))return;softHandledThrough=partialThrough;discardThrough=Math.max(discardThrough,partialThrough);}
-     commit(interim,exact||complete?"confirmed-end":"interim");
+     commit(interim,ultra?"high-confidence-end":exact||complete?"confirmed-end":"interim");
     },Math.max(0,wait-(now()-stableSince)));
    }
    function commit(text,reason){
@@ -170,8 +175,10 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      const previousDraft=interim,previousChange=changedAt;
      const draft=read(Math.max(end,discardThrough),event.results.length);
      partialThrough=event.results.length;
+     const lastConfidence=partialConfidence;
      partialConfidence=draft?Math.min(...Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>Number(event.results[Math.max(end,discardThrough)+i][0]?.confidence)||0)):0;
      if(draft!==interim){cancelSoft();interim=draft;changedAt=now();}
+     else if(adaptiveEndpoint&&((lastConfidence>=.95)!==(partialConfidence>=.95)||(lastConfidence>=.85)!==(partialConfidence>=.85)))cancelSoft();
      if(interim){lastActivity=now();emit();}
      if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=text===previousDraft&&previousChange!==null?previousChange:now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}
      else {emit();scheduleSoft();}
