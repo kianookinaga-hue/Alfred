@@ -57,7 +57,7 @@ function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = 
   };
 }
 
-function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null } = {}) {
+function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null, clock = () => performance.now() } = {}) {
   let prefix = [];
   let frames = [];
   let voiced = 0, strong = 0;
@@ -67,13 +67,13 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
   const ambient=[];
   let calibrated=false,activeFrames=0;
   let pauseHistory=0,completedPreview=null;
-  let attempted = false, previewEnd = 0, silentSeconds = 0;
+  let attempted = false, previewEnd = 0, silentSeconds = 0, lastVoicedAt = null;
 
   function reset() {
     prefix = [];
     frames = [];
     activeFrames=strong=voiced=quiet=elapsed=0;
-    completedPreview=null;attempted = false;previewEnd=0;silentSeconds=0;
+    completedPreview=null;attempted = false;previewEnd=0;silentSeconds=0;lastVoicedAt=null;
   }
 
   return {
@@ -115,6 +115,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         if (prefix.length > Math.ceil(0.45 / seconds)) prefix.shift();
         if (!loud) return null;
         activeFrames=1;
+        lastVoicedAt=clock();
         frames = prefix;
         live?.begin(frames);
         prefix = [];
@@ -128,6 +129,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       live?.push(frame,loud);
       elapsed += seconds;
       if (loud) {
+        lastVoicedAt=clock();
         voiced += seconds;
         quiet = 0;
         previewEnd=0;silentSeconds=0;
@@ -150,11 +152,14 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         completedPreview=typeof check==="function"?check:null;
         if(check===false){previewEnd=0;attempted=false;}
       }
-      const simple=!live&&!pauseHistory&&previewEnd&&quiet>=0.38&&silentSeconds>=0.15&&completedPreview?.();
+      const simple=!live&&!pauseHistory&&previewEnd&&quiet>=0.32&&silentSeconds>=0.15&&completedPreview?.();
       if (!simple && quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 || strong>=0.096 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
-      if(utterance&&voiced<0.16)utterance.brief=true;
+      if(utterance){
+        utterance.speechEndedAt=lastVoicedAt;
+        if(voiced<0.16)utterance.brief=true;
+      }
       if(attempted)pauseHistory=previewEnd?Math.max(0,pauseHistory-1):2;
       live?.finish(utterance);
       reset();
