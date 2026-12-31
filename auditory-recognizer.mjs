@@ -1,7 +1,7 @@
 // Local model adapter. Only local audio is passed to the recognition worker.
 // Recover from worker/model failures without relaxing uncertain-speech or
 // owner-verification gates. Explicit close is terminal for this session.
-export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker=()=>new Worker("./whisper-trial-worker.js?v=hearing-flow4",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
+export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker=()=>new Worker("./whisper-trial-worker.js?v=hearing-flow5",{type:"module"}),loadTimeout=180000,recognitionTimeout=45000}={}){
  const choices=quality==="parakeet"?["parakeet","moonshine","tiny"]:
   ["moonshine","gpu","base"].includes(quality)?[quality,"tiny"]:["tiny"];
  let selected=0,worker=null,pending=null,ready=false,loading=null,closed=false;

@@ -57,13 +57,13 @@ function createAdaptiveTurnController({ cooldownMs = 3500, threshold = 0.62 } = 
   };
 }
 
-function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null } = {}) {
+function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, live = null, responsive = false } = {}) {
   let prefix = [];
   let frames = [];
   let voiced = 0, strong = 0;
   let quiet = 0;
   let elapsed = 0;
-  let noiseFloor = 0.003;
+  let noiseFloor = responsive ? 0.0018 : 0.003;
   const ambient=[];
   let calibrated=false,activeFrames=0;
   let pauseHistory=0,completedPreview=null;
@@ -106,7 +106,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       }
       const threshold=calibrated?noiseFloor*(frames.length?1.16:1.45):
         Math.min(.025,noiseFloor*(frames.length?1.5:2.25));
-      const loud=level>Math.max(.0028,threshold);
+      const loud=level>Math.max(responsive ? .0021 : .0028,threshold);
 
       if(loud&&level>=Math.max(0.015,noiseFloor*5))strong+=seconds;
       if (!frames.length) {
@@ -141,7 +141,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       // A completed, non-actionable exchange may end on a shorter clean pause.
       // A premature preview ties up the only decoder for a second full pass.
       // After a false start, give the next two pauses a little more time.
-      const previewDelay=pauseHistory?0.36:(silentSeconds>=0.096?0.16:0.25);
+      const previewDelay=pauseHistory?0.36:responsive?0.30:(silentSeconds>=0.096?0.16:0.25);
       if(preview&&!attempted&&quiet>=previewDelay&&voiced>=0.16&&elapsed<maxSeconds){
         attempted=true;
         const trim=Math.max(0,Math.floor((quiet-0.25)/seconds));
@@ -154,7 +154,7 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
       const cue=!live&&previewEnd&&completedPreview?.();
       const simple=!pauseHistory&&silentSeconds>=0.15&&
         ((cue===true&&quiet>=0.38)||(cue==="question"&&quiet>=0.48));
-      if (!simple && quiet < (live?.hold||cue==="hold" ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
+      if (!simple && quiet < (live?.hold||cue==="hold" ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? (responsive?0.68:0.80) : (responsive?0.50:0.65)) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 || strong>=0.096 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
       if(utterance&&voiced<0.16)utterance.brief=true;
@@ -353,7 +353,7 @@ function createConversationAttention({clock=Date.now,windowMs=90000}={}){
  return {
   get aside(){return aside||clock()<elsewhereUntil;},
   reset(){until=0;awaitingAnswer=false;aside=false;elsewhereUntil=0;},
-  opened(){until=clock()+Math.min(windowMs,25000);awaitingAnswer=false;aside=false;elsewhereUntil=0;},
+  opened(){until=clock()+windowMs;awaitingAnswer=false;aside=false;elsewhereUntil=0;},
   spoke(text){until=clock()+windowMs;awaitingAnswer=/\?\s*$/.test(String(text||""));},
   inspect(text,options={}){return classifyAlfredAddress(text,{...options,aside,engaged:clock()<until&&clock()>=elsewhereUntil,awaitingAnswer});},
   accept(result){
@@ -542,4 +542,3 @@ async function restoreEchoCancellation(track){
   await track.applyConstraints({...track.getConstraints?.(),echoCancellation:{exact:true}});
  }catch{} // Retain the microphone and transcript guard on unsupported hardware.
 }
-

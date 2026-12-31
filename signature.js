@@ -15,8 +15,12 @@
   done:"Nicely done, sir."
  };
  function intent(text){
-  const s=text.trim().toLowerCase().replace(/’/g,"'").replace(/[.!?,]+$/,"").replace(/^(?:hey )?alfred[, ]+/,"").replace(/[, ]+alfred$/,"").trim();
-  if(/^(?:are you (?:still )?there|you there|can you hear me|hello|hey|hi)$/.test(s))return "here";
+  const normalized=text.trim().toLowerCase().replace(/’/g,"'").replace(/[.!?,]+$/,"").trim();
+  // A lone address must be answered locally in the preserved voice, rather
+  // than sending a full reasoning request for the assistant's own name.
+  if(/^(?:(?:hey|hi|hello)[, ]+)?alfred$/.test(normalized))return "here";
+  const s=normalized.replace(/^(?:(?:hey|hi|hello)[, ]+)?alfred[, ]+/,"").replace(/[, ]+alfred$/,"").trim();
+  if(/^(?:are you (?:still )?there|you there|can you hear me|are you listening|hello|hey|hi)$/.test(s))return "here";
   if(/^(?:thanks|thank you|thanks a lot|thank you very much|cheers)$/.test(s))return "thanks";
   if(/^(?:i need some space|give me some space|i'm busy|not now|leave me alone)$/.test(s))return "space";
   if(/^(?:i'm back|we can talk now|i'm free now)$/.test(s))return "back";

@@ -74,7 +74,7 @@ function voicedSpanMs(audio){
 function implausiblyLong(text,audio){
  const words=normal(text).split(/ +/).filter(Boolean).length;
  const ms=voicedSpanMs(audio);
- return ms>0&&ms<=1400&&words>=6&&words*1000>ms*8;
+ return ms>0&&ms<=1400&&words>=6&&words*1000>ms*6.5;
 }
 // Independent decoding is a correction aid, not a veto on conversation.
 // Potentially actionable alternatives still require agreement before routing.
@@ -120,7 +120,7 @@ function reconcile(first,second){
 let checker,preloadTimer;
 function scheduleChecker(){
  clearTimeout(preloadTimer);
- const constrained=Number.isFinite(self.navigator?.deviceMemory)&&self.navigator.deviceMemory<=4;
+ const constrained=(Number.isFinite(self.navigator?.deviceMemory)&&self.navigator.deviceMemory<=4)||/iPad|iPhone|iPod/.test(self.navigator?.userAgent||"")||(self.navigator?.platform==="MacIntel"&&self.navigator?.maxTouchPoints>1);
  if(moonshine&&!checker&&!constrained){
   preloadTimer=setTimeout(()=>{if(moonshine)void prepareChecker().catch(()=>{});},12000);
  }

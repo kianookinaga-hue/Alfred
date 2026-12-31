@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
-<link rel="preload" as="script" href="voice-capture.js?v=21">
+<link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -677,11 +677,11 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=6"></script>
-<script src="signature.js?v=3"></script>
+<script src="signature.js?v=hearing5-3"></script>
 
 <script src="pocket-voice-core.js?v=05d5-release6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=21"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1013,7 +1013,7 @@ let greetingStarted=false, bootVoice=null, bootPromise=null;
 function chooseClone(voices){return voices.find(v=>String(v.id)===localStorage.getItem('alfred-clone-id'))||voices.find(v=>/alfred/i.test(v.name))||(voices.length===1?voices[0]:null)}
 async function preloadAlfred(){const voices=await savedClones().catch(()=>[]);bootVoice=chooseClone(voices);if(!bootVoice){voiceStatus.textContent='Preparing voice recording…';const res=await fetch('/alfred-voice.mp3.mp3',{cache:'default'});if(!res.ok)throw Error('Voice recording HTTP '+res.status);if(res.ok){const A=window.AudioContext||window.webkitAudioContext;const ctx=new A({sampleRate:24000});try{const decoded=await ctx.decodeAudioData(await res.arrayBuffer());const pcm=decoded.getChannelData(0).slice(0,240000);bootVoice={id:'bundled-alfred',name:'Alfred',pcm};}finally{await ctx.close()}}}if(!bootVoice)throw Error('Default voice file missing. Upload alfred-voice.mp3.mp3 to the repository root.');localStorage.setItem('alfred-clone-id',String(bootVoice.id));voiceStatus.textContent='Initializing speech engine…';await prepareClone(bootVoice);voiceStatus.textContent='Voice ready';}
 
-let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;document.addEventListener('DOMContentLoaded',()=>{if(!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>// The UI is only served after owner login. Never cache or prompt for that
+let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{voiceStatus.textContent="Original voice: "+e.message;});}function warmVoice(){unlockCloneAudio();window.speechSynthesis?.getVoices();if(!pocketIOS)prewarmVoice()}window.alfredSpeak=speak;window.alfredWarmVoice=warmVoice;document.addEventListener('DOMContentLoaded',()=>{if(!pocketIOS&&!document.hidden&&new URLSearchParams(location.search).get('speechcore')!=='1')prewarmVoice()},{once:true});</script><script>// The UI is only served after owner login. Never cache or prompt for that
 // credential again: ordinary same-origin APIs use the signed HttpOnly session.
 try{if(localStorage.getItem('alfred-key')!=='session')localStorage.removeItem('alfred-key')}catch{}
 function getAccessKey(){try{localStorage.setItem('alfred-key','session')}catch{}return 'session';}
@@ -1582,7 +1582,7 @@ async function startBarge({gesture=false}={}) {
     const Audio = window.AudioContext || window.webkitAudioContext;
     if(!navigator.mediaDevices?.getUserMedia||!Audio){const e=Error("Open Alfred directly in Safari to enable microphone access.");e.name="MediaUnsupported";throw e;}
     let context;
-    try{context=new Audio({sampleRate:16000})}catch{context=new Audio()}
+    try{context=new Audio()}catch{context=new Audio({sampleRate:16000})}
     captureContext = context;
     const resumed = context.resume();
     resumed.catch(() => {});
@@ -1628,7 +1628,7 @@ async function startBarge({gesture=false}={}) {
       if(!active||id!==session||speakerAbort.signal.aborted)return;
       const now=performance.now();
       const signal=now-lastFrame>1200?"No audio frames":now-lastSound<650?"Sound detected":"Quiet";
-      const label=signal+" · "+hearingState;
+      const label=signal+" · "+hearingState+(meter.dataset?.lastRecognitionMs?" · last recognition "+meter.dataset.lastRecognitionMs+" ms":"");
       if(meter.textContent!==label)meter.textContent=label;
       meter.hidden=false;
     }
@@ -1653,9 +1653,9 @@ async function startBarge({gesture=false}={}) {
     if(speaker.enrolled===true)localStorage.setItem("alfred-owner-enrolled","1");
     let enrollmentFrames=[],enrollmentSamples=0,checking=false;
     const live=verifiedMode?null:createLabHearing(window.alfredLabHearing,context.sampleRate,speakerAbort.signal,text=>duplex.partial(text));
-    const preview=verifiedMode||live?null:createTurnPreview(frames=>recognizer.recognize(localAudio(frames)),speakerAbort.signal,AlfredSignature.fastTurn);
+    const preview=verifiedMode||live||pocketIOS?null:createTurnPreview(frames=>recognizer.recognize(localAudio(frames)),speakerAbort.signal,AlfredSignature.fastTurn);
     const detector = createUtteranceDetector(context.sampleRate,{
-      live,preview:preview?frames=>{if(speaking||duplex.recognitionPending)return false;return preview.start(frames)}:null
+      responsive:true,live,preview:preview?frames=>{if(speaking||duplex.recognitionPending)return false;return preview.start(frames)}:null
     });
     const {recognizer,hearingReady}=await recognizerReady;
     if(!active||id!==session)return;
@@ -1668,7 +1668,7 @@ async function startBarge({gesture=false}={}) {
     const duplex=createDuplexEngine({
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       ...(verifiedMode ? {recognize:frames=>recognizer.recognize(localAudio(frames))} :
-        {recognize:frames=>live?live.recognize(frames,f=>recognizer.recognize(localAudio(f))):preview.finish(frames)}),
+        {recognize:frames=>live?live.recognize(frames,f=>recognizer.recognize(localAudio(f))):preview?preview.finish(frames):recognizer.recognize(localAudio(frames))}),
       route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
       interrupt:interruptVoiceTurn,
       respond:(text,signal)=>submitVoiceTurn(id,async()=>text,signal),
@@ -1731,18 +1731,25 @@ async function startBarge({gesture=false}={}) {
       if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running){initiative.sound();notice("Listening…");}
       if(utterance){
         const echo=playbackGuard.snapshot(performance.now());
-        void duplex.submit(utterance,rejectCapturedSpeech(utterance,echo));
+        const ended=performance.now();
+        if(!processing&&!speaking&&!fastSpeechQueue.running)notice("Transcribing…");
+        void duplex.submit(utterance,rejectCapturedSpeech(utterance,echo)).then(accepted=>{
+          if(!active||id!==session)return;
+          const ms=Math.round(performance.now()-ended);meter.dataset.lastRecognitionMs=String(ms);
+          if(!accepted&&!processing&&!speaking&&!detector.speaking){if(el("notice").textContent==="Transcribing…")notice("Listening…");}
+        });
       }
     }
 
     let node;
+    const captureFrameSize=context.sampleRate>=32000?1024:CAPTURE_FRAME_SIZE;
     if (context.audioWorklet) {
       try {
         await context.audioWorklet.addModule("./AlfredMicWorklet.js");
         if (!active || id !== session) return;
         node = new AudioWorkletNode(context, "alfred-mic", {
           channelCount: 1,
-          processorOptions: { frameSize: CAPTURE_FRAME_SIZE },
+          processorOptions: { frameSize: captureFrameSize },
         });
         node.port.onmessage = event => {const frame=event.data;if(!(frame instanceof Float32Array))return;capture(frame);node.port.postMessage({type:"recycle",buffer:frame.buffer},[frame.buffer]);};
         node.port.onmessageerror = () => notice("Microphone audio interrupted. Restart the voice session.");
@@ -1752,7 +1759,7 @@ async function startBarge({gesture=false}={}) {
       }
     }
     if (!node) {
-      node = context.createScriptProcessor(CAPTURE_FRAME_SIZE, 1, 1);
+      node = context.createScriptProcessor(captureFrameSize, 1, 1);
       node.onaudioprocess = event => capture(event.inputBuffer.getChannelData(0).slice());
     }
 
@@ -1764,8 +1771,8 @@ async function startBarge({gesture=false}={}) {
     captureNode.connect(captureMute);
     captureMute.connect(context.destination);
     notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
-    micGraphReady=true;lastInputAt=performance.now();
-    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
+    micGraphReady=true;lastInputAt=performance.now();conversationAttention.opened();
+    hearingReady.then(()=>{if(active&&id===session){startInitiative();if(pocketIOS)void prewarmVoice();}}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;
