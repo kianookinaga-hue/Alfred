@@ -133,3 +133,22 @@ test("authenticated app and legacy chat routes execute literal notes exactly onc
  assert.equal((await send("/api/device-action","Set a timer for 5 minutes","https://alfred.test","wrong")).status,401);
  assert.equal((await send("/api/device-action","Run shortcut unknown")).status,422);
 });
+
+test("V13 delivery is shared, fatherly and restrained, with only sir as direct address",async()=>{
+ const turn=await prepareTurn(memory(),"I finally fixed it.");
+ const casual=makeConversationOptions({message:"I finally fixed it.",turn,persona:"Alfred"});
+ const detail=makeConversationOptions({message:"Explain the design",turn,persona:"Alfred"});
+ for(const opt of [casual,detail]){
+  const prompt=opt.messages[0].content;
+  assert.match(prompt,/fatherly mentor who respects an adult's independence/);
+  assert.match(prompt,/use only "sir"/);
+  assert.match(prompt,/Never call the owner\s+Master/);
+  assert.match(prompt,/specific setback/);
+  assert.match(prompt,/No stage directions,\s*\n?emotion tags, SSML/);
+  assert.match(prompt,/matter is settled or the owner wants space/);
+  assert.match(prompt,/verified execution receipt/);
+ }
+ assert.equal(casual.temperature,0.4);
+ assert.equal(detail.temperature,0.2);
+ assert.equal(detail.max_tokens,600);
+});

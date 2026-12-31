@@ -42,3 +42,11 @@ test("spoken contractions preserve quoted text, web addresses and identifiers",(
  assert.equal(render("I have reviewed the report. I will check again."),"I've reviewed the report. I'll check again.");
  for(const x of ['"I am"','https://example.com','ID_I_AM','I have three tasks.'])assert.equal(render(x),x);
 });
+
+test("V13 spoken address cleanup preserves the original voice's ordinary source text",()=>{
+ const render=AlfredPocketVoice.conversational;
+ assert.equal(render("Master Kiano, I am ready."),"Sir, I'm ready.");
+ assert.equal(render("Very good, Master Bruce."),"Very good, sir.");
+ assert.equal(render("Take care, Master."),"Take care, sir.");
+ for(const sample of ['The master switch is off.','The master recording is ready.','"Master Kiano, wait."','A master carpenter works here.'])assert.equal(render(sample),sample);
+});

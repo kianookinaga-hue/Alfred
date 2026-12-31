@@ -9,7 +9,7 @@
 <script src="native-hearing.js?v=5"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release8">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release9">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -705,7 +705,7 @@ style="display:none">
 <script src="speech-queue.js?v=6"></script>
 <script src="signature.js?v=hearing5-3"></script>
 
-<script src="pocket-voice-core.js?v=05d5-release8"></script>
+<script src="pocket-voice-core.js?v=05d5-release9"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}

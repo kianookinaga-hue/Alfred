@@ -30,3 +30,18 @@ test("followup is one optional read-only question, not a fabricated report or to
  assert.equal(await decideVoiceFollowup({},[],()=>{throw Error("must not infer")}),null);
  assert.equal(await decideVoiceFollowup({},history,async()=>{throw Error("provider down")}),null);
 });
+
+test("V13 proactive dialogue leaves closed exchanges and unanswered questions alone",async()=>{
+ for(const content of ["Thanks.","Alfred, that's all.","I’m busy","Good night"]){
+  assert.equal(eligibleVoiceHistory([{role:"user",content},history[1]]),null);
+ }
+ assert.equal(eligibleVoiceHistory([history[0],{role:"assistant",content:"What should we try first?"}]),null);
+ assert.equal(parseVoiceFollowup('{"speak":true,"text":"Master Kiano, how did your project go?"}'),null);
+ assert.equal(parseVoiceFollowup('{"speak":true,"text":"How did the project go, Master?"}'),null);
+ assert.equal(parseVoiceFollowup('{"speak":true,"text":"How did the project go, sir?"}'),"How did the project go, sir?");
+ await decideVoiceFollowup({},history,async(_env,_model,opts)=>{
+  assert.match(opts.messages[0].content,/fatherly warmth/);
+  assert.match(opts.messages[0].content,/only sir, never Master/);
+  return {response:'{"speak":false}'};
+ });
+});

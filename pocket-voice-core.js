@@ -251,7 +251,11 @@
   // Spoken-only rendering. Leave identifiers, numbers and quoted text alone.
   function conversational(text){
     if(/["“”`]|https?:|\\/.test(text))return text;
-    return text.replace(/\bI am\b/g,"I'm").replace(/\bI have (?=found|checked|finished|saved|noticed|reviewed|been)\b/gi,"I've ")
+    return text
+      // Only unmistakable direct-address forms, never technical uses of master.
+      .replace(/(^|[.!?]\s+)(?:Master(?:\s+(?:Kiano|Bruce|Wayne))?)(?=\s*[,!?.])/gi,"$1Sir")
+      .replace(/,\s*Master(?:\s+(?:Kiano|Bruce|Wayne))?(?=\s*[,!?.]|$)/gi,", sir")
+      .replace(/\bI am\b/g,"I'm").replace(/\bI have (?=found|checked|finished|saved|noticed|reviewed|been)\b/gi,"I've ")
       .replace(/\bI will\b/g,"I'll").replace(/\bIt is\b/g,"It's")
       .replace(/\bThat is\b/g,"That's")
       .replace(/([.!?])\s+sir[.!]$/i,", sir$1").replace(/([,;])\s+/g,"$1 ");

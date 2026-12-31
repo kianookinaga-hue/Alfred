@@ -45,3 +45,20 @@ The optional quiet microphone checkbox keeps a continuous Apple recognition sess
 Quiet Apple mode no longer loses the final transcript from an interim slot heard during playback. A short stop/wait command or clear finalized non-echo speech can interrupt immediately; a longer non-echo interim must remain stable or extend for at least 120 ms across recognition events. The interrupted slot is retained so its final words can enter the existing turn router once. The active playback text helps reject self-echo. Background speech can still be mistaken for the owner by Apple speech recognition; native owner verification is not bypassed. Nonquiet mode retains the existing calibrated mic analyser.
 
 The original playback signal now uses a fixed 1.8× small-signal gain curve and a memoryless soft peak limiter after voice EQ, replacing the dynamic compressor. It cannot pump due to attack/release timing or a microphone signal. Safari/iOS still owns hardware volume, acoustic processing, and its system cues; the page cannot guarantee that OS-level ducking is absent. The optional Safari automatic audio routing checkbox lets the user compare the browser's chosen route with the default play-and-record route; changes stop the microphone and require an explicit restart. Diagnostics show audio session type/state when available. No provider, voice asset, local-only mode or external API was changed.
+
+## V13: speech personality and natural phrasing
+
+The shared conversation prompt now specifies fatherly warmth without control,
+specific encouragement, constructive independent judgment, restrained British wit,
+and the sole direct-address title "sir" (used sparingly). Ordinary turns allow a
+slightly more varied sampling temperature; technical requests keep their previous
+temperature and token budget. Natural punctuation and sentence-length variation
+guide the existing voice renderer without adding SSML, voice models, or audio
+effects. The renderer normalises clear spoken "Master" vocatives when not quoted;
+the model prompt governs other direct-address forms. This is not a guarantee of
+perfect model adherence in every context, particularly quotations and research.
+Proactive follow-ups retain their V12 scheduling and playback gates, but avoid
+closed exchanges and unanswered questions. Saved-event reminders and project
+check-ins use more natural wording. The original speech model, voice reference,
+playback gain, PCM processing, recognition, V12 interruption and privacy policies
+are unchanged. Subjective cadence and warmth still require owner listening tests.

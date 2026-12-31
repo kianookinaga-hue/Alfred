@@ -2,9 +2,9 @@
 // produce one question, never an external action or a lock-screen message.
 const HOUR=3600000;
 const subjects={
- garage:{match:/\bbat\s?computer\b/i,label:"Batcomputer",question:"Still thinking about the Batcomputer, sir? We could pick up where we left off."},
- voice:{match:/\b(?:voice|speech|audio|microphone)\b/i,label:"Voice",question:"How did the voice sound to you, sir? I am curious what you would change."},
- plan:{match:/\bproject\b/i,label:"Project",question:"You mentioned a project earlier. Would it help to work through the next step together?"}
+ garage:{match:/\bbat\s?computer\b/i,label:"Batcomputer",question:"How are you getting on with the Batcomputer, sir?"},
+ voice:{match:/\b(?:voice|speech|audio|microphone)\b/i,label:"Voice",question:"How did the voice test go, sir? Anything still bothering you?"},
+ plan:{match:/\bproject\b/i,label:"Project",question:"How’s that project coming along?"}
 };
 export function presenceStep(previous,event,now,{delay=2*HOUR}={}){
  let state={...previous};
