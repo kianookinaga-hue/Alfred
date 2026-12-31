@@ -542,7 +542,7 @@ style="display:none">
     <button id="native-install" type="button" hidden>Install device language</button>
     <div id="apple-speech-controls" hidden>
       <p>Apple system speech uses Safari's built-in recognizer. Audio may be sent to Apple or the browser's speech service for processing; offline recognition is not guaranteed. No new paid API is used.</p>
-      <label><input id="apple-speech-consent" type="checkbox" autocomplete="off"> I allow Apple system speech processing for this session.</label>
+      <label><input id="apple-speech-consent" type="checkbox" autocomplete="off"> I allow Apple system speech processing on this browser. Remember my choice until I turn it off.</label>
       <p><label><input id="apple-quiet-mic" type="checkbox" autocomplete="off"> Quiet microphone mode (fewer activation sounds)</label></p>
       <p>Quiet mode keeps Apple speech recognition open while Alfred speaks. Apple may receive surrounding sound and Alfred's playback. Interrupt naturally by speaking clearly. Recognition may still wait for words; iOS may restart the mic.</p>
       <p><label><input id="apple-auto-audio" type="checkbox" autocomplete="off"> Safari automatic audio routing (try if voice volume drops)</label></p>
@@ -1682,7 +1682,7 @@ async function prepareNativeHearing(){
   }else nativeCapability=capability;
   nativeReport({...(appleSpeechMode?{appleConsent:appleSpeechConsent}:{}),path:nativeCapability.state==="available"?(appleSpeechMode?"apple-system":"native-processLocally"):nativeCapability.state==="downloadable"?"download-required":"local-fallback"});
   el("native-install").hidden=nativeCapability.state!=="downloadable";
-  nativeStatus(nativeCapability.state==="available"?(appleSpeechMode?"Apple system speech available. Read and accept the processing notice, then tap the microphone.":"Device-only speech available. Tap microphone to begin."):nativeCapability.state==="downloadable"?"Download English device language, then tap microphone.":nativeCapability.reason+" Tap microphone to use original local hearing.");
+  nativeStatus(nativeCapability.state==="available"?(appleSpeechMode?(appleSpeechConsent?"Apple system speech permitted on this browser. Tap microphone to begin.":"Apple system speech available. Read and accept the processing notice once, then tap the microphone."):"Device-only speech available. Tap microphone to begin."):nativeCapability.state==="downloadable"?"Download English device language, then tap microphone.":nativeCapability.reason+" Tap microphone to use original local hearing.");
  }catch{nativeCapability={state:"blocked"};nativeReport({path:"blocked"});nativeStatus("Owner recognition status could not be verified. Try reopening Alfred.");}
  finally{nativePreparing=false;nativeReport({capabilityCheckMs:Math.round(performance.now()-started)});}
 }
@@ -2204,36 +2204,50 @@ try{
 }catch{}
 try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"moonshine";
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
+// Save browser-local choices, never infer Apple processing consent from a URL.
+const APPLE_HEARING_PREFS={consent:"alfred-apple-speech-consent-v1",quiet:"alfred-apple-quiet-mic",audio:"alfred-apple-auto-audio"};
+function appleHearingStorage(){try{return window.localStorage;}catch{return null;}}
+function readAppleHearingPreferences(storage){
+ const read=(key,fallback)=>{try{const value=storage.getItem(key);return value==="on"?true:value==="off"?false:fallback;}catch{return fallback;}};
+ return {consent:read(APPLE_HEARING_PREFS.consent,false),quiet:read(APPLE_HEARING_PREFS.quiet,true),audio:read(APPLE_HEARING_PREFS.audio,true)};
+}
+function saveAppleHearingPreference(storage,key,value){
+ try{storage.setItem(APPLE_HEARING_PREFS[key],value?"on":"off");return true;}catch{return false;}
+}
 if(nativeMode){
  el("native-controls").hidden=false;
  el("apple-speech-controls").hidden=!appleSpeechMode;
  el("apple-speech-link").hidden=appleSpeechMode;
  const consent=el("apple-speech-consent");
- consent.checked=false;
+ const prefs=appleSpeechMode?readAppleHearingPreferences(appleHearingStorage()):{consent:false,quiet:false,audio:false};
+ consent.checked=appleSpeechConsent=prefs.consent;
  const quietMic=el("apple-quiet-mic");
- quietMic.checked=false;
+ quietMic.checked=appleQuietMic=prefs.quiet;
  quietMic.onchange=()=>{
   if(!appleSpeechMode)return;
   appleQuietMic=quietMic.checked;
+  saveAppleHearingPreference(appleHearingStorage(),"quiet",appleQuietMic);
   // This changes microphone lifetime and must take effect only after a
   // fresh user gesture, not by silently switching a running session.
   if(active){voiceSession.fault();nativeStatus("Microphone mode changed. Tap microphone to begin again.");}
   nativeReport({quietMicRequested:appleQuietMic});
  };
  const autoAudio=el("apple-auto-audio");
- autoAudio.checked=false;
+ autoAudio.checked=appleAutoAudio=prefs.audio;
  autoAudio.onchange=()=>{
   if(!appleSpeechMode)return;
   appleAutoAudio=autoAudio.checked;
+  saveAppleHearingPreference(appleHearingStorage(),"audio",appleAutoAudio);
   if(active){voiceSession.fault();nativeStatus("Audio route changed. Tap microphone to begin again.");}
   nativeReport({automaticAudioRouteRequested:appleAutoAudio});
  };
  consent.onchange=()=>{
   if(!appleSpeechMode)return;
   appleSpeechConsent=consent.checked;
+  saveAppleHearingPreference(appleHearingStorage(),"consent",appleSpeechConsent);
   nativeReport({appleConsent:appleSpeechConsent});
   if(!appleSpeechConsent){voiceSession.fault();nativeStatus("Apple speech consent revoked. Microphone stopped.");}
-  else {if(nativeCapability?.state==="available")nativeStatus("Apple system speech permitted for this session. Tap microphone to begin.");if(!document.hidden)void prewarmVoice();}
+  else {if(nativeCapability?.state==="available")nativeStatus("Apple system speech permitted on this browser. Tap microphone to begin.");if(!document.hidden)void prewarmVoice();}
  };
  el("native-install").onclick=async()=>{
   const capability=nativeCapability;
@@ -2243,7 +2257,19 @@ if(nativeMode){
   catch{nativeStatus("Language installation failed. Use original browser hearing.");}
   finally{button.disabled=false;}
  };
- void prepareNativeHearing();
+ if(appleSpeechMode){
+  nativeReport({appleConsent:appleSpeechConsent,quietMicRequested:appleQuietMic,automaticAudioRouteRequested:appleAutoAudio});
+  // A different open tab can revoke a remembered permission immediately.
+  window.addEventListener("storage",event=>{
+   if(event.key===null||event.key===APPLE_HEARING_PREFS.consent){
+    if(!readAppleHearingPreferences(appleHearingStorage()).consent&&appleSpeechConsent){
+     consent.checked=appleSpeechConsent=false;voiceSession.fault();
+     nativeReport({appleConsent:false});nativeStatus("Apple speech consent revoked. Microphone stopped.");
+    }
+   }
+  });
+ }
+ void prepareNativeHearing().then(()=>{if(appleSpeechMode&&appleSpeechConsent&&nativeCapability?.policy==="apple-system"&&!document.hidden)void prewarmVoice();});
 }
 if(!speechCoreMode&&!hybridMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);

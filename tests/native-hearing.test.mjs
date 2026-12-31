@@ -197,7 +197,7 @@ test("Apple UI requires consent before starting and uses the existing local fall
  runtime.unsupported();assert.equal(await runtime.start({gesture:true}),true);assert.equal(fallback,1);
  assert.match(html,/appleSpeechMode=nativeMode&&new URLSearchParams/);
  assert.match(html,/Audio may be sent to Apple or the browser's speech service/);
- assert.match(html,/consent.checked=false/);
+ assert.match(html,/consent.checked=appleSpeechConsent=prefs.consent/);
  assert.match(html,/if\(!appleSpeechConsent\)\{voiceSession.fault\(\)/);
 });
 test("Apple capability does not bypass owner voice verification",async()=>{
@@ -337,4 +337,21 @@ test("V16 recognizer startup timing measures actual onstart, not the start reque
  clock=185;Delayed.instances.at(-1).onstart();
  assert.equal(debug.at(-1).recognizerStartupMs,175);assert.equal(debug.at(-1).state,"LISTENING");
  engine.stop();
+});
+
+test("V17 remembers the Apple options, but a new browser has no speech processing consent",async()=>{
+ const html=await readFile(new URL("../index.html",import.meta.url),"utf8");
+ const source=html.slice(html.indexOf("const APPLE_HEARING_PREFS="),html.indexOf('if(nativeMode){\n el("native-controls")'));
+ const {read,save}=new Function(source+";return {read:readAppleHearingPreferences,save:saveAppleHearingPreference}")();
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ assert.deepEqual(read(storage),{consent:false,quiet:true,audio:true});
+ save(storage,"consent",true);save(storage,"quiet",false);save(storage,"audio",false);
+ assert.deepEqual(read(storage),{consent:true,quiet:false,audio:false});
+ save(storage,"consent",false);
+ assert.deepEqual(read(storage),{consent:false,quiet:false,audio:false});
+ assert.deepEqual(read(null),{consent:false,quiet:true,audio:true});
+ assert.equal(save(null,"consent",true),false);
+ assert.match(html,/Remember my choice until I turn it off/);
+ assert.match(html,/if\(appleSpeechMode&&appleSpeechConsent&&nativeCapability\?\.policy==="apple-system"/);
+ assert.match(html,/event.key===APPLE_HEARING_PREFS.consent/);
 });
