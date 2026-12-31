@@ -610,6 +610,18 @@ style="display:none">
     <button type="button" id="revert-original-voice" hidden>Use approved 05D.5 voice</button>
     <p id="voice-test-status" role="status" aria-live="polite"></p>
     <p id="original-voice-status" role="status" aria-live="polite"></p>
+    <h3>Voice acceptance test</h3>
+    <small>Use the normal microphone and original voice on this device. Test transcripts are not sent to the reasoning engine or memory and are cleared on exit. Existing speaker verification still applies. This measures scheduled audio, not sound at your ears or full reasoning latency.</small>
+    <label for="release-test-device">Device</label>
+    <select id="release-test-device"><option>iPhone 17 Pro</option><option>iPhone 13 mini</option><option>Other device</option></select>
+    <button type="button" id="release-test-start">Start test</button>
+    <p id="release-test-phrase"></p>
+    <p id="release-test-status" role="status" aria-live="polite">Enable the microphone, then start.</p>
+    <button type="button" id="release-test-missed" hidden>Nothing recognized</button>
+    <button type="button" id="release-test-clear" hidden>Playback clear</button>
+    <button type="button" id="release-test-cutout" hidden>Playback cut out</button>
+    <button type="button" id="release-test-next" hidden>Next phrase</button>
+    <button type="button" id="release-test-stop" hidden>End test and clear results</button>
   </div>
 </section>
 
@@ -682,6 +694,7 @@ style="display:none">
 </main>
 
 <script src="speech-queue.js?v=7"></script>
+<script src="release-voice-lab.js?v=1"></script>
 <script src="signature.js?v=5"></script>
 
 <script src="pocket-voice-core.js?v=05d5-turn-latency7"></script>
@@ -1622,7 +1635,7 @@ function reportRuntimeEvent(kind,data={}){
   }catch{}
 }
 async function speakInitiative(id,text,source){
-  if(!active||id!==session||document.hidden||holding||voiceFocusMode||processing||speaking||fastSpeechQueue.running)return false;
+  if(releaseVoiceLab.active||!active||id!==session||document.hidden||holding||voiceFocusMode||processing||speaking||fastSpeechQueue.running)return false;
   const currentTurn=++turn;
   processing=true;el("waveform").classList.add("speaking");
   notice(text);
@@ -1730,14 +1743,25 @@ async function startBarge({gesture=false}={}) {
       let offset=0;for(const f of frames){pcm.set(f,offset);offset+=f.length;}
       return (context.sampleRate===16000?pcm:to16k(pcm,context.sampleRate)).subarray(0,320000);
     }
-    let micGraphReady=false,lastInputAt=performance.now();
+    let micGraphReady=false,hearingLoaded=false,lastInputAt=performance.now(),utteranceLabGeneration=releaseVoiceLab.generation;
     const duplex=createDuplexEngine({
       verify:frames=>verifiedMode?ownerSpeakerRequest("turn",speakerKey,wav(frames,context.sampleRate),speakerAbort.signal):true,
       ...(verifiedMode ? {recognize:frames=>recognizer.recognize(localAudio(frames))} :
         {recognize:frames=>live?live.recognize(frames,f=>recognizer.recognize(localAudio(f))):preview.finish(frames)}),
-      route:(text,metadata)=>handleAlfredTranscript(id,text,metadata.ownerVerified),
+      route:(text,metadata)=>{
+        if(releaseVoiceLab.active){
+          if(!active||id!==session)return false;
+          if(releaseVoiceLab.playing&&/^stop[.!? ]*$/i.test(text.trim())){
+            metadata.releaseTestStop=true;return text;
+          }
+          const job=releaseVoiceLab.begin(text);
+          if(!job)return false;
+          metadata.releaseTestJob=job;refreshVoiceLab();return text;
+        }
+        return handleAlfredTranscript(id,text,metadata.ownerVerified);
+      },
       interrupt:interruptVoiceTurn,
-      respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata),
+      respond:(text,signal,metadata)=>metadata.releaseTestStop?undefined:metadata.releaseTestJob?playReleaseVoiceTrial(id,signal,metadata):submitVoiceTurn(id,async()=>text,signal,metadata),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>{if(active&&id===session)notice("Recognition interrupted: "+error.message+". Listening again…");},
       onRejected:reason=>{if(active&&id===session&&!processing&&!speaking){notice(reason==="speaker"?"I could not verify the speaker. Please repeat that.":"I heard sound, but no clear words. Please repeat that.");}},
@@ -1747,7 +1771,7 @@ async function startBarge({gesture=false}={}) {
     const social=el("social-voice").checked;
     const initiative=createVoiceInitiative({
       social,
-      ready:()=>active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>(social?1200:5000)&&localStorage.getItem("alfred-muted")!=="1",
+      ready:()=>!releaseVoiceLab.active&&active&&id===session&&micGraphReady&&!document.hidden&&!enrolling&&context.state==="running"&&!holding&&!voiceFocusMode&&!conversationAttention.aside&&!processing&&!speaking&&!fastSpeechQueue.running&&!duplex.recognitionPending&&!detector.speaking&&performance.now()-lastInputAt>(social?1200:5000)&&localStorage.getItem("alfred-muted")!=="1",
       speak:(text,source)=>speakInitiative(id,text,source),
       greet:()=>brain.greeting(),
       readEvents:signal=>voiceInitiativeRequest("/api/voice-awareness",signal),
@@ -1759,7 +1783,8 @@ async function startBarge({gesture=false}={}) {
     speakerAbort.signal.addEventListener("abort",()=>{duplex.stop();initiative.stop();if(voiceInitiative===initiative)voiceInitiative=null;},{once:true});
     let runtimeSessionReported=false;
     function startInitiative(){
-      if(micGraphReady&&!enrolling&&active&&id===session){
+      if(micGraphReady&&hearingLoaded&&!enrolling&&active&&id===session){
+        if(!releaseVoiceLabReady){releaseVoiceLabReady=true;releaseVoiceStartupMs=Math.round(performance.now()-releaseVoiceStartupAt);}
         initiative.start();
         if(!runtimeSessionReported){runtimeSessionReported=true;reportRuntimeEvent("session");}
       }
@@ -1789,10 +1814,13 @@ async function startBarge({gesture=false}={}) {
       const wasHearing=detector.speaking;
       const utterance=detector.push(frame.slice());
       if(detector.speaking||utterance)lastInputAt=performance.now();
+      if(!wasHearing&&detector.speaking)utteranceLabGeneration=releaseVoiceLab.generation;
       if(!wasHearing&&detector.speaking&&!processing&&!speaking&&!fastSpeechQueue.running)initiative.sound();
       if(utterance){
         const echo=playbackGuard.snapshot(performance.now());
-        void duplex.submit(utterance,rejectCapturedSpeech(utterance,echo));
+        const capturedGeneration=utteranceLabGeneration,rejectEcho=rejectCapturedSpeech(utterance,echo);
+        if(capturedGeneration!==releaseVoiceLab.generation)return;
+        void duplex.submit(utterance,text=>capturedGeneration!==releaseVoiceLab.generation||rejectEcho(text));
       }
     }
 
@@ -1826,7 +1854,7 @@ async function startBarge({gesture=false}={}) {
     captureMute.connect(context.destination);
     notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
     micGraphReady=true;lastInputAt=performance.now();
-    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Local speech recognition unavailable. Check the microphone and Hearing status in Settings, then reconnect.");}});
+    hearingReady.then(()=>{if(active&&id===session){hearingLoaded=true;startInitiative();}}).catch(error=>{if(active&&id===session){notice("Local speech recognition unavailable. Check the microphone and Hearing status in Settings, then reconnect.");}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;
@@ -1936,14 +1964,14 @@ function interruptVoiceTurn(){
 }
 // Cognitive observation is non-blocking and does not alter speech or authorize actions.
 const cognitiveCoreReady=import("./continuous-cognition.mjs?v=1").catch(()=>null);
-const cognitiveGoals=[{id:"conversation-quality",authorized:true,priority:1}];
+const cognitiveGoals=[{id:"voice-delivery",authorized:true,priority:1}];
 let cognitiveState={},cognitiveSequence=0;
 function observeCognitiveTurn(status){
  const at=Date.now(),id=String(at)+"-"+(++cognitiveSequence);
  cognitiveCoreReady.then(core=>{
   if(!core)return;
-  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-observation",type:"observation",goalId:"conversation-quality",at},cognitiveGoals);
-  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-outcome",type:"outcome",goalId:"conversation-quality",status,at},cognitiveGoals);
+  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-observation",type:"observation",goalId:"voice-delivery",at},cognitiveGoals);
+  cognitiveState=core.advanceCognition(cognitiveState,{id:id+"-outcome",type:"outcome",goalId:"voice-delivery",status,at},cognitiveGoals);
   window.dispatchEvent(new CustomEvent("alfred-cognitive-assessment",{detail:{assessment:cognitiveState.assessment,historySize:cognitiveState.reflection.history.length,predictions:cognitiveState.predictions}}));
  }).catch(()=>{});
 }
@@ -2051,6 +2079,8 @@ function keepScreenAwake(){
  }).catch(()=>{}).finally(()=>{wakeRequest=null;});
 }
 function stopCapture(){
+ releaseVoiceLabReady=false;releaseVoiceStartupMs=null;
+ if(releaseVoiceLab.active){releaseVoiceLab.stop();refreshVoiceLab();}
  playbackGuard.clear();
  releaseScreenWakeLock();setVoiceAudioSession("auto");voiceFocusMode=false;holding=false;heldSpeech="";latestSpeech="";lastTranscript="";lastPlaybackFrame=-Infinity;
  conversationAttention.reset();transcriptionAbort?.abort();active=false;processing=false;session++;turn++;stopBarge();el("waveform").classList.remove("speaking");captureAfter=0;cancelClone();el('mic').setAttribute('aria-pressed','false');
@@ -2058,12 +2088,56 @@ function stopCapture(){
 function stop(){voiceSession.fault();}
 function handsFreePreference(){try{return localStorage.getItem(HANDS_FREE_PREF)!=="off"}catch{return true}}
 function hasStoredAccess(){try{return !!(localStorage.getItem("alfred-key")||"").trim()}catch{return false}}
+const releaseVoiceLab=AlfredReleaseVoiceLab.createVoiceLab();
+let releaseVoiceLabReady=false,releaseVoiceStartupAt=0,releaseVoiceStartupMs=null;
+function refreshVoiceLab(){
+ const s=releaseVoiceLab.snapshot(),ms=n=>n===null?"—":n+" ms";
+ el("release-test-start").disabled=s.active;
+ el("release-test-device").disabled=s.active;
+ for(const id of ["test-voice","test-original-voice","approve-original-voice","revert-original-voice"])el(id).disabled=s.active;
+ el("release-test-stop").hidden=!s.active;
+ el("release-test-missed").hidden=s.phase!=="armed";
+ el("release-test-clear").hidden=!s.canRate;
+ el("release-test-cutout").hidden=!s.canRate;
+ el("release-test-next").hidden=s.phase!=="review";
+ el("release-test-phrase").textContent=s.phase==="armed"?"Say: "+s.phrase:s.phase==="playing"?"Listen to the voice. You may say Stop to test interruption.":s.phase==="review"?"Review the recognition and playback.":"";
+ if(!s.active){el("release-test-status").textContent="Enable the microphone, then start.";return;}
+ el("release-test-status").textContent=s.device+" · mic and recognizer ready "+ms(releaseVoiceStartupMs)+" · "+s.completed+"/"+s.total+" trials · exact "+s.exact+
+  " · word error rate "+(s.wordErrorRate===null?"—":(100*s.wordErrorRate).toFixed(1)+"%")+
+  " · last heard: "+(s.latestHeard||"—")+" · hearing median "+ms(s.hearingP50)+
+  " · first scheduled audio p50/p95 "+ms(s.p50)+"/"+ms(s.p95)+" ("+s.latencySamples+" samples)"+
+  " · gaps "+s.gaps+" · completed playback "+s.played+" · interrupted "+s.interrupted+
+  " · audio clear "+s.clear+"/"+s.rated+" · cutouts "+s.cutouts+(s.phase==="done"?" · Finished. Screenshot before ending.":"");
+}
+async function playReleaseVoiceTrial(id,signal,metadata){
+ const job=metadata.releaseTestJob,metrics=AlfredPocketVoice.createTurnMetrics(metadata.speechEndedAt);
+ if(!active||id!==session||signal.aborted||!releaseVoiceLab.current(job))return;
+ metrics.transcript();metrics.text();
+ let played=false;
+ const cancel=()=>{if(releaseVoiceLab.current(job))cancelClone();};
+ signal.addEventListener("abort",cancel,{once:true});
+ try{played=await speak("Test received. Listen for a clear, continuous sentence, without any unnatural pauses.","",metrics);}
+ catch{}
+ finally{signal.removeEventListener("abort",cancel);releaseVoiceLab.finish(job,metrics.snapshot(),played&&!signal.aborted,signal.aborted);refreshVoiceLab();}
+}
+el("release-test-start").onclick=()=>{
+ if(!releaseVoiceLabReady||!active||!captureNode||captureContext?.state!=="running"||processing||speaking||holding){
+  el("release-test-status").textContent="Wait until the microphone is connected and Alfred has stopped speaking.";return;
+ }
+ releaseVoiceLab.start(el("release-test-device").value);refreshVoiceLab();
+};
+el("release-test-missed").onclick=()=>{releaseVoiceLab.missed();refreshVoiceLab();};
+el("release-test-clear").onclick=()=>{releaseVoiceLab.rate(true);refreshVoiceLab();};
+el("release-test-cutout").onclick=()=>{releaseVoiceLab.rate(false);refreshVoiceLab();};
+el("release-test-next").onclick=()=>{releaseVoiceLab.next();refreshVoiceLab();};
+function endReleaseVoiceLab(){if(!releaseVoiceLab.active)return;const wasPlaying=releaseVoiceLab.playing;releaseVoiceLab.stop();if(wasPlaying)cancelClone();refreshVoiceLab();}
+el("release-test-stop").onclick=endReleaseVoiceLab;
 const voiceSession=createHandsFreeSession({
  enabled:handsFreePreference(),savePreference:on=>{try{localStorage.setItem(HANDS_FREE_PREF,on?"on":"off")}catch{}},
  visible:()=>!document.hidden,online:()=>navigator.onLine!==false,hasCredential:hasStoredAccess,
  start:({gesture})=>{
   if(!gesture&&!hasStoredAccess()){const e=Error("Tap the screen once to unlock Alfred's voice.");e.name="AudioActivationRequired";throw e;}
-  getAccessKey();active=true;session++;conversationAttention.opened();localStorage.removeItem("alfred-muted");
+  getAccessKey();releaseVoiceLabReady=false;releaseVoiceStartupAt=performance.now();releaseVoiceStartupMs=null;active=true;session++;conversationAttention.opened();localStorage.removeItem("alfred-muted");
   setVoiceAudioSession("play-and-record");warmVoice();el("mic").setAttribute("aria-pressed","true");notice("Connecting hands-free…");
   return startBarge({gesture});
  },
@@ -2104,7 +2178,7 @@ try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"pa
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
 if(!speechCoreMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
-document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Alfred uses the original on-device voice. Listen to verify the voice matches your original clone.':'This module is not connected to the replicated intelligence engine.'});
+document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;if(p!=='settings')endReleaseVoiceLab();el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Alfred uses the original on-device voice. Listen to verify the voice matches your original clone.':'This module is not connected to the replicated intelligence engine.'});
 
 const voiceProvider = el("voice-provider");
 voiceProvider.value = currentVoiceProvider();
