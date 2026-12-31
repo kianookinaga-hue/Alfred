@@ -43,7 +43,7 @@ async function pauseFrames(text,resume=false){
  const d=createUtteranceDetector(16000,{preview:f=>job.start(f)})
  const loud=()=>d.push(new Float32Array(512).fill(.1))
  for(let i=0;i<18;i++)loud()
- for(let n=1;n<35;n++){
+ for(let n=1;n<50;n++){
   if(resume&&n===10)loud()
   const end=d.push(new Float32Array(512))
   if(end)return n
@@ -52,7 +52,7 @@ async function pauseFrames(text,resume=false){
 }
 test('only complete local exchanges finish on the shorter pause',async()=>{
  for(const text of ['Are you there?','Can you hear me?','Thank you.'])assert.equal(await pauseFrames(text),12)
- for(const text of ['Hello,','Remind me to','Thanks for the help','Call David','Hello, can you','Not now',''])assert.equal(await pauseFrames(text),21)
+ for(const text of ['Hello,','Thanks for the help','Call David','Not now',''])assert.equal(await pauseFrames(text),21)
  assert.equal(await pauseFrames('Are you there?',true),30)
 })
 test('Hawaii clock questions are local without intercepting other requests',()=>{
@@ -61,4 +61,29 @@ test('Hawaii clock questions are local without intercepting other requests',()=>
  assert.equal(fn('Alfred, what time is it?'),'It’s 7:15 AM in Hawaii, sir.')
  assert.equal(fn("What's today's date?"),'It’s Wednesday in Hawaii, sir.')
  for(const line of ['What time is it in London?','What day is it tomorrow?','What time is it and call David','What is on my calendar?'])assert.equal(fn(line),null)
+})
+test('completed questions can finish sooner while dangling clauses wait for speech',async()=>{
+ for(const text of ['Remind me to','Hello, can you'])assert.equal(await pauseFrames(text),39)
+ assert.equal(await pauseFrames('What did I say?'),15)
+ assert.equal(await pauseFrames('What did I say?',true),30)
+ assert.equal(await pauseFrames('When should I call David?'),21)
+})
+test('an incomplete command can resume after a long pause without executing a fragment',async()=>{
+ let calls=0
+ const job=createTurnPreview(async()=>{
+  if(++calls===1)throw Object.assign(Error(),{uncertain:true,incomplete:true})
+  return 'Remind me to call David'
+ },new AbortController().signal,fastTurn)
+ const d=createUtteranceDetector(16000,{preview:f=>job.start(f)})
+ const push=value=>d.push(new Float32Array(512).fill(value))
+ for(let i=0;i<18;i++)push(.1)
+ for(let i=0;i<28;i++){
+  assert.equal(push(0),null)
+  await new Promise(r=>setImmediate(r))
+ }
+ for(let i=0;i<15;i++)assert.equal(push(.1),null)
+ let final
+ for(let i=0;i<50&&!final;i++)final=push(0)
+ assert.equal(await job.finish(final),'Remind me to call David')
+ assert.equal(calls,2)
 })

@@ -150,8 +150,11 @@ function createUtteranceDetector(sampleRate, { maxSeconds = 20, preview = null, 
         completedPreview=typeof check==="function"?check:null;
         if(check===false){previewEnd=0;attempted=false;}
       }
-      const simple=!live&&!pauseHistory&&previewEnd&&quiet>=0.38&&silentSeconds>=0.15&&completedPreview?.();
-      if (!simple && quiet < (live?.hold ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
+      // Only use a draft belonging to this exact, uninterrupted utterance.
+      const cue=!live&&previewEnd&&completedPreview?.();
+      const simple=!pauseHistory&&silentSeconds>=0.15&&
+        ((cue===true&&quiet>=0.38)||(cue==="question"&&quiet>=0.48));
+      if (!simple && quiet < (live?.hold||cue==="hold" ? 1.22 : live?.complete ? 0.55 : voiced > 1.3 ? 0.80 : 0.65) && elapsed < maxSeconds) return null;
       const excessSilence = Math.floor(Math.max(0, quiet - 0.25) / seconds);
       const utterance = voiced >= 0.16 || strong>=0.096 ? frames.slice(0, previewEnd || Math.max(1, frames.length - excessSilence)) : null;
       if(utterance&&voiced<0.16)utterance.brief=true;
@@ -372,11 +375,16 @@ function createTurnPreview(decode,signal,isSimple=null){
    if(!isSimple)return;
    let complete=false;
    result.then(value=>{
+    if(pending===job&&value?.error?.incomplete)complete="hold";
     if(pending===job&&typeof value?.text==="string"&&!signal.aborted){
-     try{complete=isSimple(value.text)===true;}catch{}
+     const line=value.text.trim();
+     if(/\b(?:and|because|the|to|with|my|your|uh|um|could you|can you)[.?!, ]*$/i.test(line))complete="hold";
+     else if(/^(?:what|where|when|who|why|how|is|are|did|does|do)\b(?:\s+\S+){3,}\?$/i.test(line)&&
+             !/\b(?:call|delete|cancel|send|set|remind|open|pay|buy|unlock|deploy|save|change|transfer|schedule)\b/i.test(line))complete="question";
+     try{if(isSimple(line)===true)complete=true;}catch{}
     }
    });
-   return ()=>pending===job&&complete&&!signal.aborted;
+   return ()=>pending===job&&!signal.aborted?complete:false;
   },
   async finish(frames){
    const job=pending;

@@ -25,3 +25,13 @@ test("explicit recognizer close does not restart transcription",async()=>{
  await rejected;
  assert.equal(workers,1);
 });
+test('phone input rejects strong out-of-band interference while retaining speech frequencies',()=>{
+ for(const rate of [44100,48000]){
+  const tone=(i,f,r)=>Math.sin(2*Math.PI*f*i/r)
+  const signal=Float32Array.from({length:rate},(_,i)=>.1*tone(i,1000,rate)+.1*tone(i,11800,rate))
+  const out=to16k(signal,rate)
+  const amplitude=f=>2*out.reduce((a,x,i)=>a+x*tone(i,f,16000),0)/out.length
+  assert.ok(amplitude(1000)>.09)
+  assert.ok(Math.abs(amplitude(4200))<.005)
+ }
+})

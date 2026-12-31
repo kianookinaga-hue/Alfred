@@ -130,6 +130,10 @@ function prepareChecker(){
  return checker;
 }
 async function review(audio,first,options,{shortMismatch=false}={}){
+ // A dangling command must never become an action. Leave the decoder free
+ // for the completed phrase instead of verifying a fragment.
+ if(/^(?:(?:hey )?alfred )?(?:please )?(?:remind me (?:to|in|at|about)|send (?:a )?message to|set (?:a |an )?(?:timer|alarm) for)$/.test(normal(first)))
+  return {uncertain:true,incomplete:true};
  const primaryPlausible=!shortMismatch&&plausible(first,audio);
  try{
   const verify=await prepareChecker();
@@ -220,7 +224,7 @@ self.onmessage=async({data})=>{
   clearTimeout(preloadTimer);
   const result=await decode(audio);
   scheduleChecker();
-  if(result.uncertain){self.postMessage({type:"uncertain",reason:result.reason});return;}
+  if(result.uncertain){self.postMessage({type:"uncertain",incomplete:!!result.incomplete,reason:result.reason});return;}
   if(typeof result.text!=="string")throw Error("Invalid transcript");
   if(blank(result.text)){self.postMessage({type:"result",text:""});return;}
   self.postMessage({type:"result",text:result.text.trim(),elapsed:performance.now()-start});

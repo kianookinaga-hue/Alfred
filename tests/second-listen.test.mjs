@@ -85,3 +85,12 @@ test('relative reminders agree on the duration alone without rewriting instructi
  }
  assert.equal(reconcile('Remind me in five minutes to buy two','Remind me in 5 minutes to buy 2'),null)
 })
+test('unfinished commands need more speech before a second listen',async()=>{
+ const w=worker(),loads=[]
+ await w.initRecognizer(async(_,name)=>{
+  loads.push(name)
+  return async()=>({text:'Remind me to'})
+ },'moonshine')
+ assert.equal((await w.decode(new Float32Array(24000))).incomplete,true)
+ assert.equal(loads.length,1)
+})
