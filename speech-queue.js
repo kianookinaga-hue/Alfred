@@ -84,7 +84,7 @@ globalThis.AlfredSpeechQueue = class {
 // Start complete sentences as they arrive. The original speech adapter already
 // generates and schedules them in order, including when playback overlaps inference.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
+  constructor(enqueue,{terminalBoundary=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
   queue(text) {
     if(!this.first)this.first=text;
     this.pending.push(Promise.resolve(this.enqueue(text,this.previous.slice(-400))).catch(()=>false));
@@ -99,12 +99,13 @@ globalThis.AlfredEarlySpeech = class {
       const trimmed=rest.trimStart(),skip=rest.length-trimmed.length;
       if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\s*:/i.test(trimmed))return;
       let end=0;
-      for(const boundary of trimmed.slice(0,221).matchAll(/[.!?]\s+/g)) {
+      for(const boundary of trimmed.matchAll(this.terminalBoundary?/[.!?](?:\s+|$)/g:/[.!?]\s+/g)) {
         const n=boundary.index+1;
-        if(n>220)continue;
-        if(n<10&&!/^(?:yes|no|done|ready|all set|of course)(?:, sir)?[.!]$/i.test(trimmed.slice(0,n)))continue;
+        if(n>220)break;
+        if(n<10&&!/^(?:yes|no|done|ready|right|all set|of course|very good)(?:, sir)?[.!]$/i.test(trimmed.slice(0,n)))continue;
         const first=trimmed.slice(0,n).trim();
-        if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
+        if(/\b(?:mr|mrs|ms|dr|st|vs|etc|prof|jr|sr|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first)||/\.\.$/.test(first))continue;
+        if(n===trimmed.length&&/(?:https?:|www\.|[\x60]|\b[\w-]+\.[\w-]+\.$)/i.test(first))continue;
         end=n;break;
       }
       if(!end)return;

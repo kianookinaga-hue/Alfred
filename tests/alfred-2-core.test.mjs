@@ -152,3 +152,15 @@ test("V13 delivery is shared, fatherly and restrained, with only sir as direct a
  assert.equal(detail.temperature,0.2);
  assert.equal(detail.max_tokens,600);
 });
+
+test("V14 streamed terminal dialogue can speak before provider completion while abbreviations and decimals stay buffered",async()=>{
+ const queued=[];const speech=new AlfredEarlySpeech(t=>{queued.push(t);return true},{terminalBoundary:true});
+ speech.update("Right.");assert.deepEqual(queued,["Right."]);
+ speech.update("Right. We can start with that?");assert.deepEqual(queued,["Right.","We can start with that?"]);
+ await speech.finish("Right. We can start with that?");assert.equal(queued.length,2);
+ const pending=[];const second=new AlfredEarlySpeech(t=>{pending.push(t);return true},{terminalBoundary:true});
+ second.update("I can ask Dr.");second.update("I can ask Dr. Smith about 2.");
+ assert.deepEqual(pending,[]);
+ second.update("I can ask Dr. Smith about 2.5 metres.");assert.deepEqual(pending,["I can ask Dr. Smith about 2.5 metres."]);
+ await second.finish("I can ask Dr. Smith about 2.5 metres.");assert.equal(pending.length,1);
+});

@@ -280,3 +280,39 @@ test("playback text matching rejects short and repeated interim echoes without b
  speechResults(r,"Tell me about the build","we have plenty of time");await flush();
  assert.equal(h.stops(),0);h.finish();await flush();h.engine.stop();
 });
+
+test("V14 high-confidence exact quiet acknowledgment commits 350ms after speechend, ignores its late final, and reports measured stages",async()=>{
+ let clock=0,seq=0,release,spoken=[],debug=[],timers=new Map(),interruptions=0;
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,canFastCommit:t=>t==="Hey Alfred",route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},onInterrupt:()=>interruptions++,now:()=>clock,onDebug:p=>debug.push(p),delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ engine.start();const r=AppleSR.instances.at(-1);
+ const partial=(t,confidence)=>r.onresult({results:[Object.assign([{transcript:t,confidence}],{isFinal:false})]});
+ r.onspeechstart();partial("Hey Alfred",.95);tick(900);await flush();assert.deepEqual(spoken,[]);
+ r.onspeechend();tick(349);await flush();assert.deepEqual(spoken,[]);
+ tick(1);await flush();assert.deepEqual(spoken,["Hey Alfred"]);
+ assert.equal(debug.at(-1).recognitionMs,350);assert.equal(debug.at(-1).endpointSource,"speechend");
+ tick(200);engine.markStage("firstTextMs");tick(50);engine.markStage("firstSynthesisMs");tick(300);engine.markStage("firstPCMms");
+ engine.markAudio(clock+15);assert.equal(debug.at(-1).latencyMs,915);
+ assert.deepEqual(JSON.parse(JSON.stringify(debug.at(-1).turnTiming)),{firstTextMs:200,firstSynthesisMs:250,firstPCMms:550,commitToAudioMs:565});
+ speechResults(r,"Hey Alfred");assert.equal(interruptions,0);
+ release();await flush();tick(400);speechResults(r,"Hey Alfred","What time is it?");await flush();assert.deepEqual(spoken,["Hey Alfred","What time is it?"]);engine.stop();release();
+});
+
+test("V14 quiet requests and uncertain acknowledgments wait for final; resumed speech cancels the fast timer",async()=>{
+ let clock=0,seq=0,timers=new Map(),spoken=[];
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,canFastCommit:t=>t==="Hey Alfred",route:t=>t,respond:t=>spoken.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ engine.start();const r=AppleSR.instances.at(-1);
+ const partial=(t,confidence)=>r.onresult({results:[Object.assign([{transcript:t,confidence}],{isFinal:false})]});
+ r.onspeechstart();partial("Hey Alfred",.4);r.onspeechend();tick(1000);await flush();assert.deepEqual(spoken,[]);
+ partial("Hey Alfred",.95);r.onspeechend();tick(200);r.onspeechstart();partial("Hey Alfred set a timer",.99);tick(1000);r.onspeechend();tick(1000);await flush();assert.deepEqual(spoken,[]);
+ speechResults(r,"Hey Alfred set a timer for five minutes");await flush();assert.deepEqual(spoken,["Hey Alfred set a timer for five minutes"]);engine.stop();
+});
+
+test("V14 explicit speechend and a punctuated native question use the 350ms fast path; incomplete text retains 750ms",async()=>{
+ let clock=0,seq=0,spoken=[],timers=new Map();
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR,route:t=>t,respond:t=>spoken.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ engine.start();let r=SR.instances.at(-1);r.onspeechstart();result(r,"What's the time?",false);r.onspeechend();tick(349);await flush();assert.equal(spoken.length,0);tick(1);await flush();assert.deepEqual(spoken,["What's the time?"]);engine.stop();
+ engine.start();r=SR.instances.at(-1);r.onspeechstart();result(r,"Could you tell me the",false);r.onspeechend();tick(350);await flush();assert.equal(spoken.length,1);engine.stop();
+});

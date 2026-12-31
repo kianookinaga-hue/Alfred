@@ -62,3 +62,29 @@ closed exchanges and unanswered questions. Saved-event reminders and project
 check-ins use more natural wording. The original speech model, voice reference,
 playback gain, PCM processing, recognition, V12 interruption and privacy policies
 are unchanged. Subjective cadence and warmth still require owner listening tests.
+
+## V14: measured turn-taking and streaming startup
+
+Native diagnostics distinguish a real recognizer speech-end event from a
+last-transcript-change or commit estimate. The per-turn record reports recognition
+delay, first streamed text, first synthesis start, first decoded PCM and first
+scheduled audio relative to commit; no words or recording are included. The audio
+time is scheduled, not a measurement at the physical speaker. Native normal mode
+uses 350 ms after explicit speech-end for a punctuated question or an exact local
+acknowledgment; ordinary incomplete or uncertain speech retains the 750 ms
+threshold and active-speech hold. Continuous Apple quiet mode accepts only exact
+non-actionable cached greetings/thanks with confidence at least 0.85, explicit
+speech-end and 350 ms stable transcript; all open-ended requests wait for final
+recognition. The final slot is suppressed after a fast acknowledgment, including
+during playback. This deliberately does not execute a partial action. Recognition
+confidence or speech-end may be unavailable on iOS; the final-only path then
+continues as before. The voice model prewarms at consent when available, in
+addition to the existing start-of-session warmup. On the native route a completed streamed sentence
+can begin synthesis at the terminal punctuation without waiting for stream
+completion; decimal and abbreviation guards remain. All V13 voice assets,
+synthesis, buffering, playback gain, and interruption logic remain unchanged.
+
+Deterministic timing scenario: 350 ms endpoint + 200 ms first text + 50 ms
+synthesis preparation + 300 ms first PCM + 15 ms scheduling = 915 ms. This is
+a simulated clock assertion, not measured phone/provider performance. Real
+iPhone audio latency must be measured with the native diagnostics.

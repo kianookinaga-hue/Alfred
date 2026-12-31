@@ -4,6 +4,7 @@
 "use strict";
 const LANG="en-US", OPTIONS={langs:[LANG],processLocally:true};
 const INTERIM_SOFT_COMMIT_MS=750;
+const CONFIRMED_END_MS=350;
 const NATURAL_SILENCE_MS=3000;
 const INITIATIVE_QUIET_MS=1200;
 const BARGE_CONFIRM_MS=120;
@@ -31,14 +32,22 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
- let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
+ let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
  const setState=value=>{state=value;emit();};
  const cancelSoft=()=>{if(soft!==null)cancel(soft);soft=null;};
  const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;speechActive=false;};
- function markAudio(at=now()){if(!live||(state!=="PROCESSING"&&state!=="SPEAKING"))return;const patch=committedAt===null?{}:{latencyMs:Math.max(0,Math.round(at-committedAt))};committedAt=null;state="SPEAKING";emit(patch);}
+ function markStage(stage,at=now()){
+  if(!live||acceptedAt===null||!["firstTextMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
+  stages[stage]=Math.max(0,Math.round(at-acceptedAt));emit({turnTiming:{...stages}});
+ }
+ function markAudio(at=now()){
+  if(!live||(state!=="PROCESSING"&&state!=="SPEAKING"))return;
+  const patch=committedAt===null?{}:{latencyMs:Math.max(0,Math.round(at-committedAt)),turnTiming:{...stages,commitToAudioMs:Math.max(0,Math.round(at-acceptedAt))}};
+  committedAt=null;acceptedAt=null;state="SPEAKING";emit(patch);
+ }
  function canInitiate(){return live&&visible()&&state==="LISTENING"&&!interim&&!speechActive&&!isBusy()&&lastActivity!==null&&now()-lastActivity>=INITIATIVE_QUIET_MS;}
  function resumeListening(ms=240){
   if(!live)return;
@@ -47,10 +56,10 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  }
  function pauseRecognition(){if(continuous&&current)clearInterim();else retire();}
  async function runExclusive(play){if(!canInitiate())return false;const token=epoch;pauseRecognition();setState("PROCESSING");try{return await play();}finally{if(live&&epoch===token)resumeListening();}}
- function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;pauseRecognition();resumeListening(0);return true;}
+ function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;acceptedAt=null;pauseRecognition();resumeListening(0);return true;}
  const clear=()=>{if(timer!==null)cancel(timer);timer=null;if(watchdog!==null)cancel(watchdog);watchdog=null;};
  function retire(){clearInterim();const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
- function stop(){live=false;epoch++;clear();retire();committedAt=null;quietUntil=0;setState("IDLE");}
+ function stop(){live=false;epoch++;clear();retire();committedAt=null;acceptedAt=null;quietUntil=0;setState("IDLE");}
  function fault(reason){stop();onFault(reason);}
  function later(ms=240){
   if(!live)return;setState("IDLE");
@@ -67,7 +76,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     r.processLocally=true;if(r.processLocally!==true)throw Error("Could not enforce device-only recognition.");
    }
    r.lang=LANG;r.continuous=continuous;r.interimResults=true;r.maxAlternatives=1;
-   current=r;let finalCursor=0,discardThrough=0,ended=false,bargeDraft="",bargeSince=null,bargeSlot=-1,bargePending=false;
+   current=r;let finalCursor=0,discardThrough=0,softHandledThrough=0,partialThrough=0,partialConfidence=0,ended=false,bargeDraft="",bargeSince=null,bargeSlot=-1,bargePending=false;
    const valid=()=>live&&current===r;
    const turnBusy=()=>state==="PROCESSING"||state==="SPEAKING"||isBusy();
    watchdog=delay(()=>{if(valid())fault("Native hearing did not start. Use the local browser fallback.");},5000);
@@ -87,20 +96,30 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
    function scheduleSoft(){
     // A stable partial can precede a pause within a sentence. Respect
     // an explicit speech-start until final/end/speech-end arrives.
-    if(continuous||speechActive||!interim||soft!==null)return;
+    if(speechActive||!interim||soft!==null)return;
+    // Continuous Apple speech stays final-only except exact, non-actionable
+    // local acknowledgments after an explicit speech-end event.
+    const exact=!!(speechEnd!==null&&!bargePending&&(!continuous||partialConfidence>=.85)&&canFastCommit(interim));
+    if(continuous&&!exact)return;
+    const complete=speechEnd!==null&&/[?!]$/.test(interim)&&!/(?:\b(?:and|or|but|because|to|the|a|an|if|when|with)|[,;:])[?!]$/i.test(interim);
+    const wait=exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
-    soft=delay(()=>{soft=null;if(valid()&&!speechActive)commit(interim,"interim");},Math.max(0,INTERIM_SOFT_COMMIT_MS-(now()-stableSince)));
+    soft=delay(()=>{
+     soft=null;if(!valid()||speechActive||turnBusy())return;
+     if(continuous){if(speechEnd===null||bargePending||partialConfidence<.85||!canFastCommit(interim))return;softHandledThrough=partialThrough;discardThrough=Math.max(discardThrough,partialThrough);}
+     commit(interim,exact||complete?"confirmed-end":"interim");
+    },Math.max(0,wait-(now()-stableSince)));
    }
    function commit(text,reason){
     if(!valid()||turnBusy()||!text.trim())return;
     if(isEcho(text)){if(ended)retire();else pauseRecognition();resumeListening();return;}
-    const endpoint=speechEnd??changedAt??now();
+    const endpoint=speechEnd??changedAt??now(),endpointSource=speechEnd!==null?"speechend":changedAt!==null?"last-transcript-change":"commit-estimate";
     empty=0;const token=epoch;if(ended)retire();else pauseRecognition();
     let accepted;try{accepted=route(text.trim());}catch{fault("Native transcript routing failed.");return;}
     if(typeof accepted!=="string"||!accepted.trim()){resumeListening();return;}
-    committedAt=endpoint;state="PROCESSING";emit({commitReason:reason,latencyMs:null});
+    committedAt=endpoint;acceptedAt=now();stages={};state="PROCESSING";emit({commitReason:reason,endpointSource,recognitionMs:Math.max(0,Math.round(acceptedAt-endpoint)),latencyMs:null,turnTiming:{}});
     onStatus("Native hearing · responding");
-    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token){committedAt=null;resumeListening();}});
+    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token){committedAt=null;acceptedAt=null;resumeListening();}});
    }
    r.onresult=event=>{
     if(!valid())return;
@@ -109,8 +128,9 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      // Advance past handled results, and discard playback-era interim slots
      // even if their final result arrives after Alfred has finished speaking.
      discardThrough=Math.max(finalCursor,Math.min(discardThrough,event.results.length));
-     const first=finalCursor;
-     let end=first;
+     softHandledThrough=Math.min(softHandledThrough,event.results.length);
+     const first=Math.max(finalCursor,softHandledThrough);
+     let end=finalCursor;
      while(end<event.results.length&&event.results[end].isFinal)end++;
      const read=(from,to)=>Array.from({length:Math.max(0,to-from)},(_,i)=>String(event.results[from+i][0]?.transcript||"").trim()).join(" ").trim();
      const start=Math.max(first,discardThrough);
@@ -147,10 +167,14 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      if(turnBusy()||now()<quietUntil){
       discardThrough=Math.max(discardThrough,event.results.length);return;
      }
-     interim=Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>String(event.results[Math.max(end,discardThrough)+i][0]?.transcript||"").trim()).join(" ").trim();
-     if(interim){changedAt=now();lastActivity=changedAt;emit();}
-     if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}
-     else emit();
+     const previousDraft=interim,previousChange=changedAt;
+     const draft=read(Math.max(end,discardThrough),event.results.length);
+     partialThrough=event.results.length;
+     partialConfidence=draft?Math.min(...Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>Number(event.results[Math.max(end,discardThrough)+i][0]?.confidence)||0)):0;
+     if(draft!==interim){cancelSoft();interim=draft;changedAt=now();}
+     if(interim){lastActivity=now();emit();}
+     if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=text===previousDraft&&previousChange!==null?previousChange:now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}
+     else {emit();scheduleSoft();}
      return;
     }
     if(isBusy())return;
@@ -166,7 +190,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
    r.start();return true;
   }catch(e){emit(allowSystemRecognition===true?{recognitionStartError:String(e?.name||"Error")}:{processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
  }
- return {start(){stop();live=true;empty=0;return open();},stop,markAudio,canInitiate,runExclusive,interrupt,get state(){return state;},get active(){return live;}};
+ return {start(){stop();live=true;empty=0;return open();},stop,markAudio,markStage,canInitiate,runExclusive,interrupt,get state(){return state;},get active(){return live;}};
 }
 function words(value){return String(value||"").toLowerCase().match(/[\p{L}\p{N}']+/gu)||[];}
 function isStopPhrase(text){return /^(?:(?:hey )?alfred )?(?:stop(?: talking)?|wait|hold on|be quiet|pause|give me a moment|not now)$/.test(words(text).join(" "));}

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=5"></script>
+<script src="native-hearing.js?v=6"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release9">
@@ -702,7 +702,7 @@ style="display:none">
 
 </main>
 
-<script src="speech-queue.js?v=6"></script>
+<script src="speech-queue.js?v=7"></script>
 <script src="signature.js?v=hearing5-3"></script>
 
 <script src="pocket-voice-core.js?v=05d5-release9"></script>
@@ -979,6 +979,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      if(epoch!==cloneEpoch)return false;
      if(cloneContext.state!=="running")throw Error("Tap Test voice to unlock audio.");
      const started=performance.now();
+     if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstSynthesisMs");
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        stable:true,lead:0.015,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
@@ -990,7 +991,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      voiceStatus.textContent="Preparing speech…";
      // Adaptive playback protects against slow synthesis and audio underruns.
      let rest=String(text).trim();
-     if(prepared){player.push(prepared);rest="";}
+     if(prepared){if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstPCMms");player.push(prepared);rest="";}
      let totalAudio=prepared?prepared.length/AlfredPocketVoice.RATE:0, generationMs=0;
      while(rest&&epoch===cloneEpoch){
        let length=AlfredPocketVoice.phraseLength(rest);
@@ -1001,7 +1002,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
        }
        const line=rest.slice(0,length).trim();rest=rest.slice(length).trimStart();
        const result=await pocketEngine.generate(line,pcm=>{
-         if(epoch===cloneEpoch)player.push(pcm);
+         if(epoch===cloneEpoch){if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstPCMms");player.push(pcm);}
        });
        if(!result.ok||epoch!==cloneEpoch){player.cancel();return false;}
        player.endPhrase();
@@ -1687,6 +1688,7 @@ async function startSelectedHearing({gesture=false}={}){
  nativeReport({keepMicOpen,bargeIn:keepMicOpen?"natural-transcript":"standby"});
  nativeHearing=AlfredNativeHearing.create({
   SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,
+  canFastCommit:text=>typeof AlfredSignature!=="undefined"&&AlfredSignature.fastTurn(text),
   onInterrupt:()=>{interruptVoiceTurn();voiceInitiative?.activity();notice("Listening… please continue.");},
   isBusy:()=>processing||speaking||fastSpeechQueue.running||pocketUtterances.length>0,
   route:text=>current()?handleAlfredTranscript(id,text,false):null,
@@ -2075,13 +2077,14 @@ async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversati
       if(!isCurrent())return false;
       el("waveform").classList.add("speaking");
       return speak(sentence).catch(()=>false);
-    });
+    },{terminalBoundary:typeof nativeMode!=="undefined"&&nativeMode});
     const reply = await (direct || alfredConversationEndpoint.complete(heard,controller.signal,full=>{
       // The queue waits for a complete sentence and shields abbreviations.
-      if(isCurrent()&&!full.includes("Diagnostic:"))early?.update(full);
+      if(isCurrent()&&!full.includes("Diagnostic:")){if(full.trim()&&typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstTextMs");early?.update(full);}
     }));
     clearTimeout(timeout);
     if (!isCurrent()) return;
+    if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstTextMs");
     if(direct)brain.recordExchange(heard,reply);
     if (reply.includes("Diagnostic:")) {
       cancelClone();
@@ -2210,7 +2213,7 @@ if(nativeMode){
   appleSpeechConsent=consent.checked;
   nativeReport({appleConsent:appleSpeechConsent});
   if(!appleSpeechConsent){voiceSession.fault();nativeStatus("Apple speech consent revoked. Microphone stopped.");}
-  else if(nativeCapability?.state==="available")nativeStatus("Apple system speech permitted for this session. Tap microphone to begin.");
+  else if(nativeCapability?.state==="available"){nativeStatus("Apple system speech permitted for this session. Tap microphone to begin.");if(!document.hidden)void prewarmVoice();}
  };
  el("native-install").onclick=async()=>{
   const capability=nativeCapability;
