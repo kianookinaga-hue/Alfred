@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-const worker=()=>new Function('self',readFileSync('whisper-trial-worker.js','utf8')+';return {initRecognizer,decode}')({})
+const worker=()=>new Function('self',readFileSync('whisper-trial-worker.js','utf8')+';return {initRecognizer,decode}')({postMessage(){}})
 for(const mode of ['tiny','base','unsupported','load failure','device loss','gpu']){
  test('local hearing backend '+mode, async()=>{
   const w=worker(), devices=[],pcm=new Float32Array(1600)
@@ -114,3 +114,4 @@ test('ordinary speech resets preload but commands check immediately',async()=>{
  assert.equal(timers.size,0)
  assert.equal(messages.at(-1).text,line)
 })
+

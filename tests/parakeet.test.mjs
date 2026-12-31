@@ -22,7 +22,7 @@ test('Parakeet remains local and requires independent agreement on actions',asyn
  let line='Hello',check='Hello',checks=0
  const hear=run(self,async()=>({text:line}),async()=>{checks++;return {text:check}})
  async function turn(value=.4){
-  await hear({data:{type:'transcribe',audio:new Float32Array(16000).fill(value)}})
+  await hear({data:{type:'transcribe',audio:new Float32Array(48000).fill(value)}})
   return output.pop()
  }
  assert.equal((await turn()).text,'Hello')
@@ -47,7 +47,7 @@ test('Parakeet load failure retries Quick once in the same session',async()=>{
  })})
  await Promise.all([r.load(),r.load()])
  assert.deepEqual(modes,['parakeet','moonshine'])
- assert.deepEqual(states,[['loading','parakeet'],['loading','moonshine'],['ready','moonshine']])
+ assert.deepEqual(states,[['loading','parakeet'],['recovering','moonshine'],['loading','moonshine'],['ready','moonshine']])
  assert.equal(await r.recognize(new Float32Array(1000)),'Hello')
  r.close()
 })
@@ -82,3 +82,4 @@ test('audio activity is distinct from recognition readiness and clears on mute',
  assert.equal(meter.hidden,true)
  assert.equal(tick,null)
 })
+
