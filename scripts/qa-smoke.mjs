@@ -15,7 +15,11 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"alfred-qa",
    const url=new URL(req.url);requests.push({host:url.hostname,path:url.pathname});
    if(url.hostname==="web.push.apple.com")return new Response(null,{status:url.pathname.endsWith("failure")?503:201});
    if(url.hostname==="api.elevenlabs.io")return new Response(new Uint8Array(4800),{headers:{"Content-Type":"audio/pcm"}});
-   if(url.hostname==="generativelanguage.googleapis.com")return Response.json({candidates:[{content:{parts:[{text:"Synthetic audio transcript"}]}}]});
+   if(url.hostname==="generativelanguage.googleapis.com"){
+     if(url.pathname.endsWith("/models"))return Response.json({models:[{name:"models/gemini-2.5-flash-lite",supportedGenerationMethods:["generateContent"]}]});
+     if(url.pathname.includes(":streamGenerateContent"))return new Response('data: {"candidates":[{"content":{"parts":[{"text":"The system is ready. "}]}}]}\n\ndata: {"candidates":[{"content":{"parts":[{"text":"Right away."}]}}]}\n\n',{headers:{"Content-Type":"text/event-stream"}});
+     return Response.json({candidates:[{content:{parts:[{text:"Synthetic audio transcript"}]}}]});
+   }
    return new Response("QA blocked unexpected external request",{status:503});
  }
 }]}));
@@ -35,6 +39,16 @@ try{
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
  r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
+ r=await post("/api/alfred",{message:"Remember I prefer dark interfaces"});
+ check("shared memory command persists",r.ok&&/saved/.test((await r.json()).reply));
+ r=await post("/api/chat",{message:"What do you remember?"});
+ check("legacy text path recalls same profile",r.ok&&/dark interfaces/.test((await r.json()).response));
+ r=await post("/api/alfred",{message:"Log that I need drawer slides"});
+ check("literal voice note is confirmed",r.ok&&/Saved your shared note/.test((await r.json()).reply));
+ r=await post("/api/device-action",{message:"Set a timer for 5 minutes"});
+ check("restricted iPhone action returns a payload, not a completed claim",r.ok&&(await r.json()).action.seconds===300);
+ r=await post("/api/alfred",{message:"Tell me something encouraging.",stream:true});
+ const live=await r.text();check("real Worker streams provider sentences to the original voice adapter",r.ok&&live.includes("The system is ready.")&&live.includes("Right away.")&&live.includes("[DONE]"));
  const voiceKv=await mf.getKVNamespace("MEMORY");
  for(const [path,key,type] of [["/alfred-05d5.wav","voice-05d5-reference-v1","audio/wav"],["/voice-05d5-samples.json","voice-05d5-samples-v1","application/json"]]){
   await voiceKv.put(key,"synthetic-private-test");

@@ -181,7 +181,8 @@ test("scheduled and all conversation paths are wired while the voice engine is u
   const worker=read("worker.js");
   assert.match(worker,/metacognitionIntent\(body\.message\)/);
   assert.match(worker,/metacognitionIntent\(message\)/);
-  assert.match(worker,/awarenessContext\(selfAwareness\) \+ metacognitionContext\(metacognition\)/);
+  assert.match(worker,/runAlfredConversation\(message,env/);
   assert.match(worker,/awarenessContext\(awarenessRecord\)\+metacognitionContext\(metacognition\)/);
-  assert.equal((read("brain.js").match(/metacognitionContext\(metacognition\)/g)||[]).length,2);
+  assert.match(read("brain.js"),/awarenessContext\(awareness\)\+metacognitionContext\(metacognition\)/);
+  assert.match(read("brain.js"),/return runAlfredConversation\(message,env/);
 });

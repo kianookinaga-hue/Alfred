@@ -2,7 +2,8 @@
 export function noteCreateIntent(input) {
   const q = String(input || '').trim();
   const m = q.match(/^(?:(?:hey )?alfred[, ]+)?(?:please )?(?:(?:can|could|would) you )?(?:create|make|write|save|take)\s+(?:a\s+|new\s+|a new\s+)?note\s*(?::\s*|(?:saying|that|with the text)\s+)([\s\S]+)$/i);
-  return m ? {content:m[1].trim()} : null;
+  const log=q.match(/^(?:(?:hey )?alfred[, ]+)?(?:please )?log that (i (?:need|want) .+)$/i);
+  return m ? {content:m[1].trim()} : log ? {content:log[1].trim()} : null;
 }
 export async function createSavedNote(memory, content) {
   if (!memory) return {status:503,error:'Shared storage is unavailable.'};

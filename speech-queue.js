@@ -81,37 +81,45 @@ globalThis.AlfredSpeechQueue = class {
 };
 
 
-// Start the first complete sentence while the model is still generating its reply.
-// Subsequent text remains one continuous performance, rather than one request per token.
+// Start complete sentences as they arrive. The original speech adapter already
+// generates and schedules them in order, including when playback overlaps inference.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.pending=[];this.finished=false; }
+  constructor(enqueue) { this.enqueue=enqueue;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
+  queue(text) {
+    if(!this.first)this.first=text;
+    this.pending.push(Promise.resolve(this.enqueue(text,this.previous.slice(-400))).catch(()=>false));
+    this.previous=text;
+  }
   update(full) {
-    if(this.finished||this.first||typeof full!=="string")return;
+    if(this.finished||typeof full!=="string")return;
     const text=full.trimStart();
-    if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\b/i.test(text))return;
-    // Require a following whitespace character to avoid treating a partial token as a boundary.
-    // Scan past abbreviations rather than getting stuck on the first false boundary.
-    // Short, complete conversational sentences can start TTS immediately.
-    for(const boundary of text.slice(0,221).matchAll(/[.!?]\s+/g)) {
-      const end=boundary.index+1;
-      if(end>220)continue;
-      if(end<10&&!/^(?:yes|no|done|ready|all set|of course)(?:, sir)?[.!]$/i.test(text.slice(0,end)))continue;
-      const first=text.slice(0,end).trim();
-      if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
-      this.first=first;
-      this.pending.push(Promise.resolve(this.enqueue(first,"")));
-      return;
+    if(!text.startsWith(this.consumed))return;
+    let rest=text.slice(this.consumed.length);
+    while(rest) {
+      const trimmed=rest.trimStart(),skip=rest.length-trimmed.length;
+      if(/^(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\s*:/i.test(trimmed))return;
+      let end=0;
+      for(const boundary of trimmed.slice(0,221).matchAll(/[.!?]\s+/g)) {
+        const n=boundary.index+1;
+        if(n>220)continue;
+        if(n<10&&!/^(?:yes|no|done|ready|all set|of course)(?:, sir)?[.!]$/i.test(trimmed.slice(0,n)))continue;
+        const first=trimmed.slice(0,n).trim();
+        if(/\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first))continue;
+        end=n;break;
+      }
+      if(!end)return;
+      this.queue(trimmed.slice(0,end).trim());
+      this.consumed+=rest.slice(0,skip+end);
+      rest=text.slice(this.consumed.length);
     }
   }
   async finish(full) {
     if(this.finished)return false;
     this.finished=true;
     const text=String(full||"").trim();
-    if(!text)return false;
-    // If a provider's final response doesn't agree with the stream, don't replay the first sentence.
-    if(this.first&&!text.startsWith(this.first))return false;
-    const rest=text.slice(this.first.length).trim();
-    if(rest)this.pending.push(Promise.resolve(this.enqueue(rest,this.first.slice(-400))));
+    if(!text||!text.startsWith(this.consumed))return false;
+    const rest=text.slice(this.consumed.length).trim().split(/(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\s*:/i)[0].trim();
+    if(rest)this.queue(rest);
     return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
   }
 };

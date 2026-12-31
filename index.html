@@ -1164,69 +1164,8 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
 
     }
 
-    if (command === "confirm forget memory") {
-
-      memory.facts = [];
-
-      saveMemory();
-
-      return "Your saved facts have been cleared.";
-
-    }
-
-    if (command === "forget memory") {
-
-      return "To erase your saved facts, type confirm forget memory.";
-
-    }
-
-    if (command.startsWith("remember ")) {
-
-      const fact = text.slice(9).trim();
-
-      if (!fact) {
-
-        return "What would you like me to remember?";
-
-      }
-
-      memory.facts.push({
-
-        content: fact.slice(0, 1000),
-
-        created: new Date().toISOString()
-
-      });
-
-      memory.facts =
-        memory.facts.slice(-100);
-
-      saveMemory();
-
-      return "Noted, sir. I've saved that.";
-
-    }
-
-    if (
-      command === "recall" ||
-      command === "what do you remember"
-    ) {
-
-      if (!memory.facts.length) {
-
-        return "I haven't saved any personal facts yet, sir.";
-
-      }
-
-      return memory.facts.map(
-
-        (fact, index) =>
-
-          `${index + 1}. ${fact.content || fact.text || ""}`
-
-      ).join("\n");
-
-    }
+    // Memory commands are handled by the authenticated shared core, so voice,
+    // desktop and iPhone no longer maintain conflicting private fact lists.
 
     const match = command.match(
 
@@ -1345,7 +1284,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
         message,
         stream: Boolean(streamReply),
         history,
-        memory: memory.facts.slice(-20)
+        memory: memory.facts.slice(-100)
           .filter(fact => typeof fact?.content === "string")
           .map(fact => ({ content: fact.content.slice(0, 160) }))
       };
@@ -1401,7 +1340,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let pending = "";
-        let full = "";
+        let full = "", completed = false;
         try {
           while (true) {
             const { value, done } = await reader.read();
@@ -1412,7 +1351,8 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
               const line = raw.trim();
               if (!line.startsWith("data:")) continue;
               const data = line.slice(5).trim();
-              if (!data || data === "[DONE]") continue;
+              if (!data) continue;
+              if (data === "[DONE]") { completed=true; continue; }
               let text;
               try {
                 const event=JSON.parse(data);
@@ -1429,7 +1369,7 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
             if(done)break;
           }
 
-          if (!full.trim()) throw new Error("Empty streamed response");
+          if (!completed || !full.trim()) throw new Error("Incomplete streamed response");
           return full.trim();
         } finally {
           reader.cancel().catch(()=>{});
@@ -1507,6 +1447,8 @@ let speaking=false;function prewarmVoice(){return warmOriginalVoice().catch(e=>{
       const reply = await pending;
       signal?.throwIfAborted();
       addHistory("assistant", reply);
+      if (/^(?:(?:hey )?alfred[, ]+)?confirm forget memory[.! ]*$/i.test(message) &&
+          reply.startsWith("Your saved facts have been cleared")) { memory.facts=[];saveMemory(); }
 
       return reply;
 

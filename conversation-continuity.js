@@ -21,7 +21,8 @@ export async function saveTurn(memory, message, reply) {
   if(typeof reply!=="string"||!reply.trim())return;
   try {
     const shared=await memory.get(HISTORY_KEY,"json");
-    const previous=Array.isArray(shared)?shared:[];
+    const legacy=(!Array.isArray(shared)||!shared.length)?await memory.get("alfred-conversations","json"):null;
+    const previous=Array.isArray(shared)&&shared.length?shared:Array.isArray(legacy)?legacy:[];
     await memory.put(HISTORY_KEY,JSON.stringify([...previous,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));
   } catch { console.warn("[ALFRED] Conversation memory persistence unavailable."); }
 }
