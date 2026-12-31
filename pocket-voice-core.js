@@ -302,17 +302,20 @@
       this.streaming=false;this.probe=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
-      // Optional playback-only gain and peak control, downstream of voice EQ.
-      // The original voice samples/model and default route remain unchanged.
+      // A memoryless playback gain/soft limiter has no attack/release
+      // envelope, so it cannot pump or duck volume in response to peaks.
       let destination=context.destination;
       this.filters=[];
-      if(Number.isFinite(outputGain)&&outputGain>1&&context.createGain&&context.createDynamicsCompressor){
-        const boost=context.createGain(),limiter=context.createDynamicsCompressor();
-        boost.gain.value=Math.min(2,outputGain);
-        limiter.threshold.value=-6;limiter.knee.value=6;limiter.ratio.value=12;
-        limiter.attack.value=.003;limiter.release.value=.12;
-        boost.connect(limiter);limiter.connect(destination);destination=boost;
-        this.output=boost;this.filters.push(boost,limiter);
+      if(Number.isFinite(outputGain)&&outputGain>1&&context.createWaveShaper){
+        const shaper=context.createWaveShaper(),gain=Math.min(2,outputGain);
+        const curve=new Float32Array(4097);
+        for(let i=0;i<curve.length;i++){
+          const x=2*i/(curve.length-1)-1,a=Math.abs(x)*gain;
+          const limited=a<=.72?a:.72+.26*(1-Math.exp(-(a-.72)/.26));
+          curve[i]=Math.sign(x)*limited;
+        }
+        shaper.curve=curve;shaper.connect(destination);destination=shaper;
+        this.output=shaper;this.filters.push(shaper);
       }
       if(context.createBiquadFilter){
         const bass=context.createBiquadFilter(),warmth=context.createBiquadFilter(),mudCut=context.createBiquadFilter(),clarity=context.createBiquadFilter();

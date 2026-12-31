@@ -210,15 +210,15 @@ test("Apple capability does not bypass owner voice verification",async()=>{
  }
 });
 
-function quietHarness(){
+function quietHarness(isBargeEcho=()=>false){
  let clock=0,seq=0,release,timers=new Map(),spoken=[],stops=0;
- const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,onInterrupt:()=>stops++,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:i=>timers.delete(i)});
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,onInterrupt:()=>stops++,isBargeEcho,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:i=>timers.delete(i)});
  const tick=ms=>{clock+=ms;for(const [i,t] of [...timers])if(t.at<=clock&&timers.delete(i))t.fn()};
  return {engine,spoken,last:()=>AppleSR.instances.at(-1),finish:()=>release?.(),tick,stops:()=>stops};
 }
 const speechResults=(r,...texts)=>r.onresult({results:texts.map(t=>Object.assign([{transcript:Array.isArray(t)?t[0]:t}],{isFinal:!Array.isArray(t)}))});
 test("quiet Apple session keeps the mic open across replies and drops accumulated playback-era text",async()=>{
- const h=quietHarness();h.engine.start();const r=h.last();assert.equal(r.continuous,true);
+ const h=quietHarness(t=>ctx.AlfredNativeHearing.playbackEcho(t,["this is Alfred speaking"]));h.engine.start();const r=h.last();assert.equal(r.continuous,true);
  speechResults(r,"Hey Alfred");await flush();h.engine.markAudio();
  assert.equal(r.aborted,undefined);
  speechResults(r,"Hey Alfred",["this is Alfred speaking"]);
@@ -249,4 +249,34 @@ test("quiet Apple mode does not start proactive speech over interim text and nee
 });
 test("keep-mic-open is refused without explicit Apple system permission",()=>{
  const engine=create({SR,keepMicOpen:true,route:t=>t,respond:()=>{}});engine.start();assert.equal(SR.instances.at(-1).continuous,false);engine.stop();
+});
+
+test("quiet natural interruption accepts stable interim speech and keeps its final slot",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();
+ speechResults(r,"Tell me a story");await flush();h.engine.markAudio();
+ speechResults(r,"Tell me a story",["actually can you"]);assert.equal(h.stops(),0);
+ h.tick(130);speechResults(r,"Tell me a story",["actually can you tell me"]);assert.equal(h.stops(),1);assert.equal(h.engine.state,"LISTENING");
+ h.finish();await flush();speechResults(r,"Tell me a story","actually can you tell me the time");await flush();
+ assert.deepEqual(h.spoken,["Tell me a story","actually can you tell me the time"]);assert.equal(h.last(),r);h.finish();await flush();h.engine.stop();
+});
+test("quiet mode recognizes a final interruption even after the same interim result was seen",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();
+ speechResults(r,"Tell me a story");await flush();h.engine.markAudio();
+ speechResults(r,"Tell me a story",["what time"]);assert.equal(h.stops(),0);
+ speechResults(r,"Tell me a story","what time is it");await flush();
+ assert.equal(h.stops(),1);assert.deepEqual(h.spoken,["Tell me a story","what time is it"]);h.finish();await flush();h.engine.stop();
+});
+test("short interim stop interrupts without requiring the name or creating another reply",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();speechResults(r,"Tell me a story");await flush();h.engine.markAudio();
+ speechResults(r,"Tell me a story",["wait"]);assert.equal(h.stops(),1);h.finish();await flush();
+ speechResults(r,"Tell me a story","wait");await flush();assert.deepEqual(h.spoken,["Tell me a story"]);h.engine.stop();
+});
+test("playback text matching rejects short and repeated interim echoes without blocking an unrelated question",async()=>{
+ const echo=ctx.AlfredNativeHearing.playbackEcho,spoken=["We have plenty of time to finish your build, sir."];
+ assert.equal(echo("we have plenty",spoken),true);assert.equal(echo("plenty of time",spoken),true);
+ assert.equal(echo("what is the weather",spoken),false);
+ const h=quietHarness(text=>echo(text,spoken));h.engine.start();const r=h.last();speechResults(r,"Tell me about the build");await flush();h.engine.markAudio();
+ speechResults(r,"Tell me about the build",["we have plenty"]);h.tick(200);
+ speechResults(r,"Tell me about the build","we have plenty of time");await flush();
+ assert.equal(h.stops(),0);h.finish();await flush();h.engine.stop();
 });

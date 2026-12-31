@@ -130,13 +130,16 @@ test('a subsequent sentence arriving just before the scheduled boundary does not
  first.cancel();second.cancel();
 });
 
-test("Apple output gain connects a limiter after the original voice EQ without changing default playback",()=>{
+test("Apple output gain uses a memoryless soft limiter after EQ and leaves default output unchanged",()=>{
  const nodes=[],dest={name:"destination"};
  const make=(name,fields={})=>{const n={name,...fields,connect(to){this.to=to},disconnect(){this.disconnected=true}};nodes.push(n);return n};
- const c={destination:dest,createGain:()=>make("gain",{gain:{}}),createDynamicsCompressor:()=>make("limiter",{threshold:{},knee:{},ratio:{},attack:{},release:{}}),createBiquadFilter:()=>make("eq",{frequency:{},gain:{},Q:{}})};
+ const c={destination:dest,createWaveShaper:()=>make("shaper"),createBiquadFilter:()=>make("eq",{frequency:{},gain:{},Q:{}})};
  const player=new AlfredPocketVoice.StreamPlayer(c,{outputGain:1.8});
- const boost=nodes.find(n=>n.name==="gain"),limiter=nodes.find(n=>n.name==="limiter");
- assert.equal(boost.gain.value,1.8);assert.equal(boost.to,limiter);assert.equal(limiter.to,dest);assert.equal(nodes.at(-1).to,boost);
+ const shaper=nodes.find(n=>n.name==="shaper");
+ assert.equal(shaper.to,dest);assert.equal(nodes.at(-1).to,shaper);
+ assert.ok(Math.abs(shaper.curve[2048+512]-.45)<.0001);
+ assert.ok(shaper.curve.at(-1)<1&&shaper.curve.at(-1)>.9);
+ assert.equal(shaper.curve[2048],0);assert.equal(shaper.curve[0],-shaper.curve.at(-1));
  player.cancel();assert.ok(nodes.every(n=>n.disconnected));
- nodes.length=0;const original=new AlfredPocketVoice.StreamPlayer(c);assert.equal(nodes.some(n=>n.name==="gain"),false);assert.equal(nodes.at(-1).to,dest);original.cancel();
+ nodes.length=0;const original=new AlfredPocketVoice.StreamPlayer(c);assert.equal(nodes.some(n=>n.name==="shaper"),false);assert.equal(nodes.at(-1).to,dest);original.cancel();
 });
