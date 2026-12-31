@@ -118,7 +118,7 @@
   class PocketEngine {
     constructor({makeWorker,makeCompatibilityWorker=null,onStatus=()=>{},clock=()=>performance.now(),timeout=180000,cancelGrace=2500,cacheEntries=1,realtime=false}={}) {
       Object.assign(this,{makeWorker,makeCompatibilityWorker,onStatus,clock,timeout,cancelGrace});
-      this.compatibilitySpent=false;this.realtime=realtime;this.fastHistory=null;
+      this.compatibilitySpent=false;this.realtime=realtime;this.fastHistory=null;this.draft=null;
       this.cacheEntries=Math.max(1,Math.min(4,Math.floor(cacheEntries)||1));this.replies=new Map();
       this.worker=null;this.pending=null;this.warming=null;this.readyDigest=null;this.loading=null;this.modelsReady=false;
     }
@@ -208,6 +208,7 @@
       return promise;
     }
     warm(reference) {
+      if(this.draft&&reference.digest!==this.draft.digest)return this.discardPrimeUnless("").then(()=>this.warm(reference));
       if(this.readyDigest===reference.digest && this.worker) return Promise.resolve();
       if(this.warming){
         if(this.warming.digest!==reference.digest)return Promise.reject(err("Another voice is being restored."));
@@ -230,11 +231,46 @@
       const h=this.fastHistory;
       return !!(this.realtime&&h&&h.digest===this.readyDigest&&this.clock()-h.at<30000);
     }
+    hasUltraHistory() {return this.hasFastHistory()&&this.fastHistory.ratio<=.35;}
+    hasPrimed(text){const d=this.draft;return !!(d&&!d.abandoned&&d.digest===this.readyDigest&&d.text===conversational(String(text).trim()));}
+    // One bounded local neural draft: no playback until exact acceptance.
+    prime(text) {
+      if(!this.realtime||!this.hasFastHistory()||!this.readyDigest||this.pending||this.draft||!validText(text))return false;
+      const key=conversational(text.trim());
+      if(this.replies.get(key)?.digest===this.readyDigest&&this.clock()-this.replies.get(key).at<60000)return false;
+      const row={text:key,digest:this.readyDigest,chunks:[],samples:0,listener:null,abandoned:false,promise:null};
+      row.promise=this.generate(key,pcm=>{
+        if(row.abandoned)return;
+        if(row.listener){row.listener(pcm);return;}
+        row.samples+=pcm.length;
+        if(row.samples>RATE*8){row.abandoned=true;this.cancel();return;}
+        row.chunks.push(pcm.slice());
+      });
+      this.draft=row;
+      row.promise.finally(()=>{if(this.draft===row)this.draft=null;}).catch(()=>{});
+      return true;
+    }
+    discardPrimeUnless(text) {
+      const row=this.draft;
+      if(!row||(!row.abandoned&&row.digest===this.readyDigest&&row.text===conversational(String(text).trim())))return Promise.resolve();
+      row.abandoned=true;row.chunks=[];this.cancel();
+      return row.promise.catch(()=>{}).then(()=>{if(this.draft===row)this.draft=null;});
+    }
     generate(text,onChunk) {
       if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
       if(!this.readyDigest||!this.worker)return Promise.reject(err("Original voice is not ready."));
-      if(this.pending)return Promise.reject(err("The original voice is already busy."));
       text=conversational(text.trim());
+      if(this.draft){
+        const row=this.draft;
+        if(!row.abandoned&&row.text===text&&row.digest===this.readyDigest){
+          this.draft=null;row.listener=onChunk;
+          for(const pcm of row.chunks)onChunk(pcm);
+          row.chunks=[];
+          return row.promise;
+        }
+        return this.discardPrimeUnless("").then(()=>this.generate(text,onChunk));
+      }
+      if(this.pending)return Promise.reject(err("The original voice is already busy."));
       // Bounded, per-reference, in-memory exact audio reuse. No new model,
       // persistent transcript store, or inference request for a cache hit.
       const time=this.clock();
@@ -252,7 +288,7 @@
       if(this.cacheEntries===1)this.replies.clear();
       const chunks=[];
       let samples=0;
-      return this.command("generate",{text,voice:"custom",lowLatency:true,...(this.hasFastHistory()?{fastStart:true}:{})},"stream_ended",pcm=>{
+      return this.command("generate",{text,voice:"custom",lowLatency:true,...(this.hasFastHistory()?{fastStart:true}:{}),...(this.hasUltraHistory()?{ultraStart:true}:{})},"stream_ended",pcm=>{
         samples+=pcm.length;
         if(samples<=RATE*8)chunks.push(pcm.slice());
         onChunk(pcm);
@@ -260,7 +296,7 @@
         // Adopt a smaller startup batch only after actual sustained generation
         // on this exact voice and worker. Interrupts and slow runs revoke it.
         this.fastHistory=result.ok&&result.audioSeconds>=.8&&result.generatedMs<=550*result.audioSeconds?
-          {digest:this.readyDigest,at:this.clock()}:null;
+          {digest:this.readyDigest,at:this.clock(),ratio:result.generatedMs/(1000*result.audioSeconds)}:null;
         if(result.ok&&samples<=RATE*8){
           this.replay={text,digest:this.readyDigest,chunks,seconds:result.audioSeconds,at:this.clock()};
           this.replies.set(text,this.replay);
@@ -271,6 +307,7 @@
       });
     }
     cancel() {
+      if(this.draft){this.draft.abandoned=true;this.draft.chunks=[];}
       const job=this.pending;
       if(job?.type!=="generate" || job.cancelled)return;
       job.cancelled=true;this.fastHistory=null;
@@ -332,9 +369,9 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false}={}) {
       this.completeReply=completeReply;
-      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;
+      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;
       this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
@@ -385,10 +422,13 @@
         // Slow or irregular generation retains the ordinary reserve/full phrase.
         const quick=this.adaptiveStart&&this.held.length>=2&&duration>=320&&(elapsed<=.5*duration||this.fastHistory)&&
           this.previousChunkAt!==null&&now-this.previousChunkAt<=.4*(1000*pcm.length/RATE);
-        if(!this.waitForPhrase&&this.held.length>=2&&(duration>=400||quick)){
+        // Require proven sustained throughput and two current fast frames.
+        const ultra=this.adaptiveStart&&this.ultraHistory&&this.held.length>=2&&duration>=160&&
+          this.previousChunkAt!==null&&now-this.previousChunkAt<=.4*(1000*pcm.length/RATE);
+        if(!this.waitForPhrase&&this.held.length>=2&&(duration>=400||quick||ultra)){
           const caughtUp=this.probe&&this.held.length>=3&&
             duration-this.probe.duration>=400&&now-this.probe.at<=.65*(duration-this.probe.duration);
-          if(quick||elapsed<=.65*duration||caughtUp){
+          if(ultra||quick||elapsed<=.65*duration||caughtUp){
             this.streaming=true;
             this.flush();
           }

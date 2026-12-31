@@ -131,7 +131,7 @@ test("release routes all spoken replies exclusively to Pocket Voice",async()=>{
  assert.doesNotMatch(html,/fastSpeechQueue\.enqueueReply\(/);
  assert.match(assets,/!\/pocket-voice-core\.js/);
  assert.match(worker,/emit\("generation_stopped"\)/);
- assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=56"\)/);
+ assert.match(html,/new Worker\("\.\/inference-worker\.js\?v=57"\)/);
 });
 
 test("ordinary replies use the local engine without a confirmation and never retry through ElevenLabs",async()=>{
@@ -320,4 +320,30 @@ test("V20 only enables two-frame decode after a measured fast original voice; sl
  assert.equal((await render("Third answer.",400)).fastStart,undefined);
  now+=30001;assert.equal(e.hasFastHistory(),false);
  await e.warm(ref("different","b".repeat(64)));assert.equal(e.hasFastHistory(),false);
+});
+
+test("V21 neural speculative audio remains silent until exact confirmation and is reused in order",async()=>{
+ let now=0;const w=new FakeWorker(),e=new P.PocketEngine({makeWorker:()=>w,clock:()=>now,realtime:true,timeout:1000});
+ await e.warm(ref());const first=e.generate("Warm answer",()=>{});now=200;w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");await first;
+ assert.equal(e.hasUltraHistory(),true);
+ assert.equal(e.prime("I am here, sir."),true);
+ assert.equal(w.messages.at(-1).data.ultraStart,true);
+ w.emit("audio_chunk",{data:new Float32Array(1920).fill(.1)});
+ assert.equal(e.draft.chunks.length,1);
+ const heard=[];const accepted=e.generate("I am here, sir.",p=>heard.push(p[0]));
+ assert.equal(heard.length,1);
+ w.emit("audio_chunk",{data:new Float32Array(1920).fill(.2)});w.emit("stream_ended");
+ assert.equal((await accepted).ok,true);
+ assert.equal(heard.length,2);assert.ok(heard[0]<heard[1]);
+ assert.equal(w.messages.filter(m=>m.type==="generate").length,2);
+});
+test("V21 a revised or canceled draft cannot emit audio into the next accepted response",async()=>{
+ let now=0;const w=new FakeWorker(),e=new P.PocketEngine({makeWorker:()=>w,clock:()=>now,realtime:true,timeout:1000});
+ await e.warm(ref());const first=e.generate("Warm answer",()=>{});now=200;w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");await first;
+ assert.equal(e.prime("Draft reply"),true);w.emit("audio_chunk",{data:pcm(.1)});
+ const output=[];const accepted=e.generate("Changed reply",p=>output.push(p[0]));
+ assert.equal(w.messages.at(-1).type,"stop");w.emit("audio_chunk",{data:pcm(.1)});w.emit("generation_stopped");
+ await new Promise(setImmediate);assert.equal(w.messages.at(-1).data.text,"Changed reply");
+ w.emit("audio_chunk",{data:pcm(.5)});w.emit("stream_ended");assert.equal((await accepted).ok,true);
+ assert.deepEqual(output,[.5]);
 });

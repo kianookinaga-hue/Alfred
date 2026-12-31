@@ -7,7 +7,7 @@
    CLOUDFLARE MODEL GATEWAY
 ========================================== */
 
-const BUILD = 56;
+const BUILD = 57;
 
 const ORT_VERSION = "1.18.0";
 
@@ -1404,7 +1404,7 @@ function splitIntoBestSentences(text) {
 
 /* SPEECH GENERATION */
 
-async function startGeneration(text, voiceName, lowLatency = false, fastStart = false) {
+async function startGeneration(text, voiceName, lowLatency = false, fastStart = false, ultraStart = false) {
     if (generationActive) return;
 
     generationActive = true;
@@ -1444,7 +1444,7 @@ async function startGeneration(text, voiceName, lowLatency = false, fastStart = 
                 voiceName,
                 chunks,
                 framesAfterEos,
-                lowLatency, fastStart
+                lowLatency, fastStart, ultraStart
             );
         }
 
@@ -1473,7 +1473,8 @@ async function startGeneration(text, voiceName, lowLatency = false, fastStart = 
 // During the start of a streaming reply decode smaller batches to avoid
 // the original 3-frame / 12-frame startup gap. Larger batches resume when
 // enough audio is buffered. This changes batching, not voice conditioning.
-function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart=false) {
+function playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart=false, ultraStart=false) {
+    if (lowLatency && ultraStart) return 1;
     if (lowLatency && fastStart) return 2;
     if (firstAudio) return 3;
     if (!lowLatency) return 12;
@@ -1498,7 +1499,7 @@ async function runGenerationPipeline(
     voiceName,
     chunks,
     framesAfterEos,
-    lowLatency = false, fastStart = false
+    lowLatency = false, fastStart = false, ultraStart = false
 ) {
     const baseFlowState =
         voiceConditioningCache.get(voiceName);
@@ -1524,6 +1525,7 @@ async function runGenerationPipeline(
     let firstAudio = true;
     let firstAudioAt = null;
     let totalFrames = 0;
+    let decodedFrames = 0;
     let totalFlowTime = 0;
     let totalDecodeTime = 0;
 
@@ -1603,18 +1605,18 @@ async function runGenerationPipeline(
         let chunkTime = 0;
         let chunkEnded = false;
 
-        async function decodePending(last) {
-            if (!pending.length || !isGenerating) {
+        async function decodeFrames(frames, last, frameTime) {
+            if (!frames.length || !isGenerating) {
                 return;
             }
 
-            const frameCount = pending.length;
+            const frameCount = frames.length;
 
             const latents = new Float32Array(
                 frameCount * currentLatentDim
             );
 
-            pending.forEach((frame, index) => {
+            frames.forEach((frame, index) => {
                 latents.set(
                     frame,
                     index * currentLatentDim
@@ -1635,7 +1637,7 @@ async function runGenerationPipeline(
             const elapsed = performance.now() - start;
 
             totalDecodeTime += elapsed;
-            chunkTime += elapsed;
+            decodedFrames += frameCount;
 
             updateStateFromManifestOutputs(
                 mimiState,
@@ -1660,7 +1662,7 @@ async function runGenerationPipeline(
                         decTime: 0,
                         chunkDuration:
                             audio.length / currentSampleRate,
-                        genTimeSec: chunkTime / 1000,
+                        genTimeSec: (frameTime + elapsed) / 1000,
                         isFirst: firstAudio,
                         isLast: last,
                         chunkStart
@@ -1672,10 +1674,24 @@ async function runGenerationPipeline(
             if (firstAudio) firstAudioAt = performance.now();
             firstAudio = false;
             chunkStart = false;
-            chunkTime = 0;
-            pending = [];
+
         }
 
+        // One decoder job can overlap the separate autoregressive session.
+        // Keep decoder state strictly serial and drain even after cancellation.
+        let decodeJob=null,decodeError=null;
+        async function drainDecode(){
+            if(decodeJob){await decodeJob;decodeJob=null;}
+            if(decodeError)throw decodeError;
+        }
+        async function scheduleDecode(last){
+            await drainDecode();
+            if(!pending.length||!isGenerating)return;
+            const frames=pending,frameTime=chunkTime;pending=[];chunkTime=0;
+            if(!ultraStart){await decodeFrames(frames,last,frameTime);return;}
+            decodeJob=decodeFrames(frames,last,frameTime).catch(error=>{decodeError=error;});
+        }
+        try {
         for (let step = 0; step < MAX_FRAMES; step++) {
             if (!isGenerating) break;
 
@@ -1776,16 +1792,16 @@ async function runGenerationPipeline(
 
             const bufferedSeconds = firstAudioAt === null ? 0 : Math.max(
                 0,
-                (totalFrames - pending.length) * currentSamplesPerFrame / currentSampleRate -
+                decodedFrames * currentSamplesPerFrame / currentSampleRate -
                 (performance.now() - firstAudioAt) / 1000
             );
-            const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart && totalFrames<=4);
+            const threshold = playbackDecodeThreshold(firstAudio, lowLatency, bufferedSeconds, fastStart && totalFrames<=4, ultraStart && totalFrames<=2);
 
             if (
                 finalFrame ||
                 pending.length >= threshold
             ) {
-                await decodePending(
+                await scheduleDecode(
                     finalFrame &&
                     chunkIndex === chunks.length - 1
                 );
@@ -1796,6 +1812,8 @@ async function runGenerationPipeline(
                 break;
             }
         }
+
+        } finally { await drainDecode(); }
 
         if (
             chunkEnded &&
@@ -1954,7 +1972,7 @@ self.onmessage = async function (event) {
             await startGeneration(
                 data.text,
                 data.voice || currentVoiceName,
-                data.lowLatency === true, data.fastStart === true
+                data.lowLatency === true, data.fastStart === true, data.ultraStart === true
             );
         }
 

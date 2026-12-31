@@ -57,7 +57,7 @@ test('only complete local exchanges finish on the shorter pause',async()=>{
 })
 test('Hawaii clock questions are local without intercepting other requests',()=>{
  const html=readFileSync('index.html','utf8')
- const fn=new Function('getTime','getDate',html.slice(html.indexOf('  function localCommand(text)'),html.indexOf('    if (command === "clear conversation")'))+'return null;}return localCommand')(()=> '7:15 AM HST',()=> 'Wednesday')
+ const fn=new Function('getTime','getDate',html.slice(html.indexOf('  function previewReadOnly(text)'),html.indexOf('    if (command === "clear conversation")'))+'return null;}return localCommand')(()=> '7:15 AM HST',()=> 'Wednesday')
  assert.equal(fn('Alfred, what time is it?'),'It’s 7:15 AM in Hawaii, sir.')
  assert.equal(fn("What's today's date?"),'It’s Wednesday in Hawaii, sir.')
  for(const line of ['What time is it in London?','What day is it tomorrow?','What time is it and call David','What is on my calendar?'])assert.equal(fn(line),null)

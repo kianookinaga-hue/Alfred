@@ -12,7 +12,7 @@
 <link rel="preload" as="script" href="speech-queue.js?v=20">
 <link rel="preload" as="script" href="signature.js?v=19">
 <link rel="preload" as="script" href="main-thread-worker-shim.js?v=49">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=20">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=21">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -708,7 +708,7 @@ style="display:none">
 <script src="speech-queue.js?v=20"></script>
 <script src="signature.js?v=19"></script>
 
-<script src="pocket-voice-core.js?v=20"></script>
+<script src="pocket-voice-core.js?v=21"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -939,8 +939,8 @@ const pocketIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platfor
 const pocketEngine=new AlfredPocketVoice.PocketEngine({
  realtime:typeof nativeMode!=="undefined"&&nativeMode,
  cacheEntries:typeof nativeMode!=="undefined"&&nativeMode?4:1,
- makeWorker:()=>new Worker("./inference-worker.js?v=56"),
- makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=56"):null,
+ makeWorker:()=>new Worker("./inference-worker.js?v=57"),
+ makeCompatibilityWorker:pocketIOS&&typeof MainThreadWorkerShim!=="undefined"?()=>new MainThreadWorkerShim("./inference-worker.js?v=57"):null,
  onStatus:status=>{voiceStatus.textContent="Original voice: "+status;}
 });
 // The owner requested the original clone as the only spoken-reply engine.
@@ -976,6 +976,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
    speaking=true;
    try{
      if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstPhraseMs");
+     if(typeof nativeReport==="function"&&typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeReport({voicePipeline:{primed:pocketEngine.hasPrimed?.(text)===true,fast:pocketEngine.hasFastHistory?.()===true,ultra:pocketEngine.hasUltraHistory?.()===true}});
      unlockCloneAudio();
      const prepared=!preview&&AlfredSignature.prepared(String(text).trim(),AlfredPocketVoice.approved());
      if(!cloneContext)throw Error("Audio is unavailable on this device.");
@@ -991,7 +992,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstSynthesisMs");
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,fastHistory:!preview&&pocketEngine.hasFastHistory?.()===true,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
+       stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,fastHistory:!preview&&pocketEngine.hasFastHistory?.()===true,ultraHistory:!preview&&pocketEngine.hasUltraHistory?.()===true,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
        onFirst:at=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeHearing.markAudio(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      item.player=player;
@@ -1195,18 +1196,19 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
   }
 
 
-  function localCommand(text) {
-
-    const command =
-      text.toLowerCase().trim();
-
-    // Resolve only standalone clock questions. Keep other locations and
-    // calendar requests on their existing routes.
-    const clockQuery=command.replace(/^(?:hey )?alfred[, ]+/,"").replace(/[.!?]+$/,"");
+  // Pure local clock inference is safe on a draft; actions remain final-only.
+  function previewReadOnly(text) {
+    const clockQuery=text.toLowerCase().trim().replace(/^(?:hey )?alfred[, ]+/,"").replace(/[.!?]+$/,"");
     if(/^(?:what time is it|what['’]s the time|tell me the time)(?: in hawaii)?$/.test(clockQuery))
       return "It’s "+getTime().replace(/ HST$/,"")+" in Hawaii, sir.";
     if(/^(?:what day is it|what['’]s (?:the date|today['’]s date)|what is today['’]s date)$/.test(clockQuery))
       return "It’s "+getDate()+" in Hawaii, sir.";
+    return null;
+  }
+  function localCommand(text) {
+    const command=text.toLowerCase().trim();
+    const clock=previewReadOnly(text);
+    if(clock!==null)return clock;
 
     if (command === "clear conversation") {
 
@@ -1554,6 +1556,7 @@ function resetAlfredAccess(){try{localStorage.removeItem('alfred-key')}catch{}lo
     mode: "NEURAL",
 
     respond,
+    previewReadOnly,
     recordExchange(input,reply){
       addHistory("user",input);
       addHistory("assistant",reply);
@@ -1660,13 +1663,25 @@ function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.
 
 let nativeHearing=null,nativeCapability=null,nativePreparing=false,appleSpeechConsent=false,appleQuietMic=false,appleAutoAudio=false;
 const nativeDebug={state:"IDLE",latencyMs:null,path:"checking"};
+function nativeDraftReply(text){
+ const key=AlfredSignature.fastTurn(text)?AlfredSignature.intent(text):null;
+ return key?AlfredSignature.lines[key]:brain.previewReadOnly?.(text)||null;
+}
 const nativeSpeculation=typeof AlfredSpeculativeTurn==="undefined"?null:new AlfredSpeculativeTurn({
- classify:text=>AlfredSignature.fastTurn(text)?AlfredSignature.intent(text):null,
- prepare:key=>{if(active&&!document.hidden&&!processing&&!speaking)AlfredSignature.prepared(AlfredSignature.lines[key],AlfredPocketVoice.approved());}
+ classify:nativeDraftReply,
+ prepare:text=>{
+  if(!active||document.hidden||processing||speaking||holding||localStorage.getItem("alfred-muted")==="1")return;
+  const approval=AlfredPocketVoice.approved();
+  if(AlfredSignature.prepared(text,approval))return;
+  if(pocketReference&&pocketEngine.readyDigest===pocketReference.digest&&
+     (approval?approval.sourceId===pocketReference.sourceId&&approval.digest===pocketReference.digest:pocketReference.sourceId===AlfredPocketVoice.BUNDLED))
+    pocketEngine.prime(text);
+ }
 });
 function nativeReport(patch){
  if(!nativeMode)return;
  if(patch.hasInterim===false||patch.state==="PROCESSING"||patch.state==="SPEAKING"||patch.state==="IDLE")nativeSpeculation?.clear();
+ if(typeof pocketEngine!=="undefined"&&(patch.state==="IDLE"||patch.state==="LISTENING"&&patch.hasInterim===false))void pocketEngine.discardPrimeUnless?.("");
  if(typeof navigator!=="undefined"&&navigator.audioSession&&nativeDebug.path!=="local-fallback")patch={...patch,audioSessionType:navigator.audioSession.type,audioSessionState:navigator.audioSession.state};
  const changed=Object.entries(patch).some(([key,value])=>nativeDebug[key]!==value);
  if(patch.commitReason)nativeDebug.serverTiming=null;
@@ -1750,7 +1765,7 @@ async function startSelectedHearing({gesture=false}={}){
  nativeReport({keepMicOpen,bargeIn:keepMicOpen?"natural-transcript":"standby"});
  nativeHearing=AlfredNativeHearing.create({
   SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,adaptiveEndpoint:true,liveDuplex:true,realtimeEndpoint:true,
-  onInterim:text=>{if(current()){notice(text);nativeSpeculation?.observe(text);}},
+  onInterim:text=>{if(current()){notice(text);void pocketEngine.discardPrimeUnless(nativeDraftReply(text)||"");nativeSpeculation?.observe(text);}},
   onActivity:()=>voiceInitiative?.activity(),
   canFastCommit:text=>typeof AlfredSignature!=="undefined"&&AlfredSignature.fastTurn(text),
   onInterrupt:()=>{interruptVoiceTurn();voiceInitiative?.activity();notice("Listening… please continue.");},
@@ -2135,6 +2150,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversati
     notice(heard);
 
     const simple=AlfredSignature.intent(heard);
+    if(typeof pocketEngine!=="undefined")void pocketEngine.discardPrimeUnless?.(simple?AlfredSignature.lines[simple]:brain.previewReadOnly?.(heard)||"");
     const direct=simple?AlfredSignature.lines[simple]:batCommand(heard.replace(/^hey\s+alfred\b/i,"Alfred"));
     if(!isCurrent())return;
     // The voice engine has its own inactivity timeout. Never let a network
