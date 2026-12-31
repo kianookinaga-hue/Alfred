@@ -296,7 +296,7 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},onSchedule=()=>{},clock=()=>performance.now()}={}) {
       this.completeReply=completeReply;
       this.stable=stable;
       this.streaming=false;this.probe=null;
@@ -311,7 +311,7 @@
         bass.connect(warmth);warmth.connect(mudCut);mudCut.connect(clarity);clarity.connect(context.destination);
         this.output=bass;this.filters=[bass,warmth,mudCut,clarity];
       }
-      this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
+      this.context=context;this.lead=lead;this.onFirst=onFirst;this.onSchedule=onSchedule;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
     push(pcm) {
@@ -320,7 +320,9 @@
       if(this.stable){
         // Probe throughput before letting the clock run. A fixed two-second
         // reserve cannot sustain a producer slower than real time.
-        if(this.streaming&&this.next>this.context.currentTime+0.06){
+        // A ready chunk can still join the existing timeline even with <60 ms left.
+        // Do not falsely declare starvation and hold the remainder of the phrase.
+        if(this.streaming&&this.next>=this.context.currentTime){
           this.schedule(pcm);
           return;
         }
@@ -388,11 +390,12 @@
       b.getChannelData(0).set(pcm);
       const n=c.createBufferSource();n.buffer=b;n.connect(this.output);
       const now=c.currentTime;
-      if(this.first && this.next<now){this.underruns++;}
-      // Keep 285 ms of scheduling headroom including the first chunk.
-      // After a gap, rebuild the full recovery buffer.
+      const previousEnd=this.first?this.next:(this.notBefore||0);
+      if(previousEnd>0 && previousEnd<now){this.underruns++;}
+      // Schedule on the audio clock without inserting silence between ready chunks.
+      // A genuinely stalled producer still needs to rebuild its reserve.
       const lead=this.lead??(this.first?0.35:Math.max(0.045,0.285-b.duration));
-      const at=(!this.first||this.next<now)?Math.max(this.notBefore||0,now+lead):this.next;
+      const at=previousEnd>0&&previousEnd>=now?previousEnd:now+lead;
       // Smooth only true onsets, never the boundaries of contiguous chunks.
       if(!this.first||this.next<now){
         const samples=b.getChannelData(0), ramp=Math.min(72,samples.length);
@@ -405,11 +408,34 @@
       try{n.start(at);}catch(e){end();throw e;}
       this.next=at+b.duration;
       if(!this.first){this.first=true;this.onFirst(at);}
+      this.onSchedule({at,end:this.next,now,previousEnd});
     }
     disconnect(){for(const node of this.filters||[])node.disconnect();this.filters=[];}
     async drain(){this.flush();await this.last;this.disconnect();return this.first&&!this.cancelled;}
     cancel(){this.disconnect();this.held=[];this.heldSamples=0;this.cancelled=true;for(const [n,end] of Array.from(this.nodes)){try{n.stop();}catch{}end();}}
   }
 
-  root.AlfredPocketVoice={phraseLength,conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer};
+  // Session-local latency observation: no audio, transcript, or identifiers.
+  // The audio clock predicts scheduled playback, not sound arriving at the ear.
+  function createTurnMetrics(speechEndedAt,{clock=()=>performance.now()}={}){
+    const began=Number.isFinite(speechEndedAt)?speechEndedAt:null;
+    let transcriptAt=null,firstTextAt=null,firstAudioAt=null,lastEnd=null,gaps=0,gapMs=0;
+    const delta=at=>began===null||at===null?null:Math.max(0,Math.round(at-began));
+    return {
+      transcript(){if(transcriptAt===null)transcriptAt=clock();},
+      text(){if(firstTextAt===null)firstTextAt=clock();},
+      schedule({at,end,now}){
+        if(firstAudioAt===null)firstAudioAt=clock()+Math.max(0,at-now)*1000;
+        if(lastEnd!==null && at-lastEnd>0.005){gaps++;gapMs+=(at-lastEnd)*1000;}
+        lastEnd=end;
+      },
+      snapshot(){const scheduledMs=delta(firstAudioAt);return {
+        targetMs:1000,transcriptMs:delta(transcriptAt),firstTextMs:delta(firstTextAt),
+        scheduledMs,withinTarget:scheduledMs===null?null:scheduledMs<=1000,
+        schedulingGaps:gaps,gapMs:Math.round(gapMs)
+      };}
+    };
+  }
+
+  root.AlfredPocketVoice={phraseLength,conversational,RATE,APPROVAL,BUNDLED,chooseSavedVoice,pcmCopy,readSavedVoices,approved,approve,revoke,loadReference,PocketEngine,StreamPlayer,createTurnMetrics};
 })(globalThis);
