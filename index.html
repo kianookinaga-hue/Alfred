@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script>const hybridMode=AlfredHybrid.mode(location.search);let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
+<script src="native-hearing.js?v=1"></script>
+<script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
 <!-- voice-bootstrap -->
@@ -533,6 +534,11 @@ style="display:none">
   </div>
 
   <div id="notice" role="status"></div>
+  <div id="native-controls" hidden>
+    <p id="native-status" role="status">Checking local native hearing…</p>
+    <button id="native-install" type="button" hidden>Install device language</button>
+    <a href="/">Use original browser hearing</a>
+  </div>
   <div id="hybrid-controls" hidden>
     <button type="button" id="hybrid-play">Play Alfred / warm voice</button>
     <button type="button" id="hybrid-dismiss">Dismiss reply</button>
@@ -601,6 +607,7 @@ style="display:none">
     <small>Reminders stay active. Reopen Alfred after changing your voice settings.</small>
   <div id="mic-level" hidden style="text-align:center;font-size:12px;color:var(--muted)"></div>
     <div id="voice-status" role="status" style="font-size:11px;color:#828b94"></div>
+    <a href="/?native=1">Experimental native iPhone hearing</a>
     <label for="hearing-quality">On-device transcription</label>
     <select id="hearing-quality"><option value="moonshine" selected>Quick · Moonshine Tiny English</option><option value="parakeet">Parakeet · English (experimental, 662 MB)</option><option value="tiny">Whisper Tiny English</option><option value="gpu">Experimental · Tiny English GPU (larger download, CPU fallback)</option><option value="base">Accuracy · Base English (larger download, may be slower)</option></select>
     <small>Parakeet runs on this device. Use Wi-Fi for the first load. It needs substantial memory and can be slower. Switch back to Quick if it fails.</small>
@@ -1585,6 +1592,51 @@ async function speakInitiative(id,text,source){
 
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
 
+let nativeHearing=null,nativeCapability=null,nativePreparing=false;
+function nativeStatus(text){el("native-status").textContent=text;}
+async function prepareNativeHearing(){
+ if(nativePreparing)return;
+ nativePreparing=true;nativeCapability=null;
+ try{
+  const capability=await AlfredNativeHearing.probe(window);
+  if(capability.state==="available"){
+   // Native Web Speech exposes text, not the raw frames required by our
+   // existing speaker identity service. Never bypass an enrolled gate.
+   const speaker=await ownerSpeakerRequest("status",getAccessKey(),undefined,AbortSignal.timeout(10000));
+   if(speaker.configured===true||localStorage.getItem("alfred-owner-enrolled")==="1")
+    nativeCapability={state:"unsupported",reason:"Owner voice verification requires original browser hearing."};
+   else nativeCapability=capability;
+  }else nativeCapability=capability;
+  el("native-install").hidden=nativeCapability.state!=="downloadable";
+  nativeStatus(nativeCapability.state==="available"?"Device-only speech available. Tap microphone to begin.":nativeCapability.state==="downloadable"?"Download English device language, then tap microphone.":nativeCapability.reason+" Tap microphone to use original local hearing.");
+ }catch{nativeCapability={state:"blocked"};nativeStatus("Owner recognition status could not be verified. Try reopening Alfred.");}
+ finally{nativePreparing=false;}
+}
+function activationNeeded(message){const e=Error(message);e.name="AudioActivationRequired";return e;}
+async function startSelectedHearing({gesture=false}={}){
+ if(!nativeMode)return startBarge({gesture});
+ if(!gesture)throw activationNeeded("Tap the microphone to start native hearing.");
+ if(!nativeCapability)throw activationNeeded("Wait for the native hearing check, then tap the microphone.");
+ if(nativeCapability.state==="downloadable"||nativeCapability.state==="blocked")throw activationNeeded("Complete the native hearing setup first.");
+ if(nativeCapability.state!=="available"){
+  nativeStatus(nativeCapability.reason+" Using original local browser hearing.");
+  return startBarge({gesture});
+ }
+ const id=session;
+ setVoiceAudioSession("play-and-record");
+ const current=()=>active&&id===session&&!document.hidden;
+ nativeHearing=AlfredNativeHearing.create({
+  SR:nativeCapability.SR,visible:current,
+  isBusy:()=>processing||speaking||fastSpeechQueue.running||pocketUtterances.length>0,
+  route:text=>current()?handleAlfredTranscript(id,text,false):null,
+  respond:text=>submitVoiceTurn(id,async()=>text),
+  onStatus:text=>{if(current())nativeStatus(text);},
+  onFault:text=>{if(current()){nativeStatus(text);voiceSession.fault();}}
+ });
+ const started=nativeHearing.start();
+ if(started){notice("Native microphone ready. Speak to Alfred.");void prewarmVoice();}
+ return started;
+}
 async function startBarge({gesture=false}={}) {
   const id = session;
   try {
@@ -1791,6 +1843,7 @@ async function startBarge({gesture=false}={}) {
 
 let captureSpeakerAbort;
 function stopBarge() {
+  nativeHearing?.stop();nativeHearing=null;
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;
 
   if (captureNode) {
@@ -2005,7 +2058,7 @@ const voiceSession=createHandsFreeSession({
   if(!gesture&&!hasStoredAccess()){const e=Error("Tap the screen once to unlock Alfred's voice.");e.name="AudioActivationRequired";throw e;}
   getAccessKey();active=true;session++;conversationAttention.opened();localStorage.removeItem("alfred-muted");
   setVoiceAudioSession("play-and-record");warmVoice();el("mic").setAttribute("aria-pressed","true");notice("Connecting hands-free…");
-  return startBarge({gesture});
+  return startSelectedHearing({gesture});
  },
  stop:stopCapture,
  onState:({enabled,phase})=>{
@@ -2042,6 +2095,18 @@ try{
 }catch{}
 try{el("hearing-quality").value=({tiny:"tiny",gpu:"gpu",base:"base",parakeet:"parakeet",moonshine:"moonshine"})[localStorage.getItem("alfred-hearing")]||"moonshine";
  el("hearing-quality").onchange=e=>localStorage.setItem("alfred-hearing",e.target.value);}catch{}
+if(nativeMode){
+ el("native-controls").hidden=false;
+ el("native-install").onclick=async()=>{
+  const capability=nativeCapability;
+  if(capability?.state!=="downloadable")return;
+  const button=el("native-install");button.disabled=true;nativeStatus("Installing device language…");
+  try{if(!await AlfredNativeHearing.install(capability.SR))throw Error("Install failed");await prepareNativeHearing();}
+  catch{nativeStatus("Language installation failed. Use original browser hearing.");}
+  finally{button.disabled=false;}
+ };
+ void prepareNativeHearing();
+}
 if(!speechCoreMode&&!hybridMode)void voiceSession.refresh();
 const rows=document.querySelectorAll('.status-row .status');['READY','LOCAL',voiceNames[currentVoiceProvider()].toUpperCase(),'READY','OFF'].forEach((x,i)=>{if(rows[i])rows[i].textContent=x});setInterval(()=>{if(rows[4])rows[4].textContent=active?'ON':'OFF'},500);
 document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tile').forEach(x=>x.classList.toggle('active',x===b));const p=b.dataset.page;el('home').style.display=p==='alfred'?'block':'none';el('dashboard').style.display=p==='alfred'?'grid':'none';el('module').style.display=p==='alfred'?'none':'block';el('module-title').textContent=p.toUpperCase();const d=el('module-description');el('voice-settings').hidden=p!=='settings';d.textContent=p==='memory'?brain.getMemory().map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' • ')||'No saved facts.':p==='activity'?'Conversation records: '+brain.getHistory().length:p==='settings'?'Alfred uses the original on-device voice. Listen to verify the voice matches your original clone.':'This module is not connected to the replicated intelligence engine.'});

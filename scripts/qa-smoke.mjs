@@ -39,6 +39,12 @@ try{
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
  r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
+ r=await mf.dispatchFetch(origin+"/?native=1",{headers:{Cookie:cookie}});
+ check("signed native hearing mode serves original UI with native adapter",r.ok&&(await r.text()).includes("native-hearing.js"));
+ r=await mf.dispatchFetch(origin+"/native-hearing.js",{redirect:"manual"});
+ check("native hearing adapter is private",!r.ok||!(await r.text()).includes("AlfredNativeHearing={probe,install,create}"));
+ r=await mf.dispatchFetch(origin+"/native-hearing.js",{headers:{Cookie:cookie}});
+ check("signed native hearing adapter is delivered",r.ok&&(await r.text()).includes("AlfredNativeHearing={probe,install,create}"));
  for(const authorization of ["Bearer stale-key","Bearer session",null]){
   r=await mf.dispatchFetch(origin+"/api/speaker/status",{method:"POST",headers:{Origin:origin,Cookie:cookie,...(authorization?{Authorization:authorization}:{})},body:"{}"});
   check("signed browser microphone authorization "+(authorization||"cookie only"),r.status===200);

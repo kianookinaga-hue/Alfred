@@ -109,9 +109,9 @@ test("actual index wiring auto-starts microphone, suspends it and restores it af
  const c=vm.createContext({Promise,Date,document:doc,navigator,window:{addEventListener:(name,fn)=>winCallbacks[name]=fn},
   localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
   active:false,session:0,turn:0,playbackGuard:ctx.createPlaybackGuard(),conversationAttention:ctx.createConversationAttention(),voiceFocusMode:false,holding:false,heldSpeech:"",latestSpeech:"",lastTranscript:"",lastPlaybackFrame:0,
-  transcriptionAbort:null,processing:false,captureAfter:0,captureContext:null,speechCoreMode:false,hybridMode:false,
+  transcriptionAbort:null,processing:false,captureAfter:0,captureContext:null,speechCoreMode:false,hybridMode:false,nativeMode:false,
   getAccessKey:()=>storage.get("alfred-key"),warmVoice:()=>{},setVoiceAudioSession:()=>{},stopBarge:()=>{},cancelClone:()=>{},
-  startBarge:async()=>true,notice:t=>notices.push(t),el:id=>{if(!els.has(id))els.set(id,{textContent:"",attrs:{},classList:{remove:()=>{}},setAttribute(k,v){this.attrs[k]=v}});return els.get(id);}
+  startBarge:async()=>true,startSelectedHearing:async()=>true,notice:t=>notices.push(t),el:id=>{if(!els.has(id))els.set(id,{textContent:"",attrs:{},classList:{remove:()=>{}},setAttribute(k,v){this.attrs[k]=v}});return els.get(id);}
  });
  vm.runInContext(await readFile(new URL("../voice-capture.js",import.meta.url),"utf8"),c);
  vm.runInContext(html.slice(begin,end),c);
