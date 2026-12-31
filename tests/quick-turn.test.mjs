@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 const context={performance,AbortController,setTimeout,clearTimeout}
 vm.createContext(context)
-for(const path of ['voice-capture.js','speech-queue.js'])vm.runInContext(readFileSync(path,'utf8'),context)
+for(const path of ['voice-capture.js','speech-queue.js','pocket-voice-core.js'])vm.runInContext(readFileSync(path,'utf8'),context)
 test('natural pauses remain intact during accelerated response generation',()=>{
  const d=context.createUtteranceDetector(16000)
  const feed=(n,v)=>{for(let i=1;i<=n;i++)if(d.push(new Float32Array(1024).fill(v)))return i;return 0}
@@ -14,7 +14,7 @@ test('natural pauses remain intact during accelerated response generation',()=>{
  feed(7,.1);assert.equal(feed(5,0),0);feed(5,.1);assert.equal(feed(20,0),11)
 })
 test('first sentence is queued before reasoning ends, no duplicate and a single receipt',async()=>{
- const html=readFileSync('index.html','utf8'),a=html.indexOf('async function submitVoiceTurn')
+ const html=readFileSync('index.html','utf8'),a=html.indexOf('function showVoiceTurnMetrics')
  const calls=[],receipts=[],first='I have checked the garage, sir.',rest='The doors are closed.'
  Object.assign(context,{active:true,processing:false,turn:0,session:1,AlfredSignature:{intent:()=>null},batCommand:()=>null,
  el:()=>({classList:{add(){},remove(){}}}),notice(){},cancelClone(){},conversationAttention:{spoke(){}},voiceInitiative:null,
