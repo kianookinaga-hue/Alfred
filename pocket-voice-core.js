@@ -296,20 +296,32 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now()}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1}={}) {
       this.completeReply=completeReply;
       this.stable=stable;
       this.streaming=false;this.probe=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
+      // Optional playback-only gain and peak control, downstream of voice EQ.
+      // The original voice samples/model and default route remain unchanged.
+      let destination=context.destination;
+      this.filters=[];
+      if(Number.isFinite(outputGain)&&outputGain>1&&context.createGain&&context.createDynamicsCompressor){
+        const boost=context.createGain(),limiter=context.createDynamicsCompressor();
+        boost.gain.value=Math.min(2,outputGain);
+        limiter.threshold.value=-6;limiter.knee.value=6;limiter.ratio.value=12;
+        limiter.attack.value=.003;limiter.release.value=.12;
+        boost.connect(limiter);limiter.connect(destination);destination=boost;
+        this.output=boost;this.filters.push(boost,limiter);
+      }
       if(context.createBiquadFilter){
         const bass=context.createBiquadFilter(),warmth=context.createBiquadFilter(),mudCut=context.createBiquadFilter(),clarity=context.createBiquadFilter();
         bass.type="highpass";bass.frequency.value=62;bass.Q.value=0.707;
         warmth.type="lowshelf";warmth.frequency.value=165;warmth.gain.value=2.4;
         mudCut.type="peaking";mudCut.frequency.value=340;mudCut.Q.value=1.2;mudCut.gain.value=-1.2;
         clarity.type="peaking";clarity.frequency.value=3100;clarity.Q.value=1.0;clarity.gain.value=2.4;
-        bass.connect(warmth);warmth.connect(mudCut);mudCut.connect(clarity);clarity.connect(context.destination);
-        this.output=bass;this.filters=[bass,warmth,mudCut,clarity];
+        bass.connect(warmth);warmth.connect(mudCut);mudCut.connect(clarity);clarity.connect(destination);
+        this.output=bass;this.filters.push(bass,warmth,mudCut,clarity);
       }
       this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
       this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;

@@ -6,10 +6,10 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=3"></script>
+<script src="native-hearing.js?v=4"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release7">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -540,6 +540,8 @@ style="display:none">
     <div id="apple-speech-controls" hidden>
       <p>Apple system speech uses Safari's built-in recognizer. Audio may be sent to Apple or the browser's speech service for processing; offline recognition is not guaranteed. No new paid API is used.</p>
       <label><input id="apple-speech-consent" type="checkbox" autocomplete="off"> I allow Apple system speech processing for this session.</label>
+      <p><label><input id="apple-quiet-mic" type="checkbox" autocomplete="off"> Quiet microphone mode (fewer activation sounds)</label></p>
+      <p>Quiet mode keeps Apple speech recognition open while Alfred speaks. Apple may receive surrounding sound and Alfred's playback. Say "Alfred, stop" to interrupt. iOS may still restart the mic.</p>
       <p><a href="/?native=1">Use verified local-only native hearing instead</a></p>
     </div>
     <a id="apple-speech-link" href="/?native=1&amp;apple=1" hidden>Try Apple system speech (may use remote processing)</a>
@@ -702,7 +704,7 @@ style="display:none">
 <script src="speech-queue.js?v=6"></script>
 <script src="signature.js?v=hearing5-3"></script>
 
-<script src="pocket-voice-core.js?v=05d5-release6"></script>
+<script src="pocket-voice-core.js?v=05d5-release7"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -978,7 +980,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      const started=performance.now();
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
-       stable:true,lead:0.015,
+       stable:true,lead:0.015,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
        onFirst:at=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeHearing.markAudio(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
      item.player=player;
@@ -1599,14 +1601,14 @@ async function speakInitiative(id,text,source){
 
 function wav(parts,rate){const count=parts.reduce((n,p)=>n+p.length,0),len=Math.floor(count*16000/rate),all=new Float32Array(count);let at=0;for(const p of parts){all.set(p,at);at+=p.length}const b=new ArrayBuffer(44+len*2),v=new DataView(b);const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};str(0,'RIFF');v.setUint32(4,36+len*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,len*2,true);for(let i=0;i<len;i++){const x=Math.max(-1,Math.min(1,all[Math.floor(i*rate/16000)]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return b}
 
-let nativeHearing=null,nativeCapability=null,nativePreparing=false,appleSpeechConsent=false;
+let nativeHearing=null,nativeCapability=null,nativePreparing=false,appleSpeechConsent=false,appleQuietMic=false;
 const nativeDebug={state:"IDLE",latencyMs:null,path:"checking"};
 function nativeReport(patch){
  if(!nativeMode)return;
  const changed=Object.entries(patch).some(([key,value])=>nativeDebug[key]!==value);
  Object.assign(nativeDebug,patch);
  if(changed)el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
- if(nativeDebug.path!=="local-fallback"&&patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();void startNativeBargeMonitor();}
+ if(nativeDebug.path!=="local-fallback"&&patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();if(!nativeDebug.keepMicOpen)void startNativeBargeMonitor();}
  else if(patch.state)stopNativeBargeMonitor();
 }
 let nativeMonitor=null;
@@ -1679,8 +1681,11 @@ async function startSelectedHearing({gesture=false}={}){
  const id=session;
  setVoiceAudioSession("play-and-record");
  const current=()=>active&&id===session&&!document.hidden&&(!appleSpeechMode||appleSpeechConsent);
+ const keepMicOpen=allowSystemRecognition&&typeof appleQuietMic!=="undefined"&&appleQuietMic;
+ nativeReport({keepMicOpen,bargeIn:keepMicOpen?"spoken-stop":"standby"});
  nativeHearing=AlfredNativeHearing.create({
-  SR:nativeCapability.SR,visible:current,allowSystemRecognition,
+  SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,
+  onInterrupt:()=>{interruptVoiceTurn();voiceInitiative?.activity();notice("Listening… please continue.");},
   isBusy:()=>processing||speaking||fastSpeechQueue.running||pocketUtterances.length>0,
   route:text=>current()?handleAlfredTranscript(id,text,false):null,
   respond:text=>submitVoiceTurn(id,async()=>text),
@@ -2179,6 +2184,16 @@ if(nativeMode){
  el("apple-speech-link").hidden=appleSpeechMode;
  const consent=el("apple-speech-consent");
  consent.checked=false;
+ const quietMic=el("apple-quiet-mic");
+ quietMic.checked=false;
+ quietMic.onchange=()=>{
+  if(!appleSpeechMode)return;
+  appleQuietMic=quietMic.checked;
+  // This changes microphone lifetime and must take effect only after a
+  // fresh user gesture, not by silently switching a running session.
+  if(active){voiceSession.fault();nativeStatus("Microphone mode changed. Tap microphone to begin again.");}
+  nativeReport({quietMicRequested:appleQuietMic});
+ };
  consent.onchange=()=>{
   if(!appleSpeechMode)return;
   appleSpeechConsent=consent.checked;

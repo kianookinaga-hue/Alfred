@@ -209,3 +209,44 @@ test("Apple capability does not bypass owner voice verification",async()=>{
   assert.equal(out.state,configured||enrolled?"unsupported":"available");
  }
 });
+
+function quietHarness(){
+ let clock=0,seq=0,release,timers=new Map(),spoken=[],stops=0;
+ const engine=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,onInterrupt:()=>stops++,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:i=>timers.delete(i)});
+ const tick=ms=>{clock+=ms;for(const [i,t] of [...timers])if(t.at<=clock&&timers.delete(i))t.fn()};
+ return {engine,spoken,last:()=>AppleSR.instances.at(-1),finish:()=>release?.(),tick,stops:()=>stops};
+}
+const speechResults=(r,...texts)=>r.onresult({results:texts.map(t=>Object.assign([{transcript:Array.isArray(t)?t[0]:t}],{isFinal:!Array.isArray(t)}))});
+test("quiet Apple session keeps the mic open across replies and drops accumulated playback-era text",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();assert.equal(r.continuous,true);
+ speechResults(r,"Hey Alfred");await flush();h.engine.markAudio();
+ assert.equal(r.aborted,undefined);
+ speechResults(r,"Hey Alfred",["this is Alfred speaking"]);
+ h.finish();await flush();h.tick(400);
+ speechResults(r,"Hey Alfred","this is Alfred speaking");await flush();
+ assert.deepEqual(h.spoken,["Hey Alfred"]);assert.equal(h.last(),r);
+ speechResults(r,"Hey Alfred","this is Alfred speaking","What time is it");await flush();
+ assert.deepEqual(h.spoken,["Hey Alfred","What time is it"]);h.finish();await flush();
+ h.engine.stop();assert.equal(r.aborted,true);
+});
+test("quiet Apple mode supports explicit spoken interruption without reopening recognition",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();
+ speechResults(r,"Tell me a story");await flush();h.engine.markAudio();
+ speechResults(r,"Tell me a story","Alfred, stop");
+ assert.equal(h.stops(),1);assert.equal(h.engine.state,"LISTENING");assert.equal(h.last(),r);
+ h.finish();await flush();h.tick(400);speechResults(r,"Tell me a story","Alfred, stop","Hello again");await flush();
+ assert.deepEqual(h.spoken,["Tell me a story","Hello again"]);h.finish();await flush();h.engine.stop();
+});
+test("quiet Apple mic only restarts if the system ends the session during an answer",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();speechResults(r,"Hello");await flush();h.engine.markAudio();
+ r.onend();h.tick(1000);assert.equal(h.last(),r);h.finish();await flush();h.tick(240);assert.notEqual(h.last(),r);h.engine.stop();
+});
+test("quiet Apple mode does not start proactive speech over interim text and needs no new mic after initiative",async()=>{
+ const h=quietHarness();h.engine.start();const r=h.last();h.tick(1200);speechResults(r,["hello"]);
+ assert.equal(h.engine.canInitiate(),false);speechResults(r);h.tick(1200);
+ assert.equal(h.engine.canInitiate(),true);let finish;const play=h.engine.runExclusive(()=>new Promise(r=>finish=r));h.engine.markAudio();assert.equal(r.aborted,undefined);
+ finish(true);await play;assert.equal(h.last(),r);assert.equal(h.engine.state,"LISTENING");h.engine.stop();
+});
+test("keep-mic-open is refused without explicit Apple system permission",()=>{
+ const engine=create({SR,keepMicOpen:true,route:t=>t,respond:()=>{}});engine.start();assert.equal(SR.instances.at(-1).continuous,false);engine.stop();
+});

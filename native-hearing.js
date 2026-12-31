@@ -30,19 +30,26 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
- let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,state="IDLE",speechActive=false,listeningSince=null,lastActivity=null;
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+ const continuous=allowSystemRecognition===true&&keepMicOpen===true;
+ let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
  const setState=value=>{state=value;emit();};
  const cancelSoft=()=>{if(soft!==null)cancel(soft);soft=null;};
  const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;speechActive=false;};
  function markAudio(at=now()){if(!live||(state!=="PROCESSING"&&state!=="SPEAKING"))return;const patch=committedAt===null?{}:{latencyMs:Math.max(0,Math.round(at-committedAt))};committedAt=null;state="SPEAKING";emit(patch);}
  function canInitiate(){return live&&visible()&&state==="LISTENING"&&!interim&&!speechActive&&!isBusy()&&lastActivity!==null&&now()-lastActivity>=INITIATIVE_QUIET_MS;}
- async function runExclusive(play){if(!canInitiate())return false;const token=epoch;retire();setState("PROCESSING");try{return await play();}finally{if(live&&epoch===token){setState("IDLE");later();}}}
- function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;retire();setState("IDLE");later(0);return true;}
+ function resumeListening(ms=240){
+  if(!live)return;
+  if(continuous&&current){if(state==="PROCESSING"||state==="SPEAKING")quietUntil=now()+350;clearInterim();lastActivity=now();setState("LISTENING");onStatus("Native hearing · listening");}
+  else later(ms);
+ }
+ function pauseRecognition(){if(continuous&&current)clearInterim();else retire();}
+ async function runExclusive(play){if(!canInitiate())return false;const token=epoch;pauseRecognition();setState("PROCESSING");try{return await play();}finally{if(live&&epoch===token)resumeListening();}}
+ function interrupt(){if(!live||state!=="SPEAKING")return false;epoch++;committedAt=null;pauseRecognition();resumeListening(0);return true;}
  const clear=()=>{if(timer!==null)cancel(timer);timer=null;if(watchdog!==null)cancel(watchdog);watchdog=null;};
  function retire(){clearInterim();const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
- function stop(){live=false;epoch++;clear();retire();committedAt=null;setState("IDLE");}
+ function stop(){live=false;epoch++;clear();retire();committedAt=null;quietUntil=0;setState("IDLE");}
  function fault(reason){stop();onFault(reason);}
  function later(ms=240){
   if(!live)return;setState("IDLE");
@@ -58,9 +65,10 @@ function create({SR,route,respond,allowSystemRecognition=false,isBusy=()=>false,
     if(!("processLocally" in r))throw Error("Local-only native hearing is unavailable.");
     r.processLocally=true;if(r.processLocally!==true)throw Error("Could not enforce device-only recognition.");
    }
-   r.lang=LANG;r.continuous=false;r.interimResults=true;r.maxAlternatives=1;
-   current=r;const token=epoch;
-   const valid=()=>live&&current===r&&epoch===token;
+   r.lang=LANG;r.continuous=continuous;r.interimResults=true;r.maxAlternatives=1;
+   current=r;let finalCursor=0,discardThrough=0,ended=false;
+   const valid=()=>live&&current===r;
+   const turnBusy=()=>state==="PROCESSING"||state==="SPEAKING"||isBusy();
    watchdog=delay(()=>{if(valid())fault("Native hearing did not start. Use the local browser fallback.");},5000);
    listeningSince=null;
    // Normal silence is not a microphone failure. Only rapid empty cycles
@@ -72,29 +80,53 @@ function create({SR,route,respond,allowSystemRecognition=false,isBusy=()=>false,
     if(empty>=3){fault(reason);return;}
     emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty});later(ms);
    }
-   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);setState("LISTENING");onStatus("Native hearing · listening");};
-   r.onspeechstart=()=>{if(valid()&&!isBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();emit();onStatus("Native hearing · speech detected");}};
-   r.onspeechend=()=>{if(valid()){speechEnd=now();speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
+   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);setState("LISTENING");onStatus("Native hearing · listening");};
+   r.onspeechstart=()=>{if(valid()&&!turnBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();emit();onStatus("Native hearing · speech detected");}};
+   r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
    function scheduleSoft(){
     // A stable partial can precede a pause within a sentence. Respect
     // an explicit speech-start until final/end/speech-end arrives.
-    if(speechActive||!interim||soft!==null)return;
+    if(continuous||speechActive||!interim||soft!==null)return;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
     soft=delay(()=>{soft=null;if(valid()&&!speechActive)commit(interim,"interim");},Math.max(0,INTERIM_SOFT_COMMIT_MS-(now()-stableSince)));
    }
    function commit(text,reason){
-    if(!valid()||isBusy()||!text.trim())return;
-    if(isEcho(text)){retire();setState("IDLE");later();return;}
+    if(!valid()||turnBusy()||!text.trim())return;
+    if(isEcho(text)){if(ended)retire();else pauseRecognition();resumeListening();return;}
     const endpoint=speechEnd??changedAt??now();
-    empty=0;retire();
+    empty=0;const token=epoch;if(ended)retire();else pauseRecognition();
     let accepted;try{accepted=route(text.trim());}catch{fault("Native transcript routing failed.");return;}
-    if(typeof accepted!=="string"||!accepted.trim()){setState("IDLE");later();return;}
+    if(typeof accepted!=="string"||!accepted.trim()){resumeListening();return;}
     committedAt=endpoint;state="PROCESSING";emit({commitReason:reason,latencyMs:null});
     onStatus("Native hearing · responding");
-    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token){committedAt=null;setState("IDLE");later();}});
+    Promise.resolve().then(()=>{if(live&&epoch===token)return respond(accepted.trim());}).catch(()=>{}).finally(()=>{if(live&&epoch===token){committedAt=null;resumeListening();}});
    }
    r.onresult=event=>{
-    if(!valid()||isBusy())return;
+    if(!valid())return;
+    if(continuous){
+     // Continuous Web Speech results include all earlier final segments.
+     // Advance past handled results, and discard playback-era interim slots
+     // even if their final result arrives after Alfred has finished speaking.
+     discardThrough=Math.max(finalCursor,Math.min(discardThrough,event.results.length));
+     let end=finalCursor;
+     while(end<event.results.length&&event.results[end].isFinal)end++;
+     const start=Math.max(finalCursor,discardThrough);
+     const text=Array.from({length:Math.max(0,end-start)},(_,i)=>String(event.results[start+i][0]?.transcript||"").trim()).join(" ").trim();
+     finalCursor=end;
+     if(turnBusy()||now()<quietUntil){
+      discardThrough=Math.max(discardThrough,event.results.length);
+      if(state==="SPEAKING"&&/^(?:hey )?alfred[ ,]+(?:stop(?: talking)?|wait|hold on|be quiet)[.!?]*$/i.test(text)&&!isEcho(text)){
+       onInterrupt();interrupt();
+      }
+      return;
+     }
+     interim=Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>String(event.results[Math.max(end,discardThrough)+i][0]?.transcript||"").trim()).join(" ").trim();
+     if(interim){changedAt=now();lastActivity=changedAt;emit();}
+     if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=now();lastActivity=changedAt;commit(text,"final");}
+     else emit();
+     return;
+    }
+    if(isBusy())return;
     let text="",final=true;
     for(let i=0;i<event.results.length;i++){const result=event.results[i];const part=String(result[0]?.transcript||"").trim();if(part)text+=(text?" ":"")+part;if(!result.isFinal)final=false;}
     if(!text||isEcho(text)){cancelSoft();interim="";changedAt=null;lastActivity=now();emit();return;}
@@ -102,8 +134,8 @@ function create({SR,route,respond,allowSystemRecognition=false,isBusy=()=>false,
     if(final){commit(text,"final");return;}
     scheduleSoft();
    };
-   r.onerror=e=>{if(!valid())return;if(e.error==="no-speech"){emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
-   r.onend=()=>{if(!valid())return;if(interim&&!isBusy()){commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
+   r.onerror=e=>{if(!valid())return;if(e.error==="no-speech"){if(continuous&&turnBusy()){retire();return;}emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
+   r.onend=()=>{if(!valid())return;ended=true;if(continuous&&turnBusy()){retire();return;}if(interim&&!isBusy()){commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
    r.start();return true;
   }catch(e){emit(allowSystemRecognition===true?{recognitionStartError:String(e?.name||"Error")}:{processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
  }
