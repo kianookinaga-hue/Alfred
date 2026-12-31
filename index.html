@@ -7,9 +7,9 @@
 <title>ALFRED</title>
 <link rel="preload" as="script" href="voice-capture.js?v=19">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-turn-latency7">
-<link rel="modulepreload" href="./auditory-recognizer.mjs">
+<link rel="modulepreload" href="./auditory-recognizer.mjs?v=hearing-recovery1">
 <link rel="modulepreload" href="./whisper-local.js">
-<link rel="modulepreload" href="./duplex-engine.mjs?v=stable5">
+<link rel="modulepreload" href="./duplex-engine.mjs?v=hearing-recovery1">
 <link rel="modulepreload" href="./voice-initiative.mjs?v=6">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -1679,9 +1679,9 @@ async function startBarge({gesture=false}={}) {
     const speakerAbort=new AbortController();
     captureSpeakerAbort=speakerAbort;
     const speakerKey=getAccessKey();
-    const hearingModules=Promise.all([import("./auditory-recognizer.mjs"),import("./whisper-local.js")]);
+    const hearingModules=Promise.all([import("./auditory-recognizer.mjs?v=hearing-recovery1"),import("./whisper-local.js")]);
     hearingModules.catch(()=>{});
-    const duplexModules=Promise.all([import("./duplex-engine.mjs?v=stable5"),import("./voice-initiative.mjs?v=6")]);
+    const duplexModules=Promise.all([import("./duplex-engine.mjs?v=hearing-recovery1"),import("./voice-initiative.mjs?v=6")]);
     duplexModules.catch(()=>{});
     const meter=el("mic-level");
     let lastFrame=-Infinity,lastSound=-Infinity,hearingState="Connecting";
@@ -1700,7 +1700,7 @@ async function startBarge({gesture=false}={}) {
     },{once:true});
     function hearingStatus(state,quality){
       const name=quality==="parakeet"?"Parakeet":quality==="moonshine"?"Quick":"Whisper";
-      hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:"Recognition unavailable";
+      hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:state==="recovering"?"Recovering with "+name:"Recognition unavailable";
       showInput();
     }
     const recognizerReady=hearingModules.then(([adapter])=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=adapter.createLocalRecognizer({onStatus:hearingStatus,quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
@@ -1740,6 +1740,7 @@ async function startBarge({gesture=false}={}) {
       respond:(text,signal,metadata)=>submitVoiceTurn(id,async()=>text,signal,metadata),
       onPartial:()=>{lastInputAt=performance.now();if(!processing&&!speaking&&!fastSpeechQueue.running){voiceInitiative?.sound();notice("Listening…");}},
       onError:error=>{if(active&&id===session)notice("Recognition interrupted: "+error.message+". Listening again…");},
+      onRejected:reason=>{if(active&&id===session&&!processing&&!speaking){notice(reason==="speaker"?"I could not verify the speaker. Please repeat that.":"I heard sound, but no clear words. Please repeat that.");}},
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
     });
     duplex.start();
@@ -1825,7 +1826,7 @@ async function startBarge({gesture=false}={}) {
     captureMute.connect(context.destination);
     notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
     micGraphReady=true;lastInputAt=performance.now();
-    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
+    hearingReady.then(()=>{if(active&&id===session)startInitiative();}).catch(error=>{if(active&&id===session){notice("Local speech recognition unavailable. Check the microphone and Hearing status in Settings, then reconnect.");}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;
