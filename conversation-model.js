@@ -50,6 +50,8 @@ export async function runConversation(env, workersModel, options) {
     const result=await dedicatedReply(env,options);
     return publicReply(result,options.stream);
   }
+  // Avoid an exception and provider discovery on Workers-AI-only deployments.
+  if(!env.GEMINI_API_KEY&&env.AI)return workersConversation(env,workersModel,options);
   try {
     if((!configuredConversationModel(env)&&Date.now()<catalogCooldownUntil)||Date.now()<(search?searchCooldownUntil:conversationCooldownUntil)) {
       if(search)return searchUnavailable(options,"Gemini is in a quota cooldown.");
@@ -60,6 +62,10 @@ export async function runConversation(env, workersModel, options) {
     if(search)return searchUnavailable(options, "The search provider could not complete the request.");
     if(options.signal?.aborted||!env.AI)throw error;
     console.warn("Gemini conversation unavailable; using Workers AI");
+    return workersConversation(env,workersModel,options);
+  }
+}
+async function workersConversation(env,workersModel,options){
     const {signal,...aiOptions}=options;
     signal?.throwIfAborted();
     const result = await env.AI.run(workersModel, aiOptions);
@@ -72,7 +78,6 @@ export async function runConversation(env, workersModel, options) {
       : result?.choices?.[0]?.message?.content;
     if (typeof response !== "string" || !response.trim()) throw new Error("Workers AI returned no response.");
     return { response, model: workersModel, grounding: null };
-  }
 }
 
 // Preserve the streaming contract of the voice client, but select a source before speaking.

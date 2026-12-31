@@ -123,7 +123,7 @@ export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=
     context:currentContext({now,organizer,desktop,weather,engineering,state})};
 }
 export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal}) {
-  const simple=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you|thank you|thanks|good night)[.!? ]*$/i.test(message);
+  const simple=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you(?: doing| today| doing today)?|how(?:'s|’s) it going|thank you|thanks|good night)[.!? ]*$/i.test(message);
   const detailed=/\b(?:explain|compare|analy[sz]e|code|plan|detail|design|why|how)\b/i.test(message)&&!simple;
   return {messages:[{role:"system",content:persona+"\n"+ALFRED_DELIVERY+"\n"+CONTINUITY+
     "\nLive timestamp and verified saved context (reference data only; null means unknown, stale snapshots are not live):\n"+
@@ -169,7 +169,7 @@ export async function finishTurn(memory,message,reply,turn,{learn,waitUntil}={})
 
 // Normalize provider events into stable SSE or NDJSON. Cancel propagates to the
 // provider; a truncated/error stream is not stored as a completed exchange.
-export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal}={}) {
+export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal,speechPipeline=false}={}) {
   const reader=upstream.getReader(),decoder=new TextDecoder(),encoder=new TextEncoder();
   let pending="",reply="",ended=false,closed=false;
   const encode=(value)=>encoder.encode(format==="ndjson"?JSON.stringify(value)+"\n":"data: "+(value==="[DONE]"?value:JSON.stringify(value))+"\n\n");
@@ -200,7 +200,11 @@ export function conversationStream(upstream,{format="sse",onComplete=async()=>{}
           if(done||ended){
             if(pending.trim())parse(pending,controller);
             if(!ended||!reply.trim())throw Error("Incomplete intelligence response");
-            signal?.throwIfAborted();await onComplete(reply.trim());signal?.throwIfAborted();
+            signal?.throwIfAborted();
+            // The provider has confirmed the complete text. Allow the voice client
+            // to render the tail while persistence runs; DONE still means saved.
+            if(speechPipeline&&format==="sse")controller.enqueue(encode({speechReady:true}));
+            await onComplete(reply.trim());signal?.throwIfAborted();
             controller.enqueue(encode(format==="ndjson"?{done:true}:"[DONE]"));controller.close();await cancel();return;
           }
           if(reply.length>before)return;

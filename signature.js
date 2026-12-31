@@ -28,12 +28,15 @@
   return null;
  }
  const keyFor=text=>Object.keys(lines).find(k=>lines[k]===text.replace("I am curious","I'm curious"));
+ let cached=null;
  function prepared(text,approval){
   if(approval)return null;
   const key=keyFor(text);
   const data=key&&root.AlfredSamples?.[key];
   if(typeof data!=="string"||data.length>600000||data.length<6400||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
   if(data.length%4!==0)return null;
+  if(cached?.key===key&&cached.data===data)return cached.pcm;
+  const remember=pcm=>{cached={key,data,pcm};return pcm;};
   // Decode the little-endian PCM directly without two temporary sample arrays.
   const raw=atob(data);
   if(raw.length%2)return null;
@@ -48,9 +51,9 @@
   for(let start=0;start+block<=Math.min(pcm.length,24000);start+=block){
    let energy=0;
    for(let i=start;i<start+block;i++)energy+=pcm[i]*pcm[i];
-   if(energy>=block*0.002**2)return start>=7200?pcm.subarray(start-2400):pcm;
+   if(energy>=block*0.002**2)return remember(start>=7200?pcm.subarray(start-2400):pcm);
   }
-  return pcm;
+  return remember(pcm);
  }
  function fastTurn(text){
   if(/[,;:…–—-]$/.test(text.trim()))return false;

@@ -120,13 +120,39 @@ globalThis.AlfredEarlySpeech = class {
       rest=text.slice(this.consumed.length);
     }
   }
-  async finish(full) {
+  // The provider terminal marker is not a persistence receipt. Queue only
+  // confirmed text now; finish still waits for the normal successful DONE.
+  seal(full) {
     if(this.finished)return false;
     this.finished=true;
     const text=String(full||"").trim();
     if(!text||!text.startsWith(this.consumed))return false;
     const rest=text.slice(this.consumed.length).trim().split(/(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?(?:sources?|references|citations|bibliography)\s*:/i)[0].trim();
     if(rest)this.queue(rest);
+    this.sealed=text;
+    return true;
+  }
+  async finish(full) {
+    if(this.completed)return false;
+    this.completed=true;
+    if(!this.finished&&!this.seal(full))return false;
+    if(this.sealed!==String(full||"").trim())return false;
     return this.pending.length>0&&(await Promise.all(this.pending)).every(Boolean);
   }
+};
+
+
+// Read-only speculation on stable interim text. Never dispatch a model, action,
+// memory write or playback here. Only prepare existing local signature audio.
+globalThis.AlfredSpeculativeTurn = class {
+  constructor({classify,prepare,delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),stableMs=180}){
+    Object.assign(this,{classify,prepare,delay,cancel,stableMs});this.timer=null;this.draft="";
+  }
+  observe(text){
+    if(text===this.draft)return;
+    this.clear();this.draft=text;
+    const intent=this.classify(text);
+    if(intent)this.timer=this.delay(()=>{this.timer=null;if(this.draft===text)this.prepare(intent);},this.stableMs);
+  }
+  clear(){if(this.timer!==null)this.cancel(this.timer);this.timer=null;this.draft="";}
 };

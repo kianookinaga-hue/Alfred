@@ -175,7 +175,7 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
     return parsed.fact===candidate?candidate:parsed.fact===null?null:undefined;
   }:null;
   const persist=reply=>finishTurn(env.MEMORY,message,reply,turn,{learn,waitUntil});
-  if(stream)return conversationStream(result,{format,onComplete:persist,signal});
+  if(stream)return conversationStream(result,{format,onComplete:persist,signal,speechPipeline:body.speechPipeline===true});
   const reply=typeof result?.response==="string"?result.response.trim():"";
   if(!reply)throw Error("Alfred returned no response");
   signal?.throwIfAborted();await persist(reply);
