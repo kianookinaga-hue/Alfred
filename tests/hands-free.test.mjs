@@ -106,7 +106,7 @@ test("actual index wiring auto-starts microphone, suspends it and restores it af
  const callbacks={},winCallbacks={},storage=new Map([["alfred-key","synthetic-test-key"]]),els=new Map(),notices=[];
  const doc={hidden:false,addEventListener:(name,fn)=>callbacks[name]=fn};
  const navigator={onLine:true};
- const c=vm.createContext({Promise,Date,document:doc,navigator,window:{addEventListener:(name,fn)=>winCallbacks[name]=fn},
+ const c=vm.createContext({Promise,Date,performance,document:doc,navigator,window:{addEventListener:(name,fn)=>winCallbacks[name]=fn},
   localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
   active:false,session:0,turn:0,playbackGuard:ctx.createPlaybackGuard(),conversationAttention:ctx.createConversationAttention(),voiceFocusMode:false,holding:false,heldSpeech:"",latestSpeech:"",lastTranscript:"",lastPlaybackFrame:0,
   transcriptionAbort:null,processing:false,captureAfter:0,captureContext:null,speechCoreMode:false,
@@ -114,10 +114,14 @@ test("actual index wiring auto-starts microphone, suspends it and restores it af
   startBarge:async()=>true,notice:t=>notices.push(t),el:id=>{if(!els.has(id))els.set(id,{textContent:"",attrs:{},classList:{remove:()=>{}},setAttribute(k,v){this.attrs[k]=v}});return els.get(id);}
  });
  vm.runInContext(await readFile(new URL("../voice-capture.js",import.meta.url),"utf8"),c);
+ vm.runInContext(await readFile(new URL("../release-voice-lab.js",import.meta.url),"utf8"),c);
  vm.runInContext(html.slice(begin,end),c);
  const flush=()=>new Promise(r=>setImmediate(r)),state=()=>vm.runInContext("voiceSession.state().phase",c);
  await flush();assert.equal(state(),"active");assert.equal(c.active,true);assert.match(els.get("voice-session-label").textContent,/Hands-free/);
+ vm.runInContext('releaseVoiceLab.start("synthetic device"); releaseVoiceLab.begin("Hey Alfred");',c);
  doc.hidden=true;callbacks.visibilitychange();assert.equal(c.active,false);assert.equal(state(),"standby");
+ assert.equal(vm.runInContext("releaseVoiceLab.active",c),false);
+ assert.equal(vm.runInContext("releaseVoiceLab.snapshot().latestHeard",c),"");
  doc.hidden=false;callbacks.visibilitychange();await flush();assert.equal(state(),"active");
  els.get("mic").onclick();await flush();assert.equal(state(),"off");assert.equal(storage.get("alfred-hands-free-v1"),"off");
  winCallbacks.pageshow();winCallbacks.online();await flush();assert.equal(state(),"off");assert.equal(c.active,false);
