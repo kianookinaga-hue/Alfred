@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
-<link rel="preload" as="script" href="voice-capture.js?v=18">
+<link rel="preload" as="script" href="voice-capture.js?v=19">
 <link rel="preload" as="script" href="pocket-voice-core.js?v=05d5-release6">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -681,7 +681,7 @@ style="display:none">
 
 <script src="pocket-voice-core.js?v=05d5-release6"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
-<script src="voice-capture.js?v=18"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
+<script src="voice-capture.js?v=19"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
 function unlockCloneAudio(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!cloneContext || cloneContext.state==="closed")cloneContext=new A();cloneContext.resume().catch(()=>{});}catch{}}
 async function savedClones(){return new Promise((resolve,reject)=>{const q=indexedDB.open('pocket-voice-db',1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('voices'))q.result.createObjectStore('voices',{keyPath:'id',autoIncrement:true})};q.onerror=()=>reject(q.error);q.onsuccess=()=>{const db=q.result;const req=db.transaction('voices','readonly').objectStore('voices').getAll();req.onsuccess=()=>{db.close();resolve(req.result)};req.onerror=()=>{db.close();reject(req.error)}}})}
@@ -1691,7 +1691,7 @@ async function startBarge({gesture=false}={}) {
     },{once:true});
     function hearingStatus(state,quality){
       const name=quality==="parakeet"?"Parakeet":quality==="moonshine"?"Quick":"Whisper";
-      hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:"Recognition unavailable";
+      hearingState=state==="ready"?name+" ready":state==="loading"?"Loading "+name:state==="recovering"?"Recovering "+name:"Recognition unavailable";
       showInput();
     }
     const recognizerReady=Promise.resolve().then(()=>{if(speakerAbort.signal.aborted)throw Error("Capture canceled");const recognizer=createLocalRecognizer({onStatus:hearingStatus,quality:el("hearing-quality").value});speakerAbort.signal.addEventListener("abort",()=>recognizer.close(),{once:true});const hearingReady=recognizer.load();hearingReady.catch(()=>{});return {recognizer,hearingReady};});
@@ -2162,3 +2162,4 @@ if(speechCoreMode){
 </script><script src="./mobile-workspace.js?v=3"></script><script src="./vengeance-ui.js?v=3"></script>
 <script>VengeanceUI.mount("alfred");</script>
 </body></html>
+

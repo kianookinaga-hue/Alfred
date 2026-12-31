@@ -398,7 +398,7 @@ function createTurnPreview(decode,signal,isSimple=null){
 // Match delayed fragments across streamed sentences, never store them on disk.
 function rejectCapturedSpeech(utterance,echo){
  return text=>echo(text)||(utterance.brief===true&&
-   !/^(?:(?:hey )?alfred[ ,]+)?(?:stop|wait|hi|hello|hey|thanks|hold on)[.!?]*$/i.test(String(text).trim()));
+   !/^(?:(?:(?:hey )?alfred[ ,]+)?(?:stop|wait|hi|hello|hey|thanks|hold on)|(?:hey|hello|hi)[ ,]+alfred|alfred)[.!?]*$/i.test(String(text).trim()));
 }
 function createPlaybackGuard(history=[]){
  const words=s=>String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(/ +/);
@@ -530,3 +530,4 @@ async function restoreEchoCancellation(track){
   await track.applyConstraints({...track.getConstraints?.(),echoCancellation:{exact:true}});
  }catch{} // Retain the microphone and transcript guard on unsupported hardware.
 }
+
