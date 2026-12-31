@@ -19,7 +19,7 @@ export function createDuplexEngine({
   reply?.abort();interrupt();
   const controller=new AbortController();reply=controller;
   Promise.resolve().then(()=>{
-   if(current(generation)&&!controller.signal.aborted)return respond(accepted.trim(),controller.signal);
+   if(current(generation)&&!controller.signal.aborted)return respond(accepted.trim(),controller.signal,metadata);
   }).catch(error=>{
    if(current(generation)&&!controller.signal.aborted)onError(error);
   });
@@ -40,7 +40,7 @@ export function createDuplexEngine({
        if(result?.error)throw result.error;
        const text=local?result.text:await recognize(job.audio,proof);
        if(job.rejectTranscript?.(text))continue;
-       accepted=publish(text,{ownerVerified:proof?.matched===true},job.generation);
+       accepted=publish(text,{ownerVerified:proof?.matched===true,speechEndedAt:Number.isFinite(job.audio?.speechEndedAt)?job.audio.speechEndedAt:null},job.generation);
       }
      }
     }catch(error){if(current(job.generation))onError(error);}
