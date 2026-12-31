@@ -47,7 +47,7 @@ test('Parakeet load failure retries Quick once in the same session',async()=>{
  })})
  await Promise.all([r.load(),r.load()])
  assert.deepEqual(modes,['parakeet','moonshine'])
- assert.deepEqual(states,[['loading','parakeet'],['loading','moonshine'],['ready','moonshine']])
+ assert.deepEqual(states,[['loading','parakeet'],['recovering','moonshine'],['loading','moonshine'],['ready','moonshine']])
  assert.equal(await r.recognize(new Float32Array(1000)),'Hello')
  r.close()
 })
