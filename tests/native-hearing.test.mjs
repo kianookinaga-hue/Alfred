@@ -19,9 +19,9 @@ test("download capability is explicit, no microphone start",async()=>{
 });
 const flush=()=>new Promise(setImmediate);
 function harness(){
- let timers=new Map(),id=0,spoken=[],statuses=[],faults=[],release;
- const engine=create({SR,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},onStatus:t=>statuses.push(t),onFault:t=>faults.push(t),delay:f=>{timers.set(++id,f);return id},cancel:i=>timers.delete(i)});
- return {engine,spoken,statuses,faults,finish:()=>release?.(),run(){const tasks=[...timers.values()];timers.clear();tasks.forEach(f=>f())},last:()=>SR.instances.at(-1)};
+ let timers=new Map(),id=0,spoken=[],statuses=[],faults=[],release,clock=0;
+ const engine=create({SR,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>release=r)},onStatus:t=>statuses.push(t),onFault:t=>faults.push(t),now:()=>clock,delay:f=>{timers.set(++id,f);return id},cancel:i=>timers.delete(i)});
+ return {engine,spoken,statuses,faults,advance:ms=>clock+=ms,finish:()=>release?.(),run(){const tasks=[...timers.values()];timers.clear();tasks.forEach(f=>f())},last:()=>SR.instances.at(-1)};
 }
 function result(r,t,final=true){r.onresult({resultIndex:0,results:[Object.assign([{transcript:t}],{isFinal:final})]})}
 test("one final result routes once; no mic during reply; rearm after playback",async()=>{
@@ -64,7 +64,7 @@ test("unchanged interim commits once after 750 ms; changed text resets timer",as
  let finish;
  const engine=create({SR,route:t=>t,respond:t=>{replies.push(t);return new Promise(r=>finish=r)},now:()=>clock,onDebug:p=>debug.push(p),delay:(fn,ms)=>{timers.set(++n,{fn,at:clock+ms});return n},cancel:i=>timers.delete(i)});
  engine.start();let r=SR.instances.at(-1);
- r.onspeechstart();assert.equal(engine.canInitiate(),false);
+ assert.equal(engine.canInitiate(),false);
  result(r,"Alfred",false);tick(400);result(r,"Alfred status",false);tick(400);result(r,"Alfred status",false);
  tick(349);await flush();assert.equal(replies.length,0);tick(1);await flush();
  assert.deepEqual(replies,["Alfred status"]);assert.equal(engine.state,"PROCESSING");
@@ -79,7 +79,7 @@ test("proactive playback locks native recognition and re-arms after completion",
  const h=harness();h.engine.start();const r=h.last();
  r.onspeechstart();assert.equal(h.engine.canInitiate(),false);
  result(r,"words",false);assert.equal(await h.engine.runExclusive(()=>true),false);
- h.engine.stop();h.engine.start();let resolve;
+ h.engine.stop();h.engine.start();assert.equal(h.engine.canInitiate(),false);h.advance(1200);let resolve;
  const task=h.engine.runExclusive(()=>new Promise(r=>resolve=r));
  assert.equal(h.engine.state,"PROCESSING");assert.equal(h.engine.canInitiate(),false);
  h.engine.markAudio();assert.equal(h.engine.state,"SPEAKING");
@@ -95,4 +95,33 @@ test("echo and calibrated sustained bleed gate reject isolated spikes",()=>{
  assert.equal(g.sample(.2,250),false);assert.equal(g.sample(.02,350),false);
  assert.equal(g.sample(.2,400),false);assert.equal(g.sample(.2,549),false);
  assert.equal(g.sample(.2,550),true);assert.equal(g.sample(.2,800),false);
+});
+
+
+test("a pause during active speech cannot submit a clipped request",async()=>{
+ let clock=0,seq=0,timers=new Map(),spoken=[],debug=[];
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR,route:t=>t,respond:t=>spoken.push(t),now:()=>clock,onDebug:p=>debug.push(p),delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ engine.start();const r=SR.instances.at(-1);r.onspeechstart();result(r,"Alfred can you",false);
+ tick(2000);await flush();assert.deepEqual(spoken,[]);assert.equal(debug.at(-1).speechActive,true);
+ result(r,"Alfred can you tell me the time",false);r.onspeechend();tick(749);await flush();assert.deepEqual(spoken,[]);
+ tick(1);await flush();assert.deepEqual(spoken,["Alfred can you tell me the time"]);engine.stop();
+});
+test("natural silence rearms repeatedly but rapid recognizer failures remain bounded",()=>{
+ const h=harness();h.engine.start();
+ for(let i=0;i<8;i++){h.advance(8000);h.last().onerror({error:"no-speech"});h.run();assert.equal(h.engine.active,true);}
+ assert.deepEqual(h.faults,[]);
+ for(let i=0;i<3;i++){h.last().onerror({error:"no-speech"});h.run();}
+ assert.equal(h.engine.active,false);assert.equal(h.faults.length,1);
+});
+test("speech-end reanchors an already running interim timer",async()=>{
+ let clock=0,seq=0,timers=new Map(),spoken=[];
+ const tick=ms=>{clock+=ms;for(const [id,t] of [...timers])if(t.at<=clock&&timers.delete(id))t.fn()};
+ const engine=create({SR,route:t=>t,respond:t=>spoken.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++seq,{fn,at:clock+ms});return seq},cancel:id=>timers.delete(id)});
+ engine.start();const r=SR.instances.at(-1);result(r,"tell me the status",false);tick(500);r.onspeechend();tick(250);await flush();assert.deepEqual(spoken,[]);
+ tick(500);await flush();assert.deepEqual(spoken,["tell me the status"]);engine.stop();
+});
+test("a rejected echo does not release proactive lock during active speech",()=>{
+ let clock=0;const engine=create({SR,route:t=>t,respond:()=>{},now:()=>clock,isEcho:()=>true});
+ engine.start();const r=SR.instances.at(-1);r.onspeechstart();result(r,"echo",false);clock=2000;assert.equal(engine.canInitiate(),false);r.onspeechend();clock=3199;assert.equal(engine.canInitiate(),false);clock=3200;assert.equal(engine.canInitiate(),true);engine.stop();
 });
