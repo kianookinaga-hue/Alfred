@@ -73,3 +73,17 @@ test or live deployment completed. No main merge.
 
 Next: conduct the actual two-device acceptance tests and address measured
 failure causes before a separate approved production rollout.
+
+## First production-build attempt
+
+Cloudflare build 4af84cb0-b18f-4adf-ab50-6d2f55027dc2 ran the complete
+434-test repository suite. 430 passed; four failed, so deployment was
+correctly blocked and the previous live version remained in service.
+The failures were test-fixture compatibility with the new code: browser VM
+without the acceptance lab script or monotonic clock; a mock worker missing
+the actual postMessage interface for model fallback; and static assertions
+requiring the former exact routing expression and unversioned import.
+The fixtures now load the real lab, assert it is cleared on suspension,
+verify fallback mode notices and retain explicit owner-verification and
+normal routing assertions. No production code or permission gate was relaxed.
+The 33 tests from the affected files passed locally after repair.
