@@ -66,7 +66,7 @@ function voicedSpanMs(audio){
   for(let j=i;j<end;j++)energy+=audio[j]*audio[j];
   const rms=Math.sqrt(energy/(end-i));levels.push(rms);peak=Math.max(peak,rms);
  }
- const threshold=Math.max(.003,peak*.12);
+ const threshold=Math.max(.0015,peak*.12);
  let first=-1,last=-1;
  for(let i=0;i<levels.length;i++)if(levels[i]>=threshold){if(first<0)first=i;last=i;}
  return first<0?0:(last-first+1)*20;
@@ -74,13 +74,19 @@ function voicedSpanMs(audio){
 function implausiblyLong(text,audio){
  const words=normal(text).split(/ +/).filter(Boolean).length;
  const ms=voicedSpanMs(audio);
- return ms>0&&ms<=1400&&words>=5&&words*1000>ms*6;
+ return ms>0&&ms<=1400&&words>=6&&words*1000>ms*8;
 }
-const verifiedGreeting=text=>/^(?:alfred|(?:hey |hello |hi )alfred|alfred (?:are you (?:still )?there|can you hear me)|are you (?:still )?there|can you hear me|hello|hi|hey|how are you|good morning|good evening|thank you|thanks|thank you very much)$/.test(normal(text));
+// Independent decoding is a correction aid, not a veto on conversation.
+// Potentially actionable alternatives still require agreement before routing.
+const actionCue=/\b(?:open|launch|run|execute|install|restart|shutdown|shut down|lock|disable|enable|activate|deactivate|wipe|remove|buy|book|submit|share|forward|upload|download|create|edit|reset|cancel|start|stop|pause|resume|continue|focus mode)\b/;
+const directiveCue=/^(?:(?:hey |hi |hello )?alfred )?(?:(?:please|can you|could you|would you|will you) )?(?:open|launch|run|execute|install|restart|shutdown|shut down|lock|disable|enable|activate|deactivate|wipe|remove|buy|book|submit|share|forward|upload|download|create|edit|reset|cancel|start|stop|pause|resume|continue|focus mode)\b/;
+const conversational=text=>!blank(text)&&!sensitive.test(normal(text))&&!actionCue.test(normal(text));
+const plausible=(text,audio)=>!blank(text)&&!implausiblyLong(text,audio);
+const wakeGreeting=text=>/^(?:alfred|(?:hey|hi|hello) alfred)$/.test(normal(text));
 function needsReview(text){
  const q=normal(text);
  if(pause.test(q))return false;
- return !q||sensitive.test(q)||/\b(?:computer|batcomputer|talking|talk|grip clock)\b|^alfred['’]s\b/.test(q);
+ return !q||sensitive.test(q)||directiveCue.test(q)||/\b(?:computer|batcomputer|grip clock)\b|^alfred['’]s\b/.test(q);
 }
 // Compare only the relative duration. Keep names and message numbers literal.
 const durationWords='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
@@ -124,31 +130,39 @@ function prepareChecker(){
  return checker;
 }
 async function review(audio,first,options,{shortMismatch=false}={}){
+ const primaryPlausible=!shortMismatch&&plausible(first,audio);
  try{
   const verify=await prepareChecker();
   const other=await verify(audio,options);
-  // If the fast model heard nothing, a second local decoder can recover
-  // ordinary conversation, but never a possible command or sensitive text.
-  if(blank(first)){
-   if(blank(other?.text))return {text:""};
-   if(!verifiedGreeting(other.text)||needsReview(other.text))return {uncertain:true};
-   return {text:other.text};
+  const second=other?.text;
+  const secondaryPlausible=plausible(second,audio);
+  const agreed=primaryPlausible&&secondaryPlausible?reconcile(first,second):null;
+  if(agreed)return {text:agreed};
+  // If only one model has a plausible conversational result, use the
+  // independently decoded words instead of demanding exact agreement.
+  // Never recover an unconfirmed action from a failed or implausible decode.
+  if(!primaryPlausible){
+   if(secondaryPlausible&&conversational(second))return {text:second};
+   if((!blank(first)&&!conversational(first))||(!blank(second)&&!conversational(second)))
+    return {uncertain:true,reason:"command-disagreement"};
+   // Silence or two unusable conversational results are normal in continuous
+   // listening. Do not interrupt the conversation or emit an error banner.
+   return {text:""};
   }
-  // A very short utterance producing a much longer unrelated sentence
-  // needs an independent acoustic check. Recover an exact greeting only
-  // if the second decoder independently recognizes it; no text substitution.
-  if(shortMismatch){
-   // Agreement on an acoustically implausible sentence is not evidence of a
-   // reliable transcript. A second, independently decoded safe greeting may
-   // recover the wake phrase; otherwise ask the speaker to repeat.
-   if(!sensitive.test(normal(first))&&!blank(other?.text)&&
-      verifiedGreeting(other.text)&&!implausiblyLong(other.text,audio)&&!needsReview(other.text))
-    return {text:other.text};
-   return {uncertain:true};
+  if(conversational(first)){
+   // A short address can be decoded as a possessive or a different name.
+   // Prefer the independently heard name only for an actual short greeting.
+   if(secondaryPlausible&&wakeGreeting(second)&&voicedSpanMs(audio)<=1400&&
+      /^(?:hey|hi|hello|alfred)\b/.test(normal(first)))return {text:second};
+   return {text:first};
   }
-  const text=!blank(other?.text)&&reconcile(first,other.text);
-  return text?{text}:{uncertain:true};
- }catch{return {uncertain:true,reason:"checker-unavailable"};}
+  return {uncertain:true,reason:"command-disagreement"};
+ }catch{
+  // A missing checker must not prevent ordinary conversation.
+  if(primaryPlausible&&conversational(first))return {text:first};
+  if(blank(first)||conversational(first))return {text:""};
+  return {uncertain:true,reason:"checker-unavailable"};
+ }
 }
 async function decode(audio){
  const options={return_timestamps:false,do_sample:false,logits_processor:[projectVocabulary]};
@@ -161,7 +175,7 @@ async function decode(audio){
   }
   if(moonshine){
    // Moonshine accepts variable-length speech and has its own vocabulary.
-   const result=await model(audio,{do_sample:false,max_new_tokens:Math.max(64,Math.ceil(audio.length/16000*10))});
+   const result=await model(audio,{do_sample:false,max_new_tokens:Math.max(16,Math.ceil(audio.length/16000*10))});
    if(typeof result?.text!=="string")throw Error("Missing local transcript");
    const shortMismatch=implausiblyLong(result.text,audio);
    return blank(result.text)||needsReview(result.text)||shortMismatch?review(audio,result.text,options,{shortMismatch}):result;
@@ -198,17 +212,17 @@ self.onmessage=async({data})=>{
   const start=performance.now();
   // Normalize quiet speech conservatively without clipping or amplifying silence.
   let peak=0;for(const x of data.audio)peak=Math.max(peak,Math.abs(x));
-  if(!Number.isFinite(peak)||peak<.003||voicedSpanMs(data.audio)===0){
-   self.postMessage({type:"uncertain"});return;
+  if(!Number.isFinite(peak)||peak<.002||voicedSpanMs(data.audio)===0){
+   self.postMessage({type:"result",text:""});return;
   }
-  const gain=peak>0.015?Math.min(3,0.8/peak):1;
+  const gain=Math.min(peak<.03?8:3,0.8/peak);
   const audio=gain>1?Float32Array.from(data.audio,x=>x*gain):data.audio;
   clearTimeout(preloadTimer);
   const result=await decode(audio);
   scheduleChecker();
   if(result.uncertain){self.postMessage({type:"uncertain",reason:result.reason});return;}
   if(typeof result.text!=="string")throw Error("Invalid transcript");
-  if(blank(result.text)){self.postMessage({type:"uncertain"});return;}
+  if(blank(result.text)){self.postMessage({type:"result",text:""});return;}
   self.postMessage({type:"result",text:result.text.trim(),elapsed:performance.now()-start});
  }
  }catch(e){self.postMessage({type:"error",message:String(e.message||e)});}

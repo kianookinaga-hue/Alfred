@@ -27,7 +27,7 @@ test('Parakeet remains local and requires independent agreement on actions',asyn
  }
  assert.equal((await turn()).text,'Hello')
  assert.equal(checks,0)
- for(const x of [0,NaN,Infinity])assert.equal((await turn(x)).type,'uncertain')
+ for(const x of [0,NaN,Infinity])assert.equal((await turn(x)).text,'')
  line='Remind me in five minutes to call Dana'
  check='Remind me in five minutes to call David'
  assert.equal((await turn()).type,'uncertain')
