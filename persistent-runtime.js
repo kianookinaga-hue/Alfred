@@ -13,6 +13,7 @@ import { incidentCall,incidentDenied } from "./incident-control.js";
 import { createPredictiveSelfModel,stepPredictiveModel,selectCuriosityDomain,summarizeSelfModel } from "./predictive-self-model.mjs";
 import { createChaoticAgency } from "./chaotic-agency.mjs";
 import {advanceWorkspace,recordWorkspaceOutcome,workspaceView,workspaceContext,describeWorkspace} from "./cognitive-workspace.mjs";
+import {adaptiveCuriosity} from "./adaptive-learning.mjs";
 import {classifyCorrection,immediateCorrectionContext} from "./metacognitive-core.js";
 export const RUNTIME_KEY="alfred-runtime-state-v1";
 export const RUNTIME_MIRROR="alfred-runtime-mirror-v1";
@@ -39,6 +40,7 @@ export function curiosityTopic(text){
 }
 export function runtimeIntent(text){
  const q=clean(text,300).toLowerCase().replace(/^(?:hey )?alfred[,! ]+/,"").replace(/[.!?]+$/,"");
+ if(/^(?:show (?:me )?your adaptive learning report|how is your adaptive learning|what have you learned from experience)$/.test(q))return "adaptive";
  if(/^(?:show (?:me )?your (?:cognitive workspace|global workspace|self.model)|how is your cognitive workspace|what is your cognitive focus)$/.test(q))return "workspace";
  if(/^(?:show (?:me )?your (?:episodic memory|recorded episodes)|what (?:episodes|system events) have you recorded)$/.test(q))return "episodes";
  if(/^(?:show (?:me )?your (?:proposed plans|proposed goals|cognitive plan)|what are your proposed priorities)$/.test(q))return "plans";
@@ -149,7 +151,7 @@ export function runtimeContext(s,now=Date.now()){
 }
 export function describeRuntime(s,mode="status",now=Date.now()){
  if(!s)return "I have not recorded a unified runtime review yet, sir.";
- if(["workspace","episodes","plans"].includes(mode))return describeWorkspace(s.cognitiveWorkspace,mode,now);
+ if(["workspace","episodes","plans","adaptive"].includes(mode))return describeWorkspace(s.cognitiveWorkspace,mode,now);
  if(mode==="research"){
   const report=s.research?.reports?.[0];
   if(!report)return s.research?.running?"A bounded public bibliography lookup is in progress, sir. No result is confirmed yet.":"I have no completed independent public reference lookup yet, sir.";
@@ -220,7 +222,7 @@ export async function advanceRuntime(env,store,raw,epoch,{clock=Date.now,securit
   if(["turn","interest","observe"].includes(event.kind)&&(!s.research.lease||s.research.lease.until<=now)&&(!s.research.lastAttempt||now-s.research.lastAttempt>=6*HOUR)){
    const eligible=s.interest.filter(i=>!s.research.reports.some(r=>r.topic===i.topic&&fresh(r.at,now,7*DAY)));
    const curiosity=selectCuriosityDomain(s.predictiveModel);
-   const target=(curiosity&&curiosity.learningProgress>0?eligible.find(i=>i.topic===curiosity.domain):null)||eligible[0];
+   const target=(epochChanged?null:adaptiveCuriosity(s.cognitiveWorkspace,eligible,now))||(curiosity&&curiosity.learningProgress>0?eligible.find(i=>i.topic===curiosity.domain):null)||eligible[0];
    if(target){researchJob={id:event.id+":research",topic:target.topic,until:now+2*MIN};s.research.lease=researchJob;s.research.lastAttempt=now;log(s,"curiosity",now,"started","Public bibliography lookup: "+TOPICS[target.topic].label+".");}
   }
   if(event.kind==="turn"){s.reflection.pending=true;s.reflection.pendingSource="voice";}
