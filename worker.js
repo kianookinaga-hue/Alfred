@@ -34,7 +34,7 @@ import { extendedDecision } from "./executive-core.js";
 import { readLiveHint } from "./live-awareness.js";
 import { readVoiceAwareness, decideVoiceFollowup } from "./voice-initiative.js";
 import { BATCOMPUTER_PERSONA, think, streamThink, runAlfredConversation } from "./brain.js";
-import { profileCommand } from "./alfred-core.mjs";
+import { profileCommand, confirmedSpeechReply } from "./alfred-core.mjs";
 import { deviceAction } from "./device-actions.mjs";
 
 import { spokenAnswer } from "./spoken-answer.js";
@@ -688,6 +688,7 @@ const replica = {
 
     try {
 
+      const routeStarted=performance.now();
       const raw = await request.text();
 
       if (raw.length > 24000) {
@@ -726,6 +727,7 @@ const replica = {
       const phone=deviceAction(message,env.ALFRED_SHORTCUTS);
       if(memoryReply!==null||phone.recognized){
         const reply=memoryReply??phone.reply;
+        if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),phone.action?{action:phone.action}:{},ctx?.waitUntil?.bind(ctx));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply,...(phone.action?{action:phone.action}:{})})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,...(phone.action?{action:phone.action}:{}),engine:"ALFRED 2.0",timestamp:new Date().toISOString()});
@@ -735,18 +737,20 @@ const replica = {
         const provided=recentConversation(null,body.history);
         const stored=provided.length?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
         const reply=recallLastReply(message,provided.length?provided:recentConversation(stored,null));
+        if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED CONVERSATION MEMORY",timestamp:new Date().toISOString()});
       }
       const honoluluIntent=honoluluReadIntent(message);
-      if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
+      if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
       const runtimeReply=await runtimeDecision(message,env,request);
       const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
       const toolResult=await personalToolResult(message,env,request,localReply);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
+        if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:localReply!==null?"ALFRED DECISION CORE":"ALFRED FUNCTION BRIDGE",timestamp:new Date().toISOString()});
@@ -763,8 +767,8 @@ const replica = {
 
       const streaming=body.stream===true;
       const result=await runAlfredConversation(message,env,{
-        body,stream:streaming,signal:request.signal,waitUntil:ctx?.waitUntil?.bind(ctx),authorizedEpoch,
-        persona:PERSONALITY,model:MODEL,extraContext:()=>dutyContext(env)
+        body,stream:streaming,signal:request.signal,waitUntil:ctx?.waitUntil?.bind(ctx),authorizedEpoch,requestRouteMs:Math.round(performance.now()-routeStarted),
+        persona:PERSONALITY,model:MODEL,extraContext:(_,readEnv)=>dutyContext(readEnv)
       });
       if(streaming)return new Response(result,{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});
       return json({reply:result.response,engine:"ALFRED 2.0",model:result.model,timestamp:result.timestamp});

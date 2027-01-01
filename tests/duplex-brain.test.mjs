@@ -13,6 +13,7 @@ test("interruption does not lock the brain or append stale assistant memories",a
   AbortController,AbortSignal,TextDecoder,setTimeout,clearTimeout,console,getAccessKey:()=>"test",
   fetch:(_url,opts)=>new Promise(resolve=>requests.push({resolve,body:JSON.parse(opts.body)}))
  });
+ vm.runInContext(await readFile(new URL("../speech-queue.js",import.meta.url),"utf8"),context);
  vm.runInContext(html.slice(begin,end),context);
  const brain=context.window.WayneBrain,first=new AbortController(),second=new AbortController();
  const a=brain.respond("Tell me a story",true,first.signal);assert.equal(requests.length,1);

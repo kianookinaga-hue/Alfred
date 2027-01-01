@@ -82,6 +82,8 @@ try{
  check("restricted iPhone action returns a payload, not a completed claim",r.ok&&(await r.json()).action.seconds===300);
  r=await post("/api/alfred",{message:"Tell me something encouraging.",stream:true});
  const live=await r.text();check("real Worker streams provider sentences to the original voice adapter",r.ok&&live.includes("The system is ready.")&&live.includes("Right away.")&&live.includes("[DONE]"));
+ r=await post("/api/alfred",{message:"What time is it?",stream:true,speechPipeline:true});
+ const receipt=await r.text();check("confirmed local reply streams speech-ready before DONE",r.ok&&receipt.includes("speechReady")&&receipt.indexOf("speechReady")<receipt.indexOf("[DONE]"));
  const voiceKv=await mf.getKVNamespace("MEMORY");
  for(const [path,key,type] of [["/alfred-05d5.wav","voice-05d5-reference-v1","audio/wav"],["/voice-05d5-samples.json","voice-05d5-samples-v1","application/json"]]){
   await voiceKv.put(key,"synthetic-private-test");

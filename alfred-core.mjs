@@ -242,3 +242,22 @@ export function conversationStream(upstream,{format="sse",onComplete=async()=>{}
     cancel
   });
 }
+
+// Once a reply/action receipt is confirmed, overlap its spoken rendering with
+// the existing history write. DONE remains behind persistence, as in V30.
+export function confirmedSpeechReply(reply,save,extra={},waitUntil=null){
+  const enc=new TextEncoder();
+  const frame=x=>enc.encode("data: "+(x==="[DONE]"?x:JSON.stringify(x))+"\n\n");
+  let cancelled=false;
+  const stream=new ReadableStream({
+    async start(c){
+      c.enqueue(frame({response:reply,...extra}));
+      c.enqueue(frame({speechReady:true}));
+      try{const saving=Promise.resolve(save());if(waitUntil)waitUntil(saving);await saving;if(!cancelled){c.enqueue(frame("[DONE]"));c.close();}}
+      catch(error){if(!cancelled)c.error(error);}
+    },
+    cancel(){cancelled=true;}
+  });
+  return new Response(stream,{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
+}
+

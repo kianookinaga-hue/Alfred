@@ -369,9 +369,9 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false}={}) {
       this.completeReply=completeReply;
-      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;
+      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;this.instantStart=instantStart;
       this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
@@ -425,10 +425,15 @@
         // Require proven sustained throughput and two current fast frames.
         const ultra=this.adaptiveStart&&this.ultraHistory&&this.held.length>=2&&duration>=160&&
           this.previousChunkAt!==null&&now-this.previousChunkAt<=.4*(1000*pcm.length/RATE);
-        if(!this.waitForPhrase&&this.held.length>=2&&(duration>=400||quick||ultra)){
+        // A single already-large, rapidly generated frame batch is ample
+        // reserve only for a recently proven very fast instance of this voice.
+        // 80 ms batches, cold starts, and slower producers keep V30 safeguards.
+        const instant=this.instantStart&&this.adaptiveStart&&this.ultraHistory&&!this.first&&
+          this.held.length===1&&duration>=160&&elapsed<=.35*duration;
+        if(!this.waitForPhrase&&(instant||this.held.length>=2&&(duration>=400||quick||ultra))){
           const caughtUp=this.probe&&this.held.length>=3&&
             duration-this.probe.duration>=400&&now-this.probe.at<=.65*(duration-this.probe.duration);
-          if(ultra||quick||elapsed<=.65*duration||caughtUp){
+          if(instant||ultra||quick||elapsed<=.65*duration||caughtUp){
             this.streaming=true;
             this.flush();
           }

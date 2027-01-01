@@ -84,7 +84,7 @@ globalThis.AlfredSpeechQueue = class {
 // Start complete sentences as they arrive. The original speech adapter already
 // generates and schedules them in order, including when playback overlaps inference.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue,{terminalBoundary=false,earlyClause=false,realtimeClause=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.realtimeClause=realtimeClause;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
+  constructor(enqueue,{terminalBoundary=false,earlyClause=false,realtimeClause=false,ultraClause=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.realtimeClause=realtimeClause;this.ultraClause=ultraClause;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
   queue(text) {
     if(!this.first)this.first=text;
     this.pending.push(Promise.resolve(this.enqueue(text,this.previous.slice(-400))).catch(()=>false));
@@ -111,6 +111,11 @@ globalThis.AlfredEarlySpeech = class {
         const m=/^([^,]{18,84}),\s+(?:and|but)\s+(?:I|we|you|he|she|they|it|there|that|this)\b/i.exec(trimmed);
         if(m&&!/^(?:if|although|though|while|when|because|unless|since|after|before|once|whether|as)\b/i.test(m[1])&&
           !/[\x60<>"“”\[\]\n]|https?:|www\.|[.!?]\s/i.test(m[1])&&/\b(?:am|is|are|was|were|have|has|had|can|could|will|would|should|do|did|does|need|think|know|seems?|looks?|works?|understand|found|checked|remember|agree|see|said|feel|feels)\b/i.test(m[1]))end=m[1].length+1;
+      }
+      if(this.ultraClause&&!this.first&&!end){
+        const m=/^([^—–]{18,96})[ ]+[—–][ ]+(?:and |but |so )?(?:I|we|you|he|she|they|it|there|that|this)\b/i.exec(trimmed);
+        if(m&&!/^(?:if|although|though|while|when|because|unless|since|after|before|once|whether|as)\b/i.test(m[1])&&
+          !/[,`<>"“”\[\]\n]|https?:|www\.|[.!?]\s/i.test(m[1])&&/\b(?:am|is|are|was|were|have|has|had|can|could|will|would|should|do|did|does|need|think|know|seems?|looks?|works?|understand|found|checked|remember|agree|see|said|feel|feels)\b/i.test(m[1]))end=m[1].length+2;
       }
       for(const boundary of trimmed.matchAll(this.terminalBoundary?/[.!?](?:\s+|$)/g:/[.!?]\s+/g)) {
         const n=boundary.index+1;
@@ -162,4 +167,27 @@ globalThis.AlfredSpeculativeTurn = class {
     if(intent)this.timer=this.delay(()=>{this.timer=null;if(this.draft===text)this.prepare(intent);},this.stableMs);
   }
   clear(){if(this.timer!==null)this.cancel(this.timer);this.timer=null;this.draft="";}
+};
+
+
+// Pure request preparation. No transcript dispatch, action, network or model
+// work occurs until the selected turn is accepted. Encode private history once
+// for the current in-memory revision, and trim exactly as the legacy loop did.
+globalThis.AlfredVoicePayload = {
+  prepare(history,facts){
+    return {
+      history:history.slice(-12).map(item=>JSON.stringify({role:item.role,content:String(item.content||"").slice(0,1500)})),
+      facts:facts.slice(-100).filter(f=>typeof f?.content==="string").map(f=>JSON.stringify({content:f.content.slice(0,160)}))
+    };
+  },
+  build(message,stream,speechTiming,prepared){
+    const prefix=JSON.stringify({message,stream:!!stream,speechPipeline:!!stream,speechTiming:!!speechTiming}).slice(0,-1)+',"history":[';
+    const middle='],"memory":[',suffix=']}';
+    const h=prepared.history,f=prepared.facts;
+    const size=a=>a.reduce((n,x)=>n+x.length,Math.max(0,a.length-1));
+    let length=prefix.length+middle.length+suffix.length+size(h)+size(f),i=0,j=0;
+    while(length>24000&&i<h.length){length-=h[i].length+(i<h.length-1?1:0);i++;}
+    while(length>24000&&j<f.length){length-=f[j].length+(j<f.length-1?1:0);j++;}
+    return prefix+h.slice(i).join(",")+middle+f.slice(j).join(",")+suffix;
+  }
 };

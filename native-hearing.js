@@ -33,7 +33,7 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,ultraEndpoint=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
  let live=false,current=null,timer=null,watchdog=null,soft=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
@@ -41,7 +41,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  const cancelSoft=()=>{if(soft!==null)cancel(soft);soft=null;};
  const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;speechActive=false;};
  function markStage(stage,at=now()){
-  if(!live||acceptedAt===null||!["requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
+  if(!live||acceptedAt===null||!["payloadReadyMs","requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
   stages[stage]=Math.max(0,Math.round(at-acceptedAt));emit({turnTiming:{...stages}});
  }
  function markAudio(at=now()){
@@ -107,12 +107,13 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     // the shorter threshold. Never accelerate an open-ended quiet request.
     const ultra=adaptiveEndpoint&&continuous&&exact&&partialConfidence>=.95&&
       changedAt!==null&&speechEnd-changedAt>=PRE_END_STABLE_MS;
-    const wait=ultra?(realtimeEndpoint&&speechEnd-changedAt>=250?150:HIGH_CONFIDENCE_END_MS):exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
+    const proven=ultraEndpoint&&ultra&&partialConfidence>=.99&&speechEnd-changedAt>=350;
+    const wait=ultra?(proven?100:realtimeEndpoint&&speechEnd-changedAt>=250?150:HIGH_CONFIDENCE_END_MS):exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
     soft=delay(()=>{
      soft=null;if(!valid()||speechActive||turnBusy())return;
      if(continuous){if(speechEnd===null||bargePending||partialConfidence<.85||!canFastCommit(interim))return;softHandledThrough=partialThrough;discardThrough=Math.max(discardThrough,partialThrough);}
-     commit(interim,ultra?"high-confidence-end":exact||complete?"confirmed-end":"interim");
+     commit(interim,proven?"ultra-confidence-end":ultra?"high-confidence-end":exact||complete?"confirmed-end":"interim");
     },Math.max(0,wait-(now()-stableSince)));
    }
    function commit(text,reason){
@@ -156,7 +157,8 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
        bargeSince=now();bargeSlot=first;
       }
       bargeDraft=norm;
-      if(!control&&!finalCandidate&&now()-(bargeSince??now())<BARGE_CONFIRM_MS){discardThrough=Math.max(discardThrough,event.results.length);return;}
+      const strongBarge=ultraEndpoint&&words(candidate).length>=3&&Array.from({length:event.results.length-first},(_,i)=>Number(event.results[first+i][0]?.confidence)||0).every(c=>c>=.99);
+      if(!control&&!finalCandidate&&now()-(bargeSince??now())<(strongBarge?80:BARGE_CONFIRM_MS)){discardThrough=Math.max(discardThrough,event.results.length);return;}
       const bargeMs=Math.max(0,Math.round(now()-(bargeSince??now()))),interruptedState=state;
       onInterrupt();interrupt();quietUntil=0;emit({bargeConfirmMs:bargeMs,interruptedState});
       bargeDraft="";bargeSince=null;bargeSlot=-1;
@@ -179,7 +181,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      const lastConfidence=partialConfidence;
      partialConfidence=draft?Math.min(...Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>Number(event.results[Math.max(end,discardThrough)+i][0]?.confidence)||0)):0;
      if(draft!==interim){cancelSoft();interim=draft;changedAt=now();}
-     else if(adaptiveEndpoint&&((lastConfidence>=.95)!==(partialConfidence>=.95)||(lastConfidence>=.85)!==(partialConfidence>=.85)))cancelSoft();
+     else if(adaptiveEndpoint&&((ultraEndpoint&&(lastConfidence>=.99)!==(partialConfidence>=.99))||(lastConfidence>=.95)!==(partialConfidence>=.95)||(lastConfidence>=.85)!==(partialConfidence>=.85)))cancelSoft();
      if(interim){lastActivity=now();if(draft!==previousDraft&&!isEcho(draft)){onActivity();onInterim(draft);}emit();}
      if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=text===previousDraft&&previousChange!==null?previousChange:now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}
      else {emit();scheduleSoft();}
