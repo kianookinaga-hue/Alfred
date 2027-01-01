@@ -1551,6 +1551,9 @@ async function runGenerationPipeline(
     let totalDecodeTime = 0;
 
     const generationStart = performance.now();
+    // Same neural steps and decoder state, overlapped only after the client
+    // has measured sustained real-time throughput on this exact voice.
+    const overlapDecode = lowLatency && (fastStart || ultraStart);
     let nextEmbedding = null;
 
     try { for (
@@ -1575,7 +1578,7 @@ async function runGenerationPipeline(
         // Only a proven fast model may overlap the next exact text embedding
         // with independent autoregressive/decoder work. No audio is released
         // for the next chunk; generation order and original voice are unchanged.
-        if (ultraStart && chunkIndex + 1 < chunks.length) {
+        if (overlapDecode && chunkIndex + 1 < chunks.length) {
             nextEmbedding = conditionSpeechText(chunks[chunkIndex+1], lowLatency && voiceName === "custom");
             nextEmbedding.catch(()=>{});
         }
@@ -1688,7 +1691,7 @@ async function runGenerationPipeline(
             await drainDecode();
             if(!pending.length||!isGenerating)return;
             const frames=pending,frameTime=chunkTime;pending=[];chunkTime=0;
-            if(!ultraStart){await decodeFrames(frames,last,frameTime);return;}
+            if(!overlapDecode){await decodeFrames(frames,last,frameTime);return;}
             decodeJob=decodeFrames(frames,last,frameTime).catch(error=>{decodeError=error;});
         }
         try {

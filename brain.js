@@ -167,11 +167,12 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
     extraContext(message,readEnv)
   ]);
   const context=awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
-  const prepared=performance.now();
   const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true});
   const selected=options.max_tokens===60?MODEL:model;
+  const providerStarted=performance.now();
   const result=await runConversation(env,selected,options);
-  const timing=body.speechTiming===true?{contextMs:Math.round(prepared-began),providerOpenMs:Math.round(performance.now()-prepared)}:null;
+  const timing=body.speechTiming===true?{contextMs:Math.round(providerStarted-began),providerOpenMs:Math.round(performance.now()-providerStarted),promptBytes:new TextEncoder().encode(JSON.stringify(options.messages)).length}:null;
+  const measureFirstText=timing?()=>({providerFirstTextMs:Math.round(performance.now()-providerStarted),serverFirstTextMs:Math.round(performance.now()-began)}):null;
   // Extraction is a best-effort background operation on one volunteered fact,
   // not a second synchronous inference on every voice request.
   const learn=waitUntil&&env.GEMINI_API_KEY?async candidate=>{
@@ -183,7 +184,7 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
     return parsed.fact===candidate?candidate:parsed.fact===null?null:undefined;
   }:null;
   const persist=reply=>finishTurn(env.MEMORY,message,reply,turn,{learn,waitUntil});
-  if(stream)return conversationStream(result,{format,onComplete:persist,signal,speechPipeline:body.speechPipeline===true,timing});
+  if(stream)return conversationStream(result,{format,onComplete:persist,signal,speechPipeline:body.speechPipeline===true,timing,measureFirstText});
   const reply=typeof result?.response==="string"?result.response.trim():"";
   if(!reply)throw Error("Alfred returned no response");
   signal?.throwIfAborted();await persist(reply);

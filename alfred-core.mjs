@@ -193,7 +193,7 @@ export async function finishTurn(memory,message,reply,turn,{learn,waitUntil}={})
 
 // Normalize provider events into stable SSE or NDJSON. Cancel propagates to the
 // provider; a truncated/error stream is not stored as a completed exchange.
-export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal,speechPipeline=false,timing=null}={}) {
+export function conversationStream(upstream,{format="sse",onComplete=async()=>{},signal,speechPipeline=false,timing=null,measureFirstText=null}={}) {
   const reader=upstream.getReader(),decoder=new TextDecoder(),encoder=new TextEncoder();
   let pending="",reply="",ended=false,closed=false;
   const encode=(value)=>encoder.encode(format==="ndjson"?JSON.stringify(value)+"\n":"data: "+(value==="[DONE]"?value:JSON.stringify(value))+"\n\n");
@@ -205,7 +205,10 @@ export function conversationStream(upstream,{format="sse",onComplete=async()=>{}
     let value;try{value=JSON.parse(data);}catch{throw Error("Invalid response stream");}
     if(value.error)throw Error("Intelligence stream interrupted");
     const delta=value.response??value.choices?.[0]?.delta?.content;
-    if(typeof delta==="string"&&delta){reply+=delta;controller.enqueue(encode(format==="ndjson"?{delta}:{response:delta}));}
+    if(typeof delta==="string"&&delta){
+      const first=!reply&&measureFirstText&&format==="sse"?{timing:{...timing,...measureFirstText()}}:{};
+      reply+=delta;controller.enqueue(encode(format==="ndjson"?{delta}:{response:delta,...first}));
+    }
   }
   const cancel=reason=>{if(closed)return;closed=true;signal?.removeEventListener("abort",abort);return reader.cancel(reason).catch(()=>{}).finally(()=>{try{reader.releaseLock();}catch{}});};
   const abort=()=>{void cancel(signal.reason);};
