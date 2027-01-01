@@ -76,10 +76,10 @@ export function cleanRuntimeEvent(raw,{client=false}={}){
   // audible output or include them in model prompts. No additional request.
   const timing=raw.voiceTiming;
   if(timing&&Number.isFinite(timing.firstScheduledMs)){
-   const fields=["recognitionMs","payloadReadyMs","requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms","commitToAudioMs","firstScheduledMs","firstVoicedEstimateMs","contextMs","providerOpenMs","providerFirstTextMs","serverFirstTextMs","requestRouteMs","promptBytes","outputLatencyEstimateMs","baseLatencyMs"];
+   const fields=["recognitionMs","payloadReadyMs","requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms","commitToAudioMs","firstScheduledMs","firstVoicedEstimateMs","contextMs","providerOpenMs","providerFirstTextMs","serverFirstTextMs","requestRouteMs","promptBytes","outputLatencyEstimateMs","baseLatencyMs","onsetTrimMs"];
    e.voiceTiming=Object.fromEntries(fields.filter(k=>Number.isFinite(timing[k])&&timing[k]>=0&&timing[k]<=180000).map(k=>[k,Math.round(timing[k])]));
    if(!Object.hasOwn(e.voiceTiming,"firstScheduledMs"))delete e.voiceTiming;
-   else if(["speechend","last-transcript-change","commit-estimate"].includes(timing.endpointSource))e.voiceTiming.endpointSource=timing.endpointSource;
+   else if(["speechend","soundend","last-transcript-change","commit-estimate"].includes(timing.endpointSource))e.voiceTiming.endpointSource=timing.endpointSource;
   }
  }
  if(kind==="initiative"){e.assistant=clean(raw.assistant,3000);if(!e.assistant)return null;const source=clean(raw.source,100);if(/^[\w:.-]{1,100}$/.test(source))e.source=source;}

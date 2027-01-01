@@ -130,14 +130,14 @@ export function currentContext({now=Date.now(),organizer,desktop,weather,enginee
     goals:rows(state?.goals).filter(x=>typeof x==="string").slice(-8)};
 }
 
-export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=Date.now()}={}) {
+export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=Date.now(),briefSocial=false}={}) {
   // The active device already supplies authoritative recent context. Never
   // fetch history it will discard; persistence still reads the live store.
   const localHistory=cleanHistory(clientHistory,12);
   const [shared,legacy,profile,organizer,desktop,weather,engineering,state]=await Promise.all([
     localHistory.length?null:safeGet(memory,"alfred-unified-history"),localHistory.length?null:safeGet(memory,"alfred-conversations"),readProfile(memory,clientFacts).catch(()=>({facts:[],migrated:true,unavailable:true})),
-    safeGet(memory,"alfred-organizer-v1"),safeGet(memory,"batcomputer-bridge-status-v1"),
-    safeGet(memory,"alfred-public-intel-v1"),safeGet(memory,"engineering:last-report"),safeGet(memory,"alfred-state")
+    briefSocial?null:safeGet(memory,"alfred-organizer-v1"),briefSocial?null:safeGet(memory,"batcomputer-bridge-status-v1"),
+    briefSocial?null:safeGet(memory,"alfred-public-intel-v1"),briefSocial?null:safeGet(memory,"engineering:last-report"),briefSocial?null:safeGet(memory,"alfred-state")
   ]);
   return {history:localHistory.length?localHistory:recentConversation(rows(shared).length?shared:legacy,null),profile,
     context:currentContext({now,organizer,desktop,weather,engineering,state})};

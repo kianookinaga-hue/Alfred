@@ -368,11 +368,28 @@
     return copy.data.subarray(0,out+pcm.length-copy.offset);
   }
 
+  // Remove only a bounded initial near-silent lead-in, never a breath or
+  // consonant. Inspect 10 ms windows with both peak and RMS limits. Preserve
+  // 80 ms before any activity; an entirely silent clip is left unchanged.
+  function quietLead(chunks){
+    const window=240,limit=RATE*.6,pad=RATE*.08;
+    let count=0,energy=0,peak=0;
+    for(const chunk of chunks)for(const value of chunk){
+      count++;energy+=value*value;peak=Math.max(peak,Math.abs(value));
+      if(count%window===0){
+        if(peak>.0015||energy>window*.0008**2)return {active:true,trim:Math.max(0,Math.min(limit,count-window-pad))};
+        if(count>=RATE*.8)return {active:false,trim:0};
+        energy=0;peak=0;
+      }
+    }
+    return {active:false,trim:0};
+  }
+
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false,responsiveStart=false,onVoiced=null}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false,responsiveStart=false,trimOnset=false,onTrim=()=>{},onVoiced=null}={}) {
       this.completeReply=completeReply;
       this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;this.instantStart=instantStart;this.responsiveStart=responsiveStart;this.fastIntervals=0;
-      this.streaming=false;this.probe=null;this.previousChunkAt=null;
+      this.trimOnset=trimOnset;this.onTrim=onTrim;this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
       // A memoryless playback gain/soft limiter has no attack/release
@@ -439,8 +456,16 @@
           const caughtUp=this.probe&&this.held.length>=3&&
             duration-this.probe.duration>=400&&now-this.probe.at<=.65*(duration-this.probe.duration);
           if(instant||recovered||ultra||quick||elapsed<=.65*duration||caughtUp){
+            // Initial PCM may consist entirely of decoder silence. Wait
+            // for the bounded onset probe rather than playing dead air.
+            // Keep 240 ms of surviving reserve; no extra wait for an
+            // already-active ordinary first frame.
+            const onset=this.trimOnset&&!this.first?quietLead(this.held):null;
+            const waiting=onset&&duration<800&&(!onset.active||onset.trim>0&&this.heldSamples-onset.trim<RATE*.24);
+            if(!waiting){
             this.streaming=true;
             this.flush();
+            }
           }
         }
         if(!this.probe)this.probe={at:now,duration};
@@ -481,7 +506,12 @@
         let offset=0;
         for(const chunk of this.held){samples.set(chunk,offset);offset+=chunk.length;}
         this.held=[];this.heldSamples=0;
-        this.schedule(this.stable&&!this.streaming&&!this.waitForPhrase?tightenPauses(samples):samples);
+        // Retain at least 240 ms of audio when the producer is still
+        // running. Never trade the startup reserve for a lower metric.
+        const trim=this.trimOnset&&!this.first?Math.min(quietLead([samples]).trim,this.streaming?Math.max(0,samples.length-RATE*.24):samples.length-1):0;
+        if(trim>0)this.onTrim(Math.round(trim*1000/RATE));
+        const ready=trim>0?samples.subarray(trim):samples;
+        this.schedule(this.stable&&!this.streaming&&!this.waitForPhrase?tightenPauses(ready):ready);
         return;
       }
       const chunks=this.held;

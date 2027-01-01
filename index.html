@@ -6,13 +6,13 @@
 <meta name="theme-color" content="#050709">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=23"></script>
+<script src="native-hearing.js?v=24"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="speech-queue.js?v=22">
 <link rel="preload" as="script" href="signature.js?v=19">
 <link rel="preload" as="script" href="main-thread-worker-shim.js?v=49">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=23">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=24">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -708,7 +708,7 @@ style="display:none">
 <script src="speech-queue.js?v=22"></script>
 <script src="signature.js?v=19"></script>
 
-<script src="pocket-voice-core.js?v=23"></script>
+<script src="pocket-voice-core.js?v=24"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -993,6 +993,8 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
        stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,fastHistory:!preview&&pocketEngine.hasFastHistory?.()===true,ultraHistory:!preview&&pocketEngine.hasUltraHistory?.()===true,instantStart:!preview&&typeof nativeMode!=="undefined"&&nativeMode,responsiveStart:!preview&&typeof nativeMode!=="undefined"&&nativeMode,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
+       trimOnset:!preview&&typeof nativeMode!=="undefined"&&nativeMode,
+       onTrim:ms=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active&&nativeDebug.onsetTrimMs===null&&nativeDebug.firstVoicedEstimateMs===null&&typeof nativeReport==="function")nativeReport({onsetTrimMs:ms});},
        onVoiced:(_,at)=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active)nativeHearing.markVoiced?.(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));},
        onFirst:at=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active){nativeHearing.markAudio(performance.now()+1000*Math.max(0,at-cloneContext.currentTime));if(typeof nativeReport==="function")nativeReport({outputLatencyEstimateMs:Number.isFinite(cloneContext.outputLatency)?Math.round(cloneContext.outputLatency*1000):null,baseLatencyMs:Number.isFinite(cloneContext.baseLatency)?Math.round(cloneContext.baseLatency*1000):null});}playbackGuard.remember(text,performance.now());firstScheduledMs=Math.round(performance.now()-started+1000*Math.max(0,at-cloneContext.currentTime));voiceStatus.textContent="Speaking with original voice";}
      });
@@ -1653,7 +1655,7 @@ function nativeReport(patch){
  if(typeof pocketEngine!=="undefined"&&(patch.state==="IDLE"||patch.state==="LISTENING"&&patch.hasInterim===false))void pocketEngine.discardPrimeUnless?.("");
  if(typeof navigator!=="undefined"&&navigator.audioSession&&nativeDebug.path!=="local-fallback")patch={...patch,audioSessionType:navigator.audioSession.type,audioSessionState:navigator.audioSession.state};
  const changed=Object.entries(patch).some(([key,value])=>nativeDebug[key]!==value);
- if(patch.commitReason){nativeDebug.serverTiming=null;nativeDebug.outputLatencyEstimateMs=null;nativeDebug.baseLatencyMs=null;nativeDebug.firstVoicedEstimateMs=null;}
+ if(patch.commitReason){nativeDebug.serverTiming=null;nativeDebug.outputLatencyEstimateMs=null;nativeDebug.baseLatencyMs=null;nativeDebug.firstVoicedEstimateMs=null;nativeDebug.onsetTrimMs=null;}
  Object.assign(nativeDebug,patch);
  if(changed)el("native-debug-log").textContent=JSON.stringify(nativeDebug,null,2);
  if(nativeDebug.path!=="local-fallback"&&patch.state==="SPEAKING"){nativeDebug.lastAudioAt=performance.now();if(!nativeDebug.keepMicOpen)void startNativeBargeMonitor();}
@@ -1734,7 +1736,7 @@ async function startSelectedHearing({gesture=false}={}){
  let ownerActivityBeforeInitiative=false;
  nativeReport({keepMicOpen,bargeIn:keepMicOpen?"natural-transcript":"standby"});
  nativeHearing=AlfredNativeHearing.create({
-  SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,adaptiveEndpoint:true,liveDuplex:true,realtimeEndpoint:true,ultraEndpoint:true,immediateListening:true,
+  SR:nativeCapability.SR,visible:current,allowSystemRecognition,keepMicOpen,adaptiveEndpoint:true,liveDuplex:true,realtimeEndpoint:true,ultraEndpoint:true,soundEndpoint:true,immediateListening:true,
   onInterim:text=>{if(current()){notice(text);void pocketEngine.discardPrimeUnless(nativeDraftReply(text)||"");nativeSpeculation?.observe(text);}},
   onActivity:()=>{
    ownerActivityBeforeInitiative=true;voiceInitiative?.activity();
@@ -2160,7 +2162,7 @@ async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversati
     const played = early?.first ? await early.finish(reply) : await speak(reply);
     if (played && isCurrent()){
       if(typeof observeCognitiveTurn==="function")observeCognitiveTurn("success");
-      reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt,...(typeof nativeDebug!=="undefined"&&typeof nativeMode!=="undefined"&&nativeMode&&nativeDebug.path!=="local-fallback"&&Number.isFinite(nativeDebug.latencyMs)?{voiceTiming:{...nativeDebug.turnTiming,...nativeDebug.serverTiming,recognitionMs:nativeDebug.recognitionMs,endpointSource:nativeDebug.endpointSource,firstScheduledMs:nativeDebug.latencyMs,firstVoicedEstimateMs:nativeDebug.firstVoicedEstimateMs,outputLatencyEstimateMs:nativeDebug.outputLatencyEstimateMs,baseLatencyMs:nativeDebug.baseLatencyMs}}:{})});
+      reportRuntimeEvent("turn",{user:heard,assistant:reply,durationMs:performance.now()-beganAt,...(typeof nativeDebug!=="undefined"&&typeof nativeMode!=="undefined"&&nativeMode&&nativeDebug.path!=="local-fallback"&&Number.isFinite(nativeDebug.latencyMs)?{voiceTiming:{...nativeDebug.turnTiming,...nativeDebug.serverTiming,recognitionMs:nativeDebug.recognitionMs,endpointSource:nativeDebug.endpointSource,firstScheduledMs:nativeDebug.latencyMs,firstVoicedEstimateMs:nativeDebug.firstVoicedEstimateMs,outputLatencyEstimateMs:nativeDebug.outputLatencyEstimateMs,baseLatencyMs:nativeDebug.baseLatencyMs,onsetTrimMs:nativeDebug.onsetTrimMs}}:{})});
       conversationAttention.spoke(reply);
       if(!simple)voiceInitiative?.replied(brain.getHistory());
       if(el("social-voice").checked)voiceInitiative?.refresh();

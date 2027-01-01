@@ -33,14 +33,14 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,ultraEndpoint=false,immediateListening=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,canReadOnlyCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,ultraEndpoint=false,soundEndpoint=false,immediateListening=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,canReadOnlyCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
- let live=false,current=null,timer=null,watchdog=null,soft=null,captureDrain=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0,audioReady=false,exclusive=false,voiceEndpoint=null,voicedMeasured=false;
+ let live=false,current=null,timer=null,watchdog=null,soft=null,captureDrain=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,endSource=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0,audioReady=false,exclusive=false,voiceEndpoint=null,voicedMeasured=false;
  const captureVerified=continuous&&immediateListening;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
  const setState=value=>{state=value;emit();};
  const cancelSoft=()=>{if(soft!==null)cancel(soft);soft=null;};
- const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;speechActive=false;};
+ const clearInterim=()=>{cancelSoft();interim="";changedAt=null;speechEnd=null;endSource=null;speechActive=false;};
  function markStage(stage,at=now()){
   if(!live||acceptedAt===null||!["payloadReadyMs","requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms"].includes(stage)||Object.hasOwn(stages,stage))return;
   stages[stage]=Math.max(0,Math.round(at-acceptedAt));emit({turnTiming:{...stages}});
@@ -124,8 +124,16 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty});later(ms);
    }
    r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);state="LISTENING";emit({captureReady:!captureVerified||audioReady,recognizerStartupMs:Math.max(0,Math.round(listeningSince-openingAt))});onStatus(captureVerified&&!audioReady?"Native hearing · waiting for microphone":"Native hearing · listening");};
-   r.onspeechstart=()=>{captureStarted();if(valid()&&!turnBusy()){speechEnd=null;speechActive=true;lastActivity=now();cancelSoft();onActivity();emit();onStatus("Native hearing · speech detected");}};
-   r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
+   r.onspeechstart=()=>{captureStarted();if(valid()&&!turnBusy()){speechEnd=null;endSource=null;speechActive=true;lastActivity=now();cancelSoft();onActivity();emit();onStatus("Native hearing · speech detected");}};
+   r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();endSource="speechend";speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
+   // Some Apple sessions deliver soundend without speechend. Only use
+   // this weaker evidence for stable, near-certain, exact read-only turns.
+   // New sound or speech invalidates the timer; every other turn awaits final.
+   r.onsoundstart=()=>{if(valid()&&!turnBusy()&&endSource==="soundend"){speechEnd=null;endSource=null;speechActive=true;cancelSoft();}};
+   r.onsoundend=()=>{
+    if(!soundEndpoint||!continuous||!valid()||turnBusy()||endSource==="speechend"||bargePending||!interim||partialConfidence<.99||changedAt===null||now()-changedAt<350||!(canFastCommit(interim)||canReadOnlyCommit(interim)))return;
+    speechEnd=now();endSource="soundend";speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();
+   };
    function scheduleSoft(){
     // A stable partial can precede a pause within a sentence. Respect
     // an explicit speech-start until final/end/speech-end arrives.
@@ -141,18 +149,18 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     const ultra=adaptiveEndpoint&&continuous&&exact&&partialConfidence>=.95&&
       changedAt!==null&&speechEnd-changedAt>=PRE_END_STABLE_MS;
     const proven=ultraEndpoint&&ultra&&partialConfidence>=.99&&speechEnd-changedAt>=350;
-    const wait=ultra?(proven?100:realtimeEndpoint&&speechEnd-changedAt>=250?150:HIGH_CONFIDENCE_END_MS):exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
+    const wait=endSource==="soundend"?200:ultra?(proven?100:realtimeEndpoint&&speechEnd-changedAt>=250?150:HIGH_CONFIDENCE_END_MS):exact||complete?CONFIRMED_END_MS:INTERIM_SOFT_COMMIT_MS;
     const stableSince=Math.max(changedAt??now(),speechEnd??-Infinity);
     soft=delay(()=>{
      soft=null;if(!valid()||speechActive||turnBusy())return;
-     if(continuous){if(speechEnd===null||bargePending||partialConfidence<.85||!(canFastCommit(interim)||(readOnly&&partialConfidence>=.99&&canReadOnlyCommit(interim))))return;softHandledThrough=partialThrough;discardThrough=Math.max(discardThrough,partialThrough);}
-     commit(interim,proven?"ultra-confidence-end":ultra?"high-confidence-end":exact||complete?"confirmed-end":"interim");
+     if(continuous){if(endSource==="soundend"&&(partialConfidence<.99||changedAt===null||speechEnd-changedAt<350))return;if(speechEnd===null||bargePending||partialConfidence<.85||!(canFastCommit(interim)||(readOnly&&partialConfidence>=.99&&canReadOnlyCommit(interim))))return;softHandledThrough=partialThrough;discardThrough=Math.max(discardThrough,partialThrough);}
+     commit(interim,endSource==="soundend"?"verified-quiet-end":proven?"ultra-confidence-end":ultra?"high-confidence-end":exact||complete?"confirmed-end":"interim");
     },Math.max(0,wait-(now()-stableSince)));
    }
    function commit(text,reason){
     if(!valid()||turnBusy()||!text.trim())return;
     if(isEcho(text)){if(ended)retire();else pauseRecognition();resumeListening();return;}
-    const endpoint=speechEnd??changedAt??now(),endpointSource=speechEnd!==null?"speechend":changedAt!==null?"last-transcript-change":"commit-estimate";
+    const endpoint=speechEnd??changedAt??now(),endpointSource=speechEnd!==null?(endSource||"speechend"):changedAt!==null?"last-transcript-change":"commit-estimate";
     empty=0;const token=epoch;if(ended)retire();else pauseRecognition();
     let accepted;try{accepted=route(text.trim());}catch{fault("Native transcript routing failed.");return;}
     if(typeof accepted!=="string"||!accepted.trim()){resumeListening();return;}
@@ -215,7 +223,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
      partialThrough=event.results.length;
      const lastConfidence=partialConfidence;
      partialConfidence=draft?Math.min(...Array.from({length:Math.max(0,event.results.length-Math.max(end,discardThrough))},(_,i)=>Number(event.results[Math.max(end,discardThrough)+i][0]?.confidence)||0)):0;
-     if(draft!==interim){cancelSoft();interim=draft;changedAt=now();}
+     if(draft!==interim){cancelSoft();if(endSource==="soundend"){speechEnd=null;endSource=null;speechActive=true;}interim=draft;changedAt=now();}
      else if(adaptiveEndpoint&&((ultraEndpoint&&(lastConfidence>=.99)!==(partialConfidence>=.99))||(lastConfidence>=.95)!==(partialConfidence>=.95)||(lastConfidence>=.85)!==(partialConfidence>=.85)))cancelSoft();
      if(interim){lastActivity=now();if(draft!==previousDraft&&!isEcho(draft)){onActivity();onInterim(draft);}emit();}
      if(text){discardThrough=Math.max(discardThrough,event.results.length);changedAt=text===previousDraft&&previousChange!==null?previousChange:now();lastActivity=changedAt;const wasBarge=bargePending;bargePending=false;if(wasBarge&&isStopPhrase(text)){clearInterim();emit();return;}commit(text,wasBarge?"barge-final":"final");}

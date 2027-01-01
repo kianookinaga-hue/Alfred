@@ -167,7 +167,7 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
   const briefSocial=stream&&body.speechTiming===true&&/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|thank you|thanks|good night)[.!? ]*$/i.test(message);
   const readEnv={...env,MEMORY:jsonReadScope(env.MEMORY)};
   const [turn,awareness,metacognition,runtime,notifications,publicData]=await Promise.all([
-    prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory}),
+    prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory,briefSocial}),
     briefSocial?null:readAwareness(readEnv),briefSocial?null:readMetacognition(readEnv),briefSocial?null:readRuntimeMirror(readEnv,authorizedEpoch),socialOnly?null:readNotificationHistory(env,authorizedEpoch),
     briefSocial?"":extraContext(message,readEnv)
   ]);
