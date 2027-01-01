@@ -1,6 +1,6 @@
 // ALFRED 2.0: transport-independent conversation, owner memory and context.
 // The UI, microphone and enrolled speech engine are adapters, not dependencies.
-import { recentConversation, saveTurn, CONTINUITY } from "./conversation-continuity.js";
+import { recentConversation, cleanHistory, saveTurn, CONTINUITY } from "./conversation-continuity.js";
 import { liveSnapshot } from "./live-awareness.js";
 
 export const ALFRED_DELIVERY = `
@@ -92,8 +92,21 @@ export async function profileCommand(memory,message,clientFacts=[]) {
 
 export function relevantFacts(facts,message) {
   const terms=new Set(message.toLowerCase().match(/[a-z0-9]{4,}/g)||[]);
-  return rows(facts).map((fact,i)=>({fact,i,score:(fact.toLowerCase().match(/[a-z0-9]{4,}/g)||[]).filter(w=>terms.has(w)).length}))
-    .sort((a,b)=>b.score-a.score||b.i-a.i).slice(0,10).map(x=>x.fact);
+  const source=rows(facts);
+  if(!terms.size)return source.slice(-10).reverse();
+  // Only ten results are used. Scan newest first and retain the best ten,
+  // preserving duplicate-word scoring and recency tie breaks exactly.
+  const best=[];
+  for(let i=source.length-1;i>=0;i--){
+    const fact=source[i];let score=0;
+    for(const word of fact.toLowerCase().match(/[a-z0-9]{4,}/g)||[])if(terms.has(word))score++;
+    if(best.length===10&&score<=best[9].score)continue;
+    let at=best.length;
+    while(at>0&&best[at-1].score<score)at--;
+    best.splice(at,0,{fact,score});
+    if(best.length>10)best.pop();
+  }
+  return best.map(x=>x.fact);
 }
 
 // Cache only immutable formatting rules, never live context, memory or owner data.
@@ -118,12 +131,15 @@ export function currentContext({now=Date.now(),organizer,desktop,weather,enginee
 }
 
 export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=Date.now()}={}) {
+  // The active device already supplies authoritative recent context. Never
+  // fetch history it will discard; persistence still reads the live store.
+  const localHistory=cleanHistory(clientHistory,12);
   const [shared,legacy,profile,organizer,desktop,weather,engineering,state]=await Promise.all([
-    safeGet(memory,"alfred-unified-history"),safeGet(memory,"alfred-conversations"),readProfile(memory,clientFacts).catch(()=>({facts:[],migrated:true,unavailable:true})),
+    localHistory.length?null:safeGet(memory,"alfred-unified-history"),localHistory.length?null:safeGet(memory,"alfred-conversations"),readProfile(memory,clientFacts).catch(()=>({facts:[],migrated:true,unavailable:true})),
     safeGet(memory,"alfred-organizer-v1"),safeGet(memory,"batcomputer-bridge-status-v1"),
     safeGet(memory,"alfred-public-intel-v1"),safeGet(memory,"engineering:last-report"),safeGet(memory,"alfred-state")
   ]);
-  return {history:recentConversation(rows(shared).length?shared:legacy,clientHistory),profile,
+  return {history:localHistory.length?localHistory:recentConversation(rows(shared).length?shared:legacy,null),profile,
     context:currentContext({now,organizer,desktop,weather,engineering,state})};
 }
 export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal,realtimeSpeech=false}) {

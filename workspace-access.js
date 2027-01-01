@@ -38,14 +38,16 @@ export async function readWorkspace(env, intent) {
       return result(values.some(x=>x!=null)?values.map((x,i)=>labels[i]+": "+(x==null?"not recorded":JSON.stringify(x).slice(0,1200))).join("\n"):"No engineering reports have been recorded.");
     }
     if (intent==="files"||intent==="shared-files") {
-      const response=await sharedLibrary(new Request("https://workspace.internal/api/shared-library"),env.MEMORY);
+      const [response,local,state]=await Promise.all([
+        sharedLibrary(new Request("https://workspace.internal/api/shared-library"),env.MEMORY),
+        intent==="files"?env.MEMORY.get("batcomputer-bridge-files-v1","json"):null,
+        intent==="files"?env.MEMORY.get("batcomputer-bridge-status-v1","json"):null
+      ]);
       if (!response.ok) return result("I could not read the shared file library.");
       const data=await response.json();
       const shared=asRows(data.files);
       const sharedText=shared.length?"Shared library: "+summary(shared,x=>x.name):"The shared library is empty.";
       if (intent==="shared-files") return result(sharedText);
-      const local=await env.MEMORY.get("batcomputer-bridge-files-v1","json");
-      const state=await env.MEMORY.get("batcomputer-bridge-status-v1","json");
       const localText=!Array.isArray(local)?"No desktop file snapshot has been received.":local.length?"Last synchronized desktop filenames: "+summary(local,x=>x.name):"The last desktop snapshot contained no files.";
       return result(localText+(state?.updated?" Last sync: "+new Date(state.updated).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",hour12:true})+" HST.":"")+" "+sharedText+" Desktop-only file contents are not synchronized.");
     }

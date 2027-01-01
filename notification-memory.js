@@ -53,12 +53,19 @@ export async function notificationHistory(store){
   return {version:1,startedAt:ledger.startedAt,records:ledger.records.map(({app,at,finishedAt,tag,body,reason,status,legacy})=>({app,at,finishedAt,tag,body,reason,status,legacy:legacy===true}))};
  });
 }
-export async function readNotificationHistory(env){
+export async function readNotificationHistory(env,authorizedEpoch){
  if(!env.PUSH_CENTER)return null;
  try{
-  const security=await incidentCall(env,"status");
-  if(!security||incidentDenied(security))return null;
-  const r=await env.PUSH_CENTER.get(env.PUSH_CENTER.idFromName("owner")).fetch("https://push.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app:"alfred",action:"notification-history",epoch:security.revokedBefore||0})});
+  // The authenticated Worker can supply its server-verified request epoch.
+  // PushCenter independently rechecks incident state AND epoch on every read.
+  // A client request body can never supply this value.
+  let epoch=authorizedEpoch;
+  if(!Number.isFinite(epoch)){
+   const security=await incidentCall(env,"status");
+   if(!security||incidentDenied(security))return null;
+   epoch=security.revokedBefore||0;
+  }
+  const r=await env.PUSH_CENTER.get(env.PUSH_CENTER.idFromName("owner")).fetch("https://push.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app:"alfred",action:"notification-history",epoch})});
   if(!r.ok)return null;
   const history=(await r.json()).history;
   return history?.version===1&&Array.isArray(history.records)?history:null;

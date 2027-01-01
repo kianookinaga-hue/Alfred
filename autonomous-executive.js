@@ -32,8 +32,8 @@ export async function executiveCycle(env,store,now,epoch,choose=chooseExecutiveJ
   await tx.put("executive-slot",slot);return true;
  });
  if(!ticket)return null;
- const prior=await store.get(KEY)||{cycles:0,activity:[],lastResult:null};
- const [rows,engineering]=await Promise.all([env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get("engineering:last-report","json")]);
+ const [saved,rows,engineering]=await Promise.all([store.get(KEY),env.MEMORY.get("alfred-organizer-v1","json"),env.MEMORY.get("engineering:last-report","json")]);
+ const prior=saved||{cycles:0,activity:[],lastResult:null};
  const plan=dailyPlan(rows??[],new Date(now));
  const context={localSlot:slot,pendingDueTasks:plan.tasks.length,appointments:plan.appointments.length,conflicts:plan.conflicts.length,diagnostics:engineering?engineering.ok===true?"passed":"review-required":"unavailable",recentJobs:(prior.activity||[]).slice(0,4).map(x=>({job:x.job,outcome:x.outcome}))};
  const selected=await choose(env,context);

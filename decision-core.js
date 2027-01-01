@@ -4,8 +4,10 @@ export function priorityIntent(message) {
   return /^(?:what are my (?:task )?priorities|(?:please )?prioriti[sz]e my tasks|what should i (?:do|work on) (?:first|next) (?:on|from) my (?:task list|tasks|to-do list)|which of my tasks should i do first)$/.test(q);
 }
 
+let dateFormatter;
 function honoluluDate(now) {
-  const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+  dateFormatter??=new Intl.DateTimeFormat("en-CA", {timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"});
+  const parts = dateFormatter.formatToParts(now);
   const part = type => parts.find(p => p.type === type).value;
   return `${part("year")}-${part("month")}-${part("day")}`;
 }

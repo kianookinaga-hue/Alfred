@@ -55,20 +55,16 @@ export async function cognitiveCycle(env,{historyOverride=null,canCommit=async()
 
   try {
 
-    const saved =
-      await env.MEMORY.get(
-        STATE_KEY,
-        "json"
-      );
-
-    const state = {
-      ...DEFAULT_STATE,
-      ...(saved || {})
-    };
-
-    const shared = await env.MEMORY.get("alfred-unified-history","json");
-    const history = Array.isArray(shared) && shared.length ? shared : await env.MEMORY.get("alfred-conversations","json");
-    const recentConversation = (Array.isArray(historyOverride)&&historyOverride.length?historyOverride:Array.isArray(history)?history:[]).slice(-8);
+    // Reflection over a recorded voice receipt already has its exact history.
+    // Otherwise read current state and history concurrently.
+    const hasOverride=Array.isArray(historyOverride)&&historyOverride.length>0;
+    const [saved,shared]=await Promise.all([
+      env.MEMORY.get(STATE_KEY,"json"),
+      hasOverride?null:env.MEMORY.get("alfred-unified-history","json")
+    ]);
+    const state={...DEFAULT_STATE,...(saved||{})};
+    const history=hasOverride?historyOverride:Array.isArray(shared)&&shared.length?shared:await env.MEMORY.get("alfred-conversations","json");
+    const recentConversation=(Array.isArray(history)?history:[]).slice(-8);
     // The cron still runs; avoid spending model quota reflecting on identical history.
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(recentConversation)));
     const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("");

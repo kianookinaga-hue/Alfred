@@ -83,7 +83,14 @@ async function fingerprint(v){
 }
 async function evidence(env,store,event,now,epoch){
  const keys={rows:"alfred-organizer-v1",engineering:"engineering:last-report",desktop:"batcomputer-bridge-status-v1",awareness:"alfred-self-awareness-v1",meta:"alfred-metacognition-v1",cognitive:"alfred-state",history:"alfred-unified-history",facts:"alfred-unified-facts",notes:"alfred-cloud-notes-v1",publicIntel:"alfred-public-intel-v1"};
- const d=Object.fromEntries(await Promise.all(Object.entries(keys).map(async([k,v])=>[k,await safe(env,v)])));
+ // All independent snapshot reads start together; no shared persistent cache.
+ const [entries,executive,receipts,queue]=await Promise.all([
+  Promise.all(Object.entries(keys).map(async([k,v])=>[k,await safe(env,v)])),
+  store.get("alfred-executive-state-v1").catch(()=>null),
+  store.get(NOTIFICATION_LEDGER).catch(()=>null),
+  store.get(QUEUE).catch(()=>null)
+ ]);
+ const d=Object.fromEntries(entries);
  if(event.kind==="organizer"&&event.rows)d.rows={ok:true,value:event.rows};
  if(event.kind==="desktop"&&fresh(event.updated,now,2*MIN))d.desktop={ok:true,value:{updated:event.updated}};
  const read=k=>d[k]?.ok?d[k].value:null;
@@ -93,10 +100,7 @@ async function evidence(env,store,event,now,epoch){
  const checks=checkFresh&&Array.isArray(engineering.checks)?engineering.checks.filter(x=>x?.ok===false).map(x=>clean(x.name,80)).filter(Boolean).sort().slice(0,12):[];
  const diagnostic=checkFresh?(engineering.ok?"passed":"review-required"):"unknown";
  const desktopState=fresh(desktop?.updated,now,2*MIN)?"connected":fresh(desktop?.updated,now,365*DAY)?"stale":"unknown";
- const executive=await store.get("alfred-executive-state-v1").catch(()=>null);
- const receipts=await store.get(NOTIFICATION_LEDGER).catch(()=>null);
  const recorded=Array.isArray(receipts?.records)?receipts.records:null;
- const queue=await store.get(QUEUE).catch(()=>null);
  const pending=queue?.rows?.filter(r=>r.epoch===epoch);
  const world={
   voiceReminders:pending?{pending:pending.length,retrying:pending.filter(r=>r.attempts>0).length,nextAt:pending.length?Math.min(...pending.map(r=>r.retryAt||r.at)):null}:null,
@@ -107,13 +111,12 @@ async function evidence(env,store,event,now,epoch){
   memory:{history:Array.isArray(h)?h.length:null,facts:Array.isArray(read("facts"))?read("facts").length:null,notes:Array.isArray(read("notes"))?read("notes").length:null},
   background:{awarenessAt:fresh(a?.recordedAt,now,35*MIN)?a.recordedAt:null,executiveCycles:Number.isSafeInteger(executive?.cycles)?executive.cycles:null,lastExecutive:executive?.lastResult?.job||null,cognitiveCycles:Number.isSafeInteger(c?.cycles)?c.cycles:null,metacognitionAt:fresh(meta?.recordedAt??meta?.at,now,HOUR)?stamp(meta.recordedAt??meta.at):null,publicIntelAt:fresh(intel?.checkedAt,now,3*HOUR)?intel.checkedAt:null}
  };
- const hashes={
-  organizer:plan?await fingerprint(plan):null,
-  diagnostics:await fingerprint({diagnostic,checks}),
-  desktop:desktopState,
-  history:Array.isArray(h)?await fingerprint(cleanHistory(h,8)):null
- };
- return {world,hashes,plan,lastUser:cleanHistory(h,8).findLast(x=>x.role==="user")?.content||""};
+ const recent=cleanHistory(h,8);
+ const [organizerHash,diagnosticHash,historyHash]=await Promise.all([
+  plan?fingerprint(plan):null,fingerprint({diagnostic,checks}),Array.isArray(h)?fingerprint(recent):null
+ ]);
+ const hashes={organizer:organizerHash,diagnostics:diagnosticHash,desktop:desktopState,history:historyHash};
+ return {world,hashes,plan,lastUser:recent.findLast(x=>x.role==="user")?.content||""};
 }
 function interest(s,topic,now){
  if(!topic||!Object.hasOwn(TOPICS,topic))return;

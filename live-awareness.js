@@ -10,12 +10,20 @@ function timeOf(x){
 export function liveSnapshot(rows,engineering,now=Date.now()){
  if(!Array.isArray(rows)||!Number.isFinite(now))throw new TypeError("Invalid live data");
  const today=new Date(now-10*HOUR).toISOString().slice(0,10);
- const pending=rows.filter(x=>x?.done===false&&clean(x.title));
- const upcoming=pending.filter(x=>["event","schedule"].includes(x.kind)).map(x=>({title:clean(x.title),at:timeOf(x)})).filter(x=>x.at>=now&&x.at<now+24*HOUR).sort((a,b)=>a.at-b.at);
- const dueTasks=pending.filter(x=>x.kind==="task"&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&x.date<=today).length;
+ // One pass, no arrays or sorting for a minimum and a count.
+ let upcoming=null,dueTasks=0;
+ for(const x of rows){
+  if(x?.done!==false)continue;
+  const title=clean(x.title);if(!title)continue;
+  if(x.kind==="task"){if(/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&x.date<=today)dueTasks++;}
+  else if(x.kind==="event"||x.kind==="schedule"){
+   const at=timeOf(x);
+   if(at>=now&&at<now+24*HOUR&&(!upcoming||at<upcoming.at))upcoming={title,at};
+  }
+ }
  const checkedAt=Date.parse(engineering?.at);
  const diagnostic=Number.isFinite(checkedAt)&&now>=checkedAt&&now-checkedAt<HOUR&&typeof engineering.ok==="boolean"?(engineering.ok?"passed":"review-required"):"unavailable";
- return {upcoming:upcoming[0]??null,dueTasks,diagnostic};
+ return {upcoming,dueTasks,diagnostic};
 }
 export function liveIntent(input){
  const q=String(input??"").trim().toLowerCase().replace(/^(?:hey )?alfred[,! ]+/,"").replace(/^(?:please |can you |could you )+/,"").replace(/[.!?]+$/,"").trim();

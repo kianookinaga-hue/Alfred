@@ -7,8 +7,10 @@ const clean = value => String(value ?? "").trim().replace(/\s+/g," ");
 const labelOf = value => clean(value).toLowerCase();
 const factKey = label => PREFIX + encodeURIComponent(label);
 const format = value => clean(value).slice(0,500);
+let dayFormatter;
 function day(now) {
-  return new Intl.DateTimeFormat("sv-SE",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  dayFormatter??=new Intl.DateTimeFormat("sv-SE",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"});
+  return dayFormatter.format(now);
 }
 export function dailyPlan(rows, now = new Date()) {
   if (!Array.isArray(rows)) throw new TypeError("Invalid organizer");
@@ -21,7 +23,7 @@ export function dailyPlan(rows, now = new Date()) {
 }
 export function searchFacts(records, query) {
   const words = [...new Set(labelOf(query).split(/\s+/).filter(Boolean))];
-  return records.filter(r=>r && typeof r.label==="string" && typeof r.value==="string").map(r=>({r,score:words.filter(w=>labelOf(r.label+" "+r.value).includes(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.r.label.localeCompare(b.r.label)).slice(0,5).map(x=>x.r);
+  return records.filter(r=>r && typeof r.label==="string" && typeof r.value==="string").map(r=>{const normalized=labelOf(r.label+" "+r.value);return {r,score:words.filter(w=>normalized.includes(w)).length};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.r.label.localeCompare(b.r.label)).slice(0,5).map(x=>x.r);
 }
 export async function extendedDecision(message, env, now = new Date()) {
   const liveReply = await liveDecision(message, env, now.getTime());
@@ -64,8 +66,7 @@ export async function extendedDecision(message, env, now = new Date()) {
       const tasks=p.tasks.length?p.tasks.map((t,i)=>(i+1)+". "+t.title+" ("+t.reason+")").join(" "):"None due or unscheduled.";
       return "Your plan for "+p.today+" (Honolulu). Appointments: "+appointments+". Suggested task order: "+tasks+(p.conflicts.length?" Same-time appointment conflicts: "+p.conflicts.join(", ")+".":"")+" This is a suggested plan; I have not changed your schedule.";
     }
-    await kv.get("alfred-state","json");
-    const report=await kv.get("engineering:last-report","json");
+    const [,report]=await Promise.all([kv.get("alfred-state","json"),kv.get("engineering:last-report","json")]);
     return "My independent decision engine and memory read are responding. "+(report?.at?"Last stored engineering report: "+report.at+"; "+(report.ok?"binding checks passed.":"review required."):"No saved engineering report.")+" General conversation provider configuration: "+(env.AI||env.GEMINI_API_KEY||dedicatedRequested(env)?"present, not live-tested.":"not detected.")+" Speech and external services have not been tested by this check.";
   } catch {
     return "I could not confirm that operation against my saved data. No success can be reported.";
