@@ -42,3 +42,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #e0
 @media(min-width:700px){.app{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;max-width:1000px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2}.portrait{padding:22px 18px}.live-field{height:230px}}
 @media(max-width:360px){.app{padding-left:12px;padding-right:12px}.brand h1{font-size:26px}.tile{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.portrait[data-state="processing"] .live-ring{animation:none;border-color:#bd3b45}}
+
+/* V34.1: original portrait, separate from the actual audio signal display. */
+.live-portrait-frame{position:relative;margin:0 auto 8px;width:clamp(165px,53vw,240px);max-width:100%;aspect-ratio:800/802;overflow:hidden;border:1px solid #583039;background:#0c0b0c;border-radius:3px;box-shadow:0 0 22px #63121a20}
+.portrait .live-portrait-photo{display:block;width:100%;height:100%;object-fit:contain;object-position:center;filter:brightness(1.18);color:#d9c7c9;text-align:center}

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import "../live-interface.js";
 import "../pocket-voice-core.js";
 const L=AlfredLiveInterface;
@@ -59,4 +60,14 @@ test("V34 retains every navigation and existing native/voice control identifier;
  for(const id of ["mic","voice-session-label","notice","native-controls","apple-speech-consent","apple-quiet-mic","apple-auto-audio","native-debug","hybrid-play","voice-settings","test-voice","module","dashboard","owner-lock","live-wave-canvas"])assert.match(html,new RegExp('id="'+id+'"'));
  assert.doesNotMatch(html,/waveform.*animation:pulse|i<55.*waveform/);
  assert.match(html,/liveInterface\?\.input\(frame\)/);assert.match(html,/liveInterface\.playbackDestination\(cloneContext\)/);
+});
+
+test("V34.1 displays the original portrait above the unchanged waveform in every audio state",()=>{
+ const html=readFileSync("index.html","utf8"),css=readFileSync("live-interface.css","utf8");
+ const photo=html.indexOf('class="live-portrait-photo" src="./IMG_5336.jpeg"');
+ assert.ok(photo>html.indexOf('class="portrait" data-state="standby"')&&photo<html.indexOf('id="live-wave-canvas"'));
+ assert.match(html,/alt="Alfred" width="800" height="802"/);
+ assert.match(css,/\.portrait \.live-portrait-photo\{[^}]*object-fit:contain/);
+ assert.match(html,/live-interface.css\?v=2/);
+ assert.equal(createHash("sha256").update(readFileSync("IMG_5336.jpeg")).digest("hex"),"f81e0bbd299243ebcdef794194f2ab9aff231394374bb6919f549f56e5cd7eca");
 });

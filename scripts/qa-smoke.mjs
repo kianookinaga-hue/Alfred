@@ -53,13 +53,18 @@ try{
  r=await mf.dispatchFetch(origin+"/?native=1&apple=1",{headers:{Cookie:cookie}});
  const appleHTML=await r.text();
  check("authenticated Apple system speech route includes explicit opt-in and processing notice",r.ok&&appleHTML.includes('id="apple-speech-consent"')&&appleHTML.includes("offline recognition is not guaranteed"));
- check("V34 authenticated voice page contains actual waveform canvas and state controls",appleHTML.includes('id="live-wave-canvas"')&&appleHTML.includes('id="live-mic-meter"')&&appleHTML.includes('live-interface.css?v=1'));
+ check("V34 authenticated voice page contains actual waveform canvas and state controls",appleHTML.includes('id="live-wave-canvas"')&&appleHTML.includes('id="live-mic-meter"')&&appleHTML.includes('live-interface.css?v=2'));
  for(const [path,marker] of [["/live-interface.js","AlfredLiveInterface={waveform"],["/live-interface.css",".live-ring"]]){
   const denied=await mf.dispatchFetch(origin+path,{redirect:"manual"});
   check("V34 visual asset remains private "+path,!denied.ok||!(await denied.text()).includes(marker));
   const allowed=await mf.dispatchFetch(origin+path,{headers:{Cookie:cookie}});
   check("V34 authenticated visual asset served "+path,allowed.ok&&(await allowed.text()).includes(marker));
  }
+ check("V34.1 original portrait precedes the waveform",appleHTML.includes('class="live-portrait-photo" src="./IMG_5336.jpeg"')&&appleHTML.indexOf('class="live-portrait-photo"')<appleHTML.indexOf('id="live-wave-canvas"'));
+ r=await mf.dispatchFetch(origin+"/IMG_5336.jpeg",{redirect:"manual"});
+ check("V34.1 original portrait remains private",!r.ok);
+ r=await mf.dispatchFetch(origin+"/IMG_5336.jpeg",{headers:{Cookie:cookie}});
+ check("V34.1 authenticated portrait serves the exact original JPEG",r.ok&&Buffer.from(await r.arrayBuffer()).equals(await readFile("IMG_5336.jpeg")));
  r=await mf.dispatchFetch(origin+"/native-hearing.js",{redirect:"manual"});
  check("native hearing adapter is private",!r.ok||!(await r.text()).includes("AlfredNativeHearing={probe,install,create,"));
  r=await mf.dispatchFetch(origin+"/native-hearing.js",{headers:{Cookie:cookie}});
