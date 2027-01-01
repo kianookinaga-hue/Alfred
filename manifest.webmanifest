@@ -5,8 +5,8 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#050709",
-  "background_color": "#050709",
+  "theme_color": "#080708",
+  "background_color": "#080708",
   "icons": [
     {
       "src": "/alfred-icon-192-v2.png",

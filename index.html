@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#050709">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#080708">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
 <script src="native-hearing.js?v=24"></script>
@@ -12,7 +12,7 @@
 <link rel="preload" as="script" href="speech-queue.js?v=22">
 <link rel="preload" as="script" href="signature.js?v=19">
 <link rel="preload" as="script" href="main-thread-worker-shim.js?v=49">
-<link rel="preload" as="script" href="pocket-voice-core.js?v=24">
+<link rel="preload" as="script" href="pocket-voice-core.js?v=25">
 <!-- voice-bootstrap -->
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/alfred-touch-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="/alfred-icon-192-v2.png"><meta name="apple-mobile-web-app-title" content="Alfred"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
@@ -412,7 +412,7 @@ svg {
 }
 
  
-.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view select{background:#11171c;color:inherit;border:1px solid #343d44;padding:9px;margin:0 4px}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}.waveform.speaking span{animation:pulse .65s alternate infinite}.waveform.speaking span:nth-child(3n){animation-delay:.2s}@keyframes pulse{to{height:24px}}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
+.app{max-width:1200px}.portrait{height:auto;aspect-ratio:16/9}.portrait img{object-fit:contain}.portrait .fallback{position:absolute;inset:0;display:grid;place-items:center;color:#828b94;font-size:13px}.mic[aria-pressed=true]{background:#68232b}.module-view input,.module-view textarea{width:100%;background:#080c10;color:inherit;border:1px solid #343d44;padding:10px;margin:8px 0}.module-view select{background:#11171c;color:inherit;border:1px solid #343d44;padding:9px;margin:0 4px}.module-view button{background:#11171c;border:1px solid #343d44;padding:10px}.module-view pre{white-space:pre-wrap;overflow-wrap:anywhere}@media(min-width:700px){.app{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.header,.footer{grid-column:1/-1}#home{grid-column:1;grid-row:2/4}.modules{grid-column:2;align-self:start}.dashboard,.module-view{grid-column:2;margin-top:0}.tile{min-height:55px}.portrait{margin-top:0}}
 #notice{white-space:pre-wrap;font-size:14px;line-height:1.6;text-align:left}.extra button{margin:4px}.extra a{color:#dce0e4}.extra pre{max-height:45vh;overflow:auto}.extra label{display:block;margin:10px 0}.extra select{background:#10161a;color:#dce0e4;padding:8px}</style>
 <style>
 #mobile-workspace[hidden]{display:none}
@@ -427,6 +427,8 @@ svg {
 #mobile-workspace a{color:#c8d4df;text-decoration:underline}
 #mobile-workspace p{white-space:pre-wrap}
 </style>
+<link rel="stylesheet" href="./live-interface.css?v=1">
+<script src="./live-interface.js?v=1"></script>
 </head>
 
 <body>
@@ -493,14 +495,9 @@ style="display:none">
 
 <header class="header">
 
-  <div class="wayne">
-    <div class="logo">W</div>
-    <div class="company">ALFRED</div>
-  </div>
-
   <div class="brand">
-    <h1>A.L.F.R.E.D.</h1>
-    <p>EXECUTIVE INTELLIGENCE SYSTEM</p>
+    <h1>ALFRED</h1>
+    <p>EXECUTIVE ASSISTANT</p>
   </div>
 
   <div class="clock">
@@ -512,17 +509,16 @@ style="display:none">
 
 <section id="home">
 
-  <div class="portrait">
-    <img src="./IMG_5336.jpeg" alt="Alfred" onerror="this.hidden=true;document.getElementById('portrait-fallback').hidden=false"><div id="portrait-fallback" hidden style="position:absolute;inset:0;text-align:center;padding-top:20%;color:#828b94">PORTRAIT ASSET NOT INSTALLED</div>
-    <div class="shade"></div>
-    <div class="frame"></div>
-
-    <div class="portrait-header">
-      <span>ALFRED</span>
-      <span>VOICE EDITION</span>
+  <div class="portrait" data-state="standby">
+    <div class="live-field">
+      <div class="live-ring" aria-hidden="true"></div>
+      <div class="waveform" id="waveform">
+        <canvas id="live-wave-canvas" aria-hidden="true"></canvas>
+      </div>
     </div>
-
-    <div class="waveform" id="waveform"></div>
+    <div class="live-state" id="live-voice-state" role="status">STANDBY</div>
+    <div class="live-source" id="live-wave-source">No active audio signal</div>
+    <button type="button" id="live-mic-meter" hidden>Enable microphone waveform</button>
   </div>
 
   <div class="controls">
@@ -537,7 +533,7 @@ style="display:none">
   </div>
 
   <div id="notice" role="status"></div>
-  <div id="native-controls" hidden>
+  <details id="native-controls" hidden><summary>Hearing settings &amp; diagnostics</summary>
     <p id="native-status" role="status">Checking local native hearing…</p>
     <button id="native-install" type="button" hidden>Install device language</button>
     <div id="apple-speech-controls" hidden>
@@ -551,7 +547,7 @@ style="display:none">
     <a id="apple-speech-link" href="/?native=1&amp;apple=1" hidden>Try Apple system speech (may use remote processing)</a>
     <a href="/">Use original browser hearing</a>
     <details id="native-debug"><summary>Native hearing diagnostics</summary><pre id="native-debug-log" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;text-align:left"></pre></details>
-  </div>
+  </details>
   <div id="hybrid-controls" hidden>
     <button type="button" id="hybrid-play">Play Alfred / warm voice</button>
     <button type="button" id="hybrid-dismiss">Dismiss reply</button>
@@ -566,7 +562,7 @@ style="display:none">
 
   <button class="tile active" data-page="alfred">
     <svg><use href="#i-chat"/></svg>
-    ALFRED
+    CONVERSATION
   </button>
 
   <button class="tile" data-page="memory">
@@ -687,7 +683,7 @@ style="display:none">
     <h2>SYSTEM INFORMATION</h2>
     <div class="system-info">
       ARCH / ALFRED<br>
-      BUILD / VOICE<br>
+      BUILD / V34<br>
       DISPLAY / ADAPTIVE<br>
       MODE / PERSONAL ASSISTANT
     </div>
@@ -708,7 +704,7 @@ style="display:none">
 <script src="speech-queue.js?v=22"></script>
 <script src="signature.js?v=19"></script>
 
-<script src="pocket-voice-core.js?v=24"></script>
+<script src="pocket-voice-core.js?v=25"></script>
 <script src="main-thread-worker-shim.js?v=49"></script>
 <script src="voice-capture.js?v=22"></script><script>let cloneWorker, cloneContext, cloneReady, cloneJob;
 function setVoiceAudioSession(mode){try{if(navigator.audioSession)navigator.audioSession.type=mode}catch{}}
@@ -992,6 +988,7 @@ function speakOriginal(text,epoch,preview=null,onMetrics=()=>{}){
      if(typeof nativeHearing!=="undefined")nativeHearing?.markStage?.("firstSynthesisMs");
      let firstScheduledMs=null;
      player=new AlfredPocketVoice.StreamPlayer(cloneContext,{
+       audioDestination:typeof liveInterface!=="undefined"&&liveInterface?liveInterface.playbackDestination(cloneContext):null,
        stable:true,lead:0.015,adaptiveStart:typeof nativeMode!=="undefined"&&nativeMode,fastHistory:!preview&&pocketEngine.hasFastHistory?.()===true,ultraHistory:!preview&&pocketEngine.hasUltraHistory?.()===true,instantStart:!preview&&typeof nativeMode!=="undefined"&&nativeMode,responsiveStart:!preview&&typeof nativeMode!=="undefined"&&nativeMode,outputGain:typeof appleSpeechMode!=="undefined"&&appleSpeechMode?1.8:1,
        trimOnset:!preview&&typeof nativeMode!=="undefined"&&nativeMode,
        onTrim:ms=>{if(typeof nativeHearing!=="undefined"&&nativeHearing?.active&&nativeDebug.onsetTrimMs===null&&nativeDebug.firstVoicedEstimateMs===null&&typeof nativeReport==="function")nativeReport({onsetTrimMs:ms});},
@@ -1651,6 +1648,7 @@ const nativeSpeculation=typeof AlfredSpeculativeTurn==="undefined"?null:new Alfr
 });
 function nativeReport(patch){
  if(!nativeMode)return;
+ if(typeof liveInterface!=="undefined"&&(patch.captureReady===false||patch.state==="IDLE"||(!nativeDebug.keepMicOpen&&(patch.state==="PROCESSING"||patch.state==="SPEAKING"))))liveInterface?.stopNativeMeter();
  if(patch.hasInterim===false||patch.state==="PROCESSING"||patch.state==="SPEAKING"||patch.state==="IDLE")nativeSpeculation?.clear();
  if(typeof pocketEngine!=="undefined"&&(patch.state==="IDLE"||patch.state==="LISTENING"&&patch.hasInterim===false))void pocketEngine.discardPrimeUnless?.("");
  if(typeof navigator!=="undefined"&&navigator.audioSession&&nativeDebug.path!=="local-fallback")patch={...patch,audioSessionType:navigator.audioSession.type,audioSessionState:navigator.audioSession.state};
@@ -1693,7 +1691,7 @@ async function startNativeBargeMonitor(){
  }catch{if(nativeMonitor===m){stopNativeBargeMonitor();nativeReport({bargeIn:"unavailable"});}}
 }
 
-function nativeStatus(text){el("native-status").textContent=text;}
+function nativeStatus(text){el("native-status").textContent=text;if(/consent required|could not|unavailable|blocked|fault|stopped|install failed|restart|tap microphone to begin/i.test(text)&&!nativeHearing?.active)el("native-controls").open=true;}
 async function prepareNativeHearing(){
  if(nativePreparing)return;
  nativePreparing=true;nativeCapability=null;
@@ -1892,6 +1890,7 @@ async function startBarge({gesture=false}={}) {
     });
     duplex.start();
     fallbackState=()=>!micGraphReady?"IDLE":speaking?"SPEAKING":processing||duplex.recognitionPending?"PROCESSING":"LISTENING";
+    if(typeof liveLocalState!=="undefined")liveLocalState.read=fallbackState;
     const social=el("social-voice").checked;
     const initiative=createVoiceInitiative({
       social,
@@ -1915,6 +1914,7 @@ async function startBarge({gesture=false}={}) {
     function capture(frame) {
       if (!active || id !== session) return;
       lastFrame=performance.now();
+      if(typeof liveInterface!=="undefined")liveInterface?.input(frame);
       for(const sample of frame)if(Math.abs(sample)>.004){lastSound=lastFrame;break}
       if(speaking)lastPlaybackFrame=performance.now();
       if(verifiedMode){
@@ -1992,6 +1992,8 @@ async function startBarge({gesture=false}={}) {
 
 let captureSpeakerAbort;
 function stopBarge() {
+  if(typeof liveInterface!=="undefined"){liveInterface?.stopNativeMeter();liveInterface?.resetInput();}
+  if(typeof liveLocalState!=="undefined")liveLocalState.read=null;
   if(nativeHearing){voiceInitiative?.stop();voiceInitiative=null;}nativeHearing?.stop();nativeHearing=null;stopNativeBargeMonitor();
   captureSpeakerAbort?.abort();captureSpeakerAbort=null;
 
@@ -2183,7 +2185,41 @@ async function submitVoiceTurn(id, readTranscript, replySignal, alfredConversati
 document.getElementById('owner-lock')?.addEventListener('submit',()=>{try{voiceSession.lock();localStorage.removeItem('alfred-key')}catch{}});
 const notice=t=>el('notice').textContent=t;
 function clock(){el('clock').textContent=brain.getTime();el('date').textContent=brain.getDate()}clock();setInterval(clock,1000);
-for(let i=0;i<55;i++)el('waveform').append(document.createElement('span'));
+var liveInterface=null;
+var liveLocalState={read:null};
+try{
+ liveInterface=AlfredLiveInterface.create({
+  canvas:el("live-wave-canvas"),state:el("live-voice-state"),source:el("live-wave-source"),button:el("live-mic-meter"),
+  readState:()=>{
+   const t=cloneContext?.currentTime;
+   const playing=cloneContext?.state==="running"&&Number.isFinite(t)&&pocketUtterances.some(item=>item.epoch===cloneEpoch&&item.player?.first&&!item.player.cancelled&&item.player.firstAt<=t&&item.player.next>t);
+   const native=!!nativeHearing?.active&&nativeDebug.path!=="local-fallback";
+   const local=liveLocalState.read?.();
+   return {playing,processing:processing||speaking||nativeHearing?.state==="PROCESSING"||local==="PROCESSING",
+    listening:active&&!holding&&(native?nativeHearing.captureReady&&nativeHearing.state==="LISTENING":local==="LISTENING"),native};
+  },
+  visible:()=>!document.hidden
+ });
+ liveInterface.resume();
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)liveInterface.pause();else liveInterface.resume();});
+ window.addEventListener("pagehide",()=>liveInterface.pause());
+ window.addEventListener("pageshow",()=>liveInterface.resume());
+ el("live-mic-meter").onclick=async()=>{
+  if(liveInterface.nativeMeterActive){liveInterface.stopNativeMeter();return;}
+  // Native Apple Web Speech doesn't expose samples. Explicit opt-in to a
+  // visual-only stream, bounded by the existing listening session.
+  const id=session,recognizer=nativeHearing,valid=()=>active&&id===session&&!document.hidden&&nativeHearing===recognizer&&recognizer?.active&&recognizer.captureReady&&recognizer.state==="LISTENING";
+  if(!valid())return;
+  if(!navigator.mediaDevices?.getUserMedia){notice("This browser does not expose microphone waveform audio.");return;}
+  const button=el("live-mic-meter");button.disabled=true;
+  try{
+   if(!cloneContext||cloneContext.state!=="running"){notice("Audio waveform needs an active voice session.");return;}
+   const ok=await liveInterface.startNativeMeter({context:cloneContext,valid,getStream:()=>navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1}})});
+   if(!ok&&valid())notice("Live waveform unavailable. Apple transcription continues unchanged.");
+  }finally{button.disabled=false;}
+ };
+}catch{ /* Visualization must never block the existing voice application. */ }
+
 const HANDS_FREE_PREF="alfred-hands-free-v1";
 let screenWakeLock=null,wakeRequest=null;
 function releaseScreenWakeLock(){
@@ -2235,7 +2271,7 @@ function resumeHandsFreeAudio(){
 }
 el("mic").onclick=()=>{if(!hybridMode)void voiceSession.toggle();};
 document.addEventListener("pointerdown",event=>{
- if(!event.target?.closest?.("#mic,#owner-lock,#voice-settings,#native-controls")){void voiceSession.activate();resumeHandsFreeAudio();}
+ if(!event.target?.closest?.("#mic,#live-mic-meter,#owner-lock,#voice-settings,#native-controls")){void voiceSession.activate();resumeHandsFreeAudio();}
 });
 document.addEventListener("visibilitychange",()=>{
  if(document.hidden)voiceSession.suspend();
@@ -2269,6 +2305,7 @@ if(nativeMode){
  const consent=el("apple-speech-consent");
  const prefs=appleSpeechMode?readAppleHearingPreferences(appleHearingStorage()):{consent:false,quiet:false,audio:false};
  consent.checked=appleSpeechConsent=prefs.consent;
+ if(appleSpeechMode&&!appleSpeechConsent)el("native-controls").open=true;
  const quietMic=el("apple-quiet-mic");
  quietMic.checked=appleQuietMic=prefs.quiet;
  quietMic.onchange=()=>{

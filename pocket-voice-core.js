@@ -386,15 +386,15 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false,responsiveStart=false,trimOnset=false,onTrim=()=>{},onVoiced=null}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false,responsiveStart=false,trimOnset=false,onTrim=()=>{},onVoiced=null,audioDestination=null}={}) {
       this.completeReply=completeReply;
       this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;this.instantStart=instantStart;this.responsiveStart=responsiveStart;this.fastIntervals=0;
       this.trimOnset=trimOnset;this.onTrim=onTrim;this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
-      this.output=context.destination;
+      this.output=audioDestination||context.destination;
       // A memoryless playback gain/soft limiter has no attack/release
       // envelope, so it cannot pump or duck volume in response to peaks.
-      let destination=context.destination;
+      let destination=this.output;
       this.filters=[];
       if(Number.isFinite(outputGain)&&outputGain>1&&context.createWaveShaper){
         const shaper=context.createWaveShaper(),gain=Math.min(2,outputGain);
