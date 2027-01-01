@@ -158,7 +158,7 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
   const began=performance.now();
   const [turn,awareness,metacognition,runtime,notifications,publicData]=await Promise.all([
     prepareTurn(env.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory}),
-    readAwareness(env),readMetacognition(env),readRuntimeMirror(env),readNotificationHistory(env,authorizedEpoch),
+    readAwareness(env),readMetacognition(env),readRuntimeMirror(env,authorizedEpoch),readNotificationHistory(env,authorizedEpoch),
     extraContext(message,env)
   ]);
   const context=awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime)+notificationContext(notifications)+"\n"+publicData;

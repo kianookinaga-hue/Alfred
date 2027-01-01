@@ -163,7 +163,7 @@ export class PushCenter {
    if(b.action==="runtime-status"&&app==="alfred"){
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==(b.epoch||0))return json({error:"Runtime access unavailable"},403);
-    return json({view:await runtimeStatus(this.state.storage)});
+    return json({view:await runtimeStatus(this.state.storage,b.epoch||0)});
    }
    if(b.action==="notification-history"&&app==="alfred"){
     const sec=await this.checkinSecurity();

@@ -48,14 +48,22 @@ export function newMetacognitionState(){
 // Only explicit user feedback immediately after an assistant message is considered.
 // It is a signal, not an independently established mistake. The hash is an internal
 // dedupe token for the pair, never an instruction or part of the public report.
+// Same allowlisted classifier for immediate voice feedback and scheduled review.
+export function classifyCorrection(value){
+  if(typeof value!=="string")return null;
+  const text=value.trim().slice(0,1200).replace(/^(?:hey )?alfred[,! ]+/i,"");
+  return Object.keys(categories).find(key=>categories[key].pattern.test(text))||null;
+}
+export function immediateCorrectionContext(category){
+  return knownCategory(category)?"\nRecent owner correction signal (not verified fact): "+categories[category].guidance:"";
+}
 export async function collectCorrectionSignals(history){
   if(!Array.isArray(history))return [];
   const recent=history.slice(-40), signals=[];
   for(let i=1;i<recent.length;i++){
     const prev=recent[i-1],msg=recent[i];
     if(prev?.role!=="assistant"||msg?.role!=="user"||typeof prev.content!=="string"||typeof msg.content!=="string")continue;
-    const text=msg.content.trim().slice(0,1200).replace(/^(?:hey )?alfred[,! ]+/i,"");
-    const category=Object.keys(categories).find(key=>categories[key].pattern.test(text));
+    const category=classifyCorrection(msg.content);
     if(!category)continue;
     const pair=JSON.stringify([prev.content.slice(0,1500),msg.content.slice(0,1200)]);
     const digest=await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pair));
