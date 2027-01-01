@@ -3,10 +3,11 @@
 import {liveSnapshot} from "./live-awareness.js";
 import {cleanHistory} from "./conversation-continuity.js";
 import {runConversation} from "./conversation-model.js";
+import {anticipationQuestion} from "./anticipation.mjs";
 import {RUNTIME_MIRROR} from "./persistent-runtime.js";
 const MIN=60000,HOUR=60*MIN;
 const fresh=(at,now,max)=>Number.isFinite(at)&&at>0&&at<=now&&now-at<max;
-export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime},now=Date.now()){
+export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime},now=Date.now(),authorizedEpoch){
  const result=[];
  const day=new Date(now-10*HOUR).toISOString().slice(0,10);
  if(Array.isArray(rows)){
@@ -33,6 +34,8 @@ export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime}
     !runtime.voice?.announced?.includes(presence.question.id)&&!result.some(e=>/^(appointment|diagnostic|tasks):/.test(e.id))){
   result.unshift(presence.question);
  }
+ const anticipated=anticipationQuestion(runtime,now,authorizedEpoch);
+ if(anticipated&&!result.some(e=>/^(appointment|diagnostic|tasks|review|thread):/.test(e.id)))result.push(anticipated);
  const research=runtime?.research?.reports?.[0];
  if(fresh(runtime?.observedAt,now,35*MIN)&&fresh(research?.at,now,30*MIN)&&typeof research.label==="string"&&Array.isArray(research.sources)&&research.sources.length){
   result.push({id:"runtime:"+String(research.id).slice(0,88),expiresAt:research.at+30*MIN,text:"I've found public bibliography references on "+research.label+". I can go through them with you if you're interested."});
@@ -40,10 +43,10 @@ export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime}
  const desktopState=fresh(desktop?.updated,now,2*MIN)?"connected":Number.isFinite(desktop?.updated)&&desktop.updated>0&&desktop.updated<=now?"stale":null;
  return {events:result,desktopState,...(presence?.paused?{pauseFollowups:true}:{})};
 }
-export async function readVoiceAwareness(env,now=Date.now()){
+export async function readVoiceAwareness(env,now=Date.now(),authorizedEpoch){
  const keys={rows:"alfred-organizer-v1",engineering:"engineering:last-report",desktop:"batcomputer-bridge-status-v1",awareness:"alfred-self-awareness-v1",runtime:RUNTIME_MIRROR};
  const pairs=await Promise.all(Object.entries(keys).map(async([name,key])=>{try{return [name,await env.MEMORY.get(key,"json")]}catch{return [name,null]}}));
- return buildVoiceAwareness(Object.fromEntries(pairs),now);
+ return buildVoiceAwareness(Object.fromEntries(pairs),now,authorizedEpoch);
 }
 
 export function parseVoiceFollowup(raw){

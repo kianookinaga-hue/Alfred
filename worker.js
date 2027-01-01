@@ -240,7 +240,7 @@ export default {
         }
         if(url.pathname==="/api/voice-awareness"){
           if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
-          return json(await readVoiceAwareness(env));
+          return json(await readVoiceAwareness(env,Date.now(),security&&!incidentDenied(security)?security.revokedBefore||0:undefined));
         }
         if(url.pathname==="/api/voice-followup"){
           if(request.headers.get("Origin")!==url.origin)return json({error:"Origin rejected"},403);
