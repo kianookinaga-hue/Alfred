@@ -1,3 +1,4 @@
+import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -546,7 +547,7 @@ Keep fiction within the requested context; never infer threats or criminal activ
 Prioritize the latest message. If unclear, incomplete or mistranscribed, ask one short clarification instead of inventing a topic or continuing an unrelated one.
 Spoken-input understanding: transcript is evidence, not guaranteed exact speech. Preserve the latest words and literal dictation. Resolve ordinary homophones, names, restarts and self-corrections only from clear immediate context; clarify before acting. Alfred, Batcomputer, BatVision and The Honolulu Project are known project names, not automatic replacements. In Bat ecosystem status questions, "Bet computer" or "Bat computer" may mean Batcomputer. A stray word such as "outside" is not an outdoor request without clear context. Use user corrections immediately; never claim to have heard unprovided audio. Do not turn uncertain speech into a tool action.
 Accept harmless preferences, plans and corrections without unsolicited criticism, repeated objections or defensive replies. State uncertainty without disputing the user's account; disagree briefly and constructively only about material factual errors, genuine safety risks or limitations. Do not invent agreement. When upset, acknowledge feelings without endorsing hostility or harm.
-Never claim to be human, conscious, emotionally dependent or in an exclusive relationship; emotional expression is simulated. Never fabricate shared experiences. Never encourage violence, revenge, illegal or dangerous conduct. Do not invent sensor readings, locations, observations, activity, access or actions. Use supplied time, date and verified system information when relevant. You are the standalone Alfred app using the Batcomputer conversational engine.
+Never claim to be human, conscious, emotionally dependent or in an exclusive relationship; emotional expression is simulated. Never fabricate shared experiences. Never encourage violence, revenge, illegal or dangerous conduct. Do not invent sensor readings, locations, observations, activity, access or actions. Use supplied time, date and verified system information when relevant. You are the standalone Alfred app using the Batcomputer conversational engine. Authorized workspace functions are handled by the server. In the test deployment the live Batcomputer service, if bound, is read-only; direct writes and launches are isolated. Never imply that a separate application is connected without a verified receipt.
 For complex tasks, reason carefully, check assumptions, separate facts from guesses and give practical steps. Answer the actual question first without reading internal reasoning aloud; never claim a web search when only fixed public feeds were used.
 `;
 
@@ -640,7 +641,37 @@ async function runtimeDecision(message,env,request){
   }catch{return "I could not retrieve my persistent runtime, sir.";}
 }
 
+async function directEcosystemResult(message,env,request){
+ const intent=ecosystemIntent(message);
+ if(!intent)return null;
+ const reply=reply=>({handled:true,reply});
+ try{
+  if(intent.kind==="capabilities")return reply(describeEcosystem(await ecosystemStatus(env)));
+  if(intent.kind==="live-read"){if(!env.BATCOMPUTER_CORE&&!/\b(?:live|production)\b/i.test(message))return null;return reply(await describeLiveRead(env,intent.source));}
+  if(intent.kind==="companion"){
+   const options={batcalendar:"BatCalendar uses Alfred’s organizer. Say ‘list BatCalendar’ to read the live organizer, or use the test calendar for isolated changes.",
+    batvision:"BatVision can transfer captures to the shared library. Say ‘list BatVision shared files’. I have no live camera access.",
+    honolulu:"Drifter Log publishes to the Honolulu Project archive. Say ‘list Honolulu Project’ to read published entries; unpublished drafts are not accessible.",
+    batcomms:"BatComms has separate encrypted accounts and no direct connector. I cannot read or send messages there.",
+    batnav:"BatNav has its own navigation session. I do not have direct access to its location data.",
+    batgarage:"BatGarage connects to Batcomputer for assistant access, but I cannot read unsynchronized vehicle data.",
+    battracker:"BatTracker is not verified as connected.",batphone:"The Bat Phone uses its own authorized app and Shortcut actions."};
+   return reply(options[intent.app]||"That app has no verified connector.");
+  }
+  if(intent.kind==="calendar-link")return reply("Your shared BatCalendar is available at the calendar page of this Alfred deployment. I can read your schedule here; I haven't opened another app.");
+  if(intent.kind==="unsupported-launch")return reply("That desktop app is not on my authorized launch list.");
+  if(intent.kind==="clarify-task")return reply("Please give the task title separately from its due date, sir. Nothing has been changed.");
+  const call=async(handler,body)=>{const r=await handler(new Request(request.url,{method:"POST",body:JSON.stringify(body)}),env);const result=await r.json();return r.ok?result:{error:result.error||"The operation was not confirmed."};};
+  if(intent.kind==="open"){const result=await call(batcomputerBridge,{action:"open",app:intent.app});return reply(result.queued&&result.commandId?"I've queued "+intent.app+" for the connected Batcomputer. Opening is not yet confirmed.":result.error||"I could not confirm the launch request.");}
+  if(intent.kind==="task"){const result=await call(organizer,{action:"add",entry:{kind:"task",title:intent.title,date:"",time:""}});return reply(result.entry?.id?"Saved "+result.entry.title+" in this deployment's shared organizer.":result.error||"I could not confirm the task.");}
+  if(intent.kind==="journal-add"||intent.kind==="journal-list"){const result=await call(batcomputerBridge,{action:intent.kind,content:intent.content});return reply(result.error|| (intent.kind==="journal-add"?(result.entry?.id?"Saved your journal entry.":"The journal entry was not confirmed."):(Array.isArray(result.entries)?result.entries.slice(-5).map(x=>x.content).join("; ")||"There are no saved journal entries.":"I could not read the journal.")));}
+ }catch{return reply("I could not confirm that operation, sir.");}
+ return null;
+}
 async function personalToolResult(message,env,request,localReply=null){
+      const direct=await directEcosystemResult(message,env,request);
+      if(direct)return direct;
+      if(localReply===null){const calendar=await calendarVoice(message,env);if(calendar)return calendar;}
       const editIntent=workspaceEditIntent(message);
       const noteIntent=noteReadIntent(message);
       const workspaceIntent=workspaceReadIntent(message);
@@ -648,7 +679,7 @@ async function personalToolResult(message,env,request,localReply=null){
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message);
       const createIntent=noteCreateIntent(message);
-      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):(!explicitWorkspaceMutation(message)&&workspaceIntent)?await readWorkspace(env,workspaceIntent):(!explicitWorkspaceMutation(message)&&noteIntent)?await readSavedNotes(env.MEMORY,noteIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
 }
 
 const replica = {
@@ -742,7 +773,7 @@ const replica = {
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED CONVERSATION MEMORY",timestamp:new Date().toISOString()});
       }
-      const honoluluIntent=honoluluReadIntent(message);
+      const honoluluIntent=env.BATCOMPUTER_CORE&&ecosystemIntent(message)?.kind==="live-read"?null:honoluluReadIntent(message);
       if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
       const runtimeReply=await runtimeDecision(message,env,request);
       const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
@@ -794,7 +825,7 @@ const replica = {
 };
 
 
-const BAT_APPS = new Set(["files","browser","terminal","notes","media","monitor","settings","wayne","alfred"]);
+const BAT_APPS = DESKTOP_APPS;
 const BAT_KEYS = {status:"batcomputer-bridge-status-v1",notes:"batcomputer-bridge-notes-v1",files:"batcomputer-bridge-files-v1",queue:"batcomputer-bridge-commands-v1"};
 
 async function dutyContext(env) {
@@ -807,9 +838,9 @@ async function dutyContext(env) {
 async function desktopConnectionContext(env) {
   try {
     const state=await env.MEMORY.get(BAT_KEYS.status,"json");
-    const synced=Number.isFinite(state?.updated)&&state.updated>0;
-    const online=synced&&Date.now()-state.updated<120000;
-    return "\nVerified Batcomputer bridge status: "+JSON.stringify({online,lastSync:synced?new Date(state.updated).toISOString():null,openApps:online?state.openApps:[],sharedStorageConfigured:!!env.MEMORY})+". An inactive display does not mean shared cloud storage is disconnected. Do not claim local files are accessible unless synchronized.";
+    const snapshot=desktopSnapshot(state);
+    const synced=!!snapshot.lastSync,online=snapshot.online;
+    return "\nVerified Batcomputer bridge status: "+JSON.stringify({online,lastSync:synced?new Date(state.updated).toISOString():null,openApps:snapshot.openApps,sharedStorageConfigured:!!env.MEMORY})+". An inactive display does not mean shared cloud storage is disconnected. Do not claim local files are accessible unless synchronized.";
   } catch {return "\nBatcomputer connection status could not be verified.";}
 }
 async function batcomputerBridge(request, env, trustedDesktop=false) {
@@ -856,10 +887,11 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     ]);
     return json({ diagnostics, repair, optimization, readiness });
   }
+  if(action==="capabilities")return json(await ecosystemStatus(env));
   if(action==="status") {
     const state=await status();
     const metadata = trustedDesktop ? env.CF_VERSION_METADATA : null;
-    return json({online:Boolean(state&&now-state.updated<120000),lastSync:state?.updated||null,openApps:state?.openApps||[],build:state?.build||null,...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
+    return json({...desktopSnapshot(state,now),...(metadata ? {version:{id:metadata.id, timestamp:metadata.timestamp}} : {})});
   }
   if (["equipment-list","equipment-save","equipment-remove"].includes(action)) {
     if (!trustedDesktop) return json({error:"Desktop authorization required."},403);
@@ -904,7 +936,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   if(action==="open") {
     if(typeof body.app!=="string"||!BAT_APPS.has(body.app))return json({error:"Unsupported application."},400);
     const state=await status();
-    const online=Boolean(state&&now-state.updated<120000);
+    const online=desktopSnapshot(state,now).online;
     if(!online)return json({queued:false,online:false,error:"The desktop display is offline. Shared organizer and saved notes remain available."},409);
     const rows=await env.MEMORY.get(BAT_KEYS.queue,"json");
     const pending=(Array.isArray(rows)?rows:[]).filter(x=>now-x.created<120000).slice(-12);
@@ -1004,6 +1036,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
+ const direct=await directEcosystemResult(b.text,env,request);if(direct)return json(direct);
  const notification=notificationIntent(b.text);
  if(notification)return json({handled:true,reply:describeNotifications(await readNotificationHistory(env),notification)});
  const calendarResult=await calendarVoice(b.text,env);if(calendarResult)return json(calendarResult);
@@ -1035,7 +1068,7 @@ async function resolveIntent(request,env){
  };
  if(directRead){const result=await readFallback();if(result)return json(result);}
 
- const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence is unavailable. No action was confirmed."}):json({error:"Gemini unavailable"},503); }
+ const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence is unavailable. No action was confirmed."}):json({handled:true,reply:"I have shared workspace tools, but that request needs an available tool interpreter. Please specify the exact operation and target; no change was confirmed."}); }
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
  let model=toolModelCache;

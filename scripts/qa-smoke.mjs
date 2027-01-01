@@ -3,14 +3,26 @@ import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 const qa="synthetic-local-qa-only",origin="https://alfred-qa.invalid";
-const requests=[];
+const requests=[],liveBridgeRequests=[];
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"alfred-qa",
  modules:true,scriptPath:resolve(".release/worker.js"),compatibilityDate:"2026-12-02",
  bindings:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
  kvNamespaces:{MEMORY:"qa-memory"},
  durableObjects:Object.fromEntries(["SPEECH_BRIDGE:SpeechBridge","JOURNAL_STORE:JournalStore","INCIDENT_CONTROL:IncidentControl","PUSH_CENTER:PushCenter"].map(v=>{const [binding,className]=v.split(":");return [binding,{className,useSQLite:true}]})),
  ratelimits:{OWNER_ATTEMPTS:{namespace_id:"1002",simple:{limit:100,period:60}}},
- serviceBindings:{ASSETS:async req=>{const path=new URL(req.url).pathname;return new Response(await readFile(resolve(".public",path==="/"?"index.html":path.slice(1))),{headers:{"Content-Type":"text/html"}})}},
+ serviceBindings:{BATCOMPUTER_CORE:async req=>{
+ const path=new URL(req.url).pathname,body=req.method==="POST"?await req.json():null;
+ liveBridgeRequests.push({path,body});
+ assert.equal(req.headers.get("Authorization"),null);
+ assert.equal(req.headers.get("Cookie"),null);
+ if(path==="/api/batcomputer"&&body?.action==="status")return Response.json({online:true,lastSync:Date.now(),openApps:["files"],build:"Batcomputer OS"});
+ if(path==="/api/batcomputer"&&body?.action==="notes")return Response.json({notes:[{title:"Synthetic live note",content:"Not sent to model"}],synced:true});
+ if(path==="/api/batcomputer"&&body?.action==="files")return Response.json({files:[{name:"live-file.txt"}],synced:true});
+ if(path==="/api/organizer"&&body?.action==="list")return Response.json({entries:[{title:"Synthetic live calendar event",done:false}]});
+ if(path==="/api/shared-library"&&req.method==="GET")return Response.json({files:[{name:"synthetic-shared.jpg"}]});
+ if(path==="/internal/honolulu-archive"&&body?.action==="honolulu-list")return Response.json({entries:[{title:"Synthetic published entry"}]});
+ throw Error("V35 attempted non-read remote operation: "+path);
+ },ASSETS:async req=>{const path=new URL(req.url).pathname;return new Response(await readFile(resolve(".public",path==="/"?"index.html":path.slice(1))),{headers:{"Content-Type":"text/html"}})}},
  outboundService:async req=>{
    const url=new URL(req.url);requests.push({host:url.hostname,path:url.pathname});
    if(url.hostname==="web.push.apple.com")return new Response(null,{status:url.pathname.endsWith("failure")?503:201});
@@ -144,6 +156,38 @@ try{
  r=await post("/api/voice-awareness",{});const events=await r.json();
  check("foreground intelligence identifies a real pending task and synced Batcomputer",r.status===200&&events.desktopState==="connected"&&events.events.some(x=>x.id.startsWith("tasks:"))&&!JSON.stringify(events).includes("Synthetic private task"));
  r=await post("/api/batcomputer",{action:"status"});check("Batcomputer bridge returns latest true heartbeat",(await r.json()).online===true);
+ // V35: real Worker API with local storage and a separately simulated production service.
+ const inferenceBefore=requests.filter(x=>x.host==="generativelanguage.googleapis.com").length;
+ r=await mf.dispatchFetch(origin+"/api/batcomputer",{method:"POST",headers:{Origin:origin},body:JSON.stringify({action:"capabilities"})});
+ check("V35 live integration endpoint rejects unsigned callers",r.status===401);
+ r=await post("/api/batcomputer",{action:"capabilities"});const caps=await r.json();
+ if(!caps.liveBridge?.reachable||!caps.liveBridge?.desktop?.online)console.log("Synthetic capability response",r.status,JSON.stringify(caps),JSON.stringify(liveBridgeRequests));
+ check("V35 live read bridge is reachable and distinctly scoped",r.ok&&caps.liveBridge.reachable&&caps.liveBridge.desktop.online&&caps.sharedStorage);
+ r=await post("/api/alfred",{message:"Alfred, do you have access to the Batcomputer and the apps?"});
+ check("V35 speaks actual capabilities without inference",r.ok&&/read-only workspace queries/.test((await r.json()).reply));
+ r=await post("/api/chat",{message:"List Batcomputer notes"});
+ const notesReply=await r.json();
+ check("V35 legacy chat reads production note titles through exact service contract",r.ok&&notesReply.response.includes("Synthetic live note")&&!notesReply.response.includes("Not sent to model"));
+ for(const [msg,marker] of [["List Batcomputer files","live-file.txt"],["List BatCalendar","Synthetic live calendar event"],["List BatVision shared files","synthetic-shared.jpg"],["List Honolulu Project","Synthetic published entry"]]){
+  r=await post("/api/alfred",{message:msg});check("V35 read-only live tool: "+msg,r.ok&&(await r.json()).reply.includes(marker));
+ }
+ const remoteCount=liveBridgeRequests.length;
+ r=await post("/api/alfred",{message:"Add a task called V35 synthetic task",stream:true,speechPipeline:true});
+ const taskReceipt=await r.text();
+ check("V35 voice task generates a confirmed speech-ready receipt",r.ok&&taskReceipt.includes("speechReady")&&taskReceipt.includes("V35 synthetic task"));
+ check("V35 task actually persisted only in test KV",(await kv.get("alfred-organizer-v1","json")).some(x=>x.title==="V35 synthetic task")&&liveBridgeRequests.length===remoteCount);
+ r=await post("/api/alfred",{message:"Add a journal entry: V35 synthetic journal"});
+ check("V35 journal write confirmed through real local Durable Object",r.ok&&/Saved your journal entry/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"List my journal"});
+ check("V35 journal read returns the actual saved entry",r.ok&&(await r.json()).reply.includes("V35 synthetic journal"));
+ await kv.put("batcomputer-bridge-status-v1",JSON.stringify({updated:Date.now()-180000,openApps:["files"]}));
+ r=await post("/api/alfred",{message:"Open file explorer on the Batcomputer"});
+ check("V35 stale local desktop cannot enqueue or use production heartbeat",r.ok&&/offline/.test((await r.json()).reply)&&!(await kv.get("batcomputer-bridge-commands-v1","json")));
+ await kv.put("batcomputer-bridge-status-v1",JSON.stringify({updated:Date.now(),openApps:[]}));
+ r=await post("/api/alfred",{message:"Open file explorer on the Batcomputer"});
+ const queueReply=await r.json(),queue=await kv.get("batcomputer-bridge-commands-v1","json");
+ check("V35 real isolated desktop enqueue reports queued, not opened",r.ok&&queueReply.reply.includes("not yet confirmed")&&queue?.some(x=>x.app==="files")&&liveBridgeRequests.length===remoteCount);
+ check("V35 exact capability and workspace routes made no model requests",requests.filter(x=>x.host==="generativelanguage.googleapis.com").length===inferenceBefore);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
  const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);
