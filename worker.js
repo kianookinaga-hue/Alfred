@@ -29,7 +29,7 @@ import { engineeringCheck } from "./engineering-core.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { runConversation, isWebQuery } from "./conversation-model.js";
 import {cleanRuntimeEvent,runtimeIntent,runtimeInterestIntent,readRuntimeMirror,runtimeContext,describeRuntime} from "./persistent-runtime.js";
-import { localDecision } from "./decision-core.js";
+import { localDecision,localClockReply } from "./decision-core.js";
 import { extendedDecision } from "./executive-core.js";
 import { readLiveHint } from "./live-awareness.js";
 import { readVoiceAwareness, decideVoiceFollowup } from "./voice-initiative.js";
@@ -697,6 +697,7 @@ async function runtimeDecision(message,env,request){
     }catch{}
     return "I couldn't confirm that reminder. Please check your pending reminders.";
   }
+  const clockReply=localClockReply(message);if(clockReply!==null)return clockReply;
   const notification=notificationIntent(message);
   if(notification)return describeNotifications(await readNotificationHistory(env),notification);
   const mode=runtimeIntent(message),topic=runtimeInterestIntent(message);
@@ -808,8 +809,9 @@ const replica = {
       }
       // Repeat requests are local conversation recall, never new tool or search commands.
       if(recallLastReply(message,[])!==null){
-        const stored=await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
-        const reply=recallLastReply(message,recentConversation(stored,body.history));
+        const provided=recentConversation(null,body.history);
+        const stored=provided.length?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
+        const reply=recallLastReply(message,provided.length?provided:recentConversation(stored,null));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
         return json({reply,engine:"ALFRED CONVERSATION MEMORY",timestamp:new Date().toISOString()});

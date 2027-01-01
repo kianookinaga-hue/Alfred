@@ -1,3 +1,4 @@
+import {jsonReadScope} from "./read-batch.mjs";
 import {readNotificationHistory,notificationContext} from "./notification-memory.js";
 import { readMetacognition, metacognitionContext } from "./metacognitive-core.js";
 import {readRuntimeMirror,runtimeContext} from "./persistent-runtime.js";
@@ -156,12 +157,16 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
   if(typeof message!=="string"||!message.trim()||message.length>4000)throw Error("Invalid message");
   message=message.trim();
   const began=performance.now();
+  // Only unambiguous salutations/acknowledgements can omit exact historical
+  // push text. All substantive or ambiguous requests retain the full ledger.
+  const socialOnly=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you(?: doing| today| doing today)?|how(?:'s|’s) it going|thank you|thanks|good night)[.!? ]*$/i.test(message);
+  const readEnv={...env,MEMORY:jsonReadScope(env.MEMORY)};
   const [turn,awareness,metacognition,runtime,notifications,publicData]=await Promise.all([
-    prepareTurn(env.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory}),
-    readAwareness(env),readMetacognition(env),readRuntimeMirror(env,authorizedEpoch),readNotificationHistory(env,authorizedEpoch),
-    extraContext(message,env)
+    prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory}),
+    readAwareness(readEnv),readMetacognition(readEnv),readRuntimeMirror(readEnv,authorizedEpoch),socialOnly?null:readNotificationHistory(env,authorizedEpoch),
+    extraContext(message,readEnv)
   ]);
-  const context=awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime)+notificationContext(notifications)+"\n"+publicData;
+  const context=awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
   const prepared=performance.now();
   const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true});
   const selected=options.max_tokens===60?MODEL:model;

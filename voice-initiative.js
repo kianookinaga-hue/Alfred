@@ -3,6 +3,7 @@
 import {liveSnapshot} from "./live-awareness.js";
 import {cleanHistory} from "./conversation-continuity.js";
 import {runConversation} from "./conversation-model.js";
+import {readJsonBatch} from "./read-batch.mjs";
 import {anticipationQuestion} from "./anticipation.mjs";
 import {RUNTIME_MIRROR} from "./persistent-runtime.js";
 const MIN=60000,HOUR=60*MIN;
@@ -45,7 +46,8 @@ export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime}
 }
 export async function readVoiceAwareness(env,now=Date.now(),authorizedEpoch){
  const keys={rows:"alfred-organizer-v1",engineering:"engineering:last-report",desktop:"batcomputer-bridge-status-v1",awareness:"alfred-self-awareness-v1",runtime:RUNTIME_MIRROR};
- const pairs=await Promise.all(Object.entries(keys).map(async([name,key])=>{try{return [name,await env.MEMORY.get(key,"json")]}catch{return [name,null]}}));
+ const batch=await readJsonBatch(env.MEMORY,Object.values(keys));
+ const pairs=Object.entries(keys).map(([name,key])=>[name,batch.get(key)?.value??null]);
  return buildVoiceAwareness(Object.fromEntries(pairs),now,authorizedEpoch);
 }
 

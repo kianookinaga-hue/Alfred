@@ -15,7 +15,7 @@ function day(now) {
 export function dailyPlan(rows, now = new Date()) {
   if (!Array.isArray(rows)) throw new TypeError("Invalid organizer");
   const today = day(now);
-  const tasks = prioritizeTasks(rows,now).filter(x=>!x.date||x.date<=today).slice(0,5);
+  const tasks = prioritizeTasks(rows,now,{dueOnly:true,limit:5});
   const appointments = rows.filter(x=>x && x.done===false && ["event","schedule"].includes(x.kind) && x.date===today && typeof x.title==="string" && x.title.trim()).map(x=>({title:format(x.title),time:/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time)?x.time:""})).sort((a,b)=>a.time.localeCompare(b.time));
   const times = new Map();
   for (const a of appointments) if(a.time) times.set(a.time,(times.get(a.time)||0)+1);

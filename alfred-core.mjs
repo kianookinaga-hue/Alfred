@@ -155,7 +155,10 @@ export function makeConversationOptions({message,turn,persona,extraContext="",st
 // Save completed turns only. Optional Gemini extraction is background-only,
 // never required for a reply and never accepted unless it is verbatim owner text.
 export async function finishTurn(memory,message,reply,turn,{learn,waitUntil}={}) {
-  await saveTurn(memory,message,reply);
+  // Completed history and profile updates target separate keys. Start both,
+  // but keep DONE behind the actual history save and required profile work.
+  const saving=saveTurn(memory,message,reply);
+  try {
   if(turn.profile.unavailable)return;
   const candidate=volunteeredFact(message);
   if(!candidate&&turn.profile.needsMigration){
@@ -185,6 +188,7 @@ export async function finishTurn(memory,message,reply,turn,{learn,waitUntil}={})
   };
   if(waitUntil&&learn){const work=update().catch(()=>{});waitUntil(work);}
   else try{await update();}catch{}
+  } finally {await saving;}
 }
 
 // Normalize provider events into stable SSE or NDJSON. Cancel propagates to the
