@@ -23,8 +23,8 @@ test("interruption does not lock the brain or append stale assistant memories",a
  assert.equal(requests.length,2);
  assert.equal(requests[1].body.history.at(-1).content,"Tell me a story");
  requests[0].resolve(Response.json({reply:"OLD answer"}));await rejected;
- const ignored=await brain.respond("Third overlapping request",true,new AbortController().signal);
- assert.equal(ignored,"One moment, sir.");
+ await assert.rejects(brain.respond("Third overlapping request",true,new AbortController().signal),/Previous conversation turn is still active/);
+ assert.equal(requests.length,2);
  requests[1].resolve(Response.json({reply:"NEW answer"}));assert.equal(await b,"NEW answer");
  assert.deepEqual(JSON.parse(JSON.stringify(brain.getHistory())).map(x=>[x.role,x.content]),[
  ["user","Tell me a story"],["user","Actually do something different"],["assistant","NEW answer"]

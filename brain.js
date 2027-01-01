@@ -160,18 +160,26 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
   // Only unambiguous salutations/acknowledgements can omit exact historical
   // push text. All substantive or ambiguous requests retain the full ledger.
   const socialOnly=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you(?: doing| today| doing today)?|how(?:'s|’s) it going|thank you|thanks|good night)[.!? ]*$/i.test(message);
+  // An exact greeting or thanks needs personality, time, relevant facts and
+  // recent conversation, not technical self-reports or proactive research.
+  // All questions (including "how are you") and substantive turns keep the
+  // complete context, and all profile/history persistence is unchanged.
+  const briefSocial=stream&&body.speechTiming===true&&/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|thank you|thanks|good night)[.!? ]*$/i.test(message);
   const readEnv={...env,MEMORY:jsonReadScope(env.MEMORY)};
   const [turn,awareness,metacognition,runtime,notifications,publicData]=await Promise.all([
     prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory}),
-    readAwareness(readEnv),readMetacognition(readEnv),readRuntimeMirror(readEnv,authorizedEpoch),socialOnly?null:readNotificationHistory(env,authorizedEpoch),
-    extraContext(message,readEnv)
+    briefSocial?null:readAwareness(readEnv),briefSocial?null:readMetacognition(readEnv),briefSocial?null:readRuntimeMirror(readEnv,authorizedEpoch),socialOnly?null:readNotificationHistory(env,authorizedEpoch),
+    briefSocial?"":extraContext(message,readEnv)
   ]);
-  const context=awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
+  const context=briefSocial?"\nRespond naturally to this greeting or thanks. No detailed system or notification status was requested; do not invent one.":awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
   const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true});
   const selected=options.max_tokens===60?MODEL:model;
   const providerStarted=performance.now();
-  const result=await runConversation(env,selected,options);
-  const timing=body.speechTiming===true?{contextMs:Math.round(providerStarted-began),providerOpenMs:Math.round(performance.now()-providerStarted),promptBytes:new TextEncoder().encode(JSON.stringify(options.messages)).length,...(Number.isFinite(requestRouteMs)?{requestRouteMs}:{})}:null;
+  // Dispatch exactly one selected provider request before doing diagnostic serialization.
+  const pending=runConversation(env,selected,options);
+  const promptBytes=body.speechTiming===true?new TextEncoder().encode(JSON.stringify(options.messages)).length:null;
+  const result=await pending;
+  const timing=body.speechTiming===true?{contextMs:Math.round(providerStarted-began),providerOpenMs:Math.round(performance.now()-providerStarted),promptBytes,...(Number.isFinite(requestRouteMs)?{requestRouteMs}:{})}:null;
   const measureFirstText=timing?()=>({providerFirstTextMs:Math.round(performance.now()-providerStarted),serverFirstTextMs:Math.round(performance.now()-began)}):null;
   // Extraction is a best-effort background operation on one volunteered fact,
   // not a second synchronous inference on every voice request.

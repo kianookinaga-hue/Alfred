@@ -72,6 +72,15 @@ export function cleanRuntimeEvent(raw,{client=false}={}){
   e.user=clean(raw.user,2000);e.assistant=clean(raw.assistant,3000);
   if(!e.user||!e.assistant)return null;
   e.durationMs=Number.isFinite(raw.durationMs)?Math.max(0,Math.min(180000,Math.round(raw.durationMs))):null;
+  // Client-reported timings are diagnostic only; never use them as evidence of
+  // audible output or include them in model prompts. No additional request.
+  const timing=raw.voiceTiming;
+  if(timing&&Number.isFinite(timing.firstScheduledMs)){
+   const fields=["recognitionMs","payloadReadyMs","requestStartMs","responseHeadersMs","firstTextMs","firstPhraseMs","voiceReadyMs","firstSynthesisMs","firstPCMms","commitToAudioMs","firstScheduledMs","firstVoicedEstimateMs","contextMs","providerOpenMs","providerFirstTextMs","serverFirstTextMs","requestRouteMs","promptBytes","outputLatencyEstimateMs","baseLatencyMs"];
+   e.voiceTiming=Object.fromEntries(fields.filter(k=>Number.isFinite(timing[k])&&timing[k]>=0&&timing[k]<=180000).map(k=>[k,Math.round(timing[k])]));
+   if(!Object.hasOwn(e.voiceTiming,"firstScheduledMs"))delete e.voiceTiming;
+   else if(["speechend","last-transcript-change","commit-estimate"].includes(timing.endpointSource))e.voiceTiming.endpointSource=timing.endpointSource;
+  }
  }
  if(kind==="initiative"){e.assistant=clean(raw.assistant,3000);if(!e.assistant)return null;const source=clean(raw.source,100);if(/^[\w:.-]{1,100}$/.test(source))e.source=source;}
  if(kind==="interest"){if(!Object.hasOwn(TOPICS,raw.topic))return null;e.topic=raw.topic;}
@@ -138,7 +147,7 @@ function interest(s,topic,now){
 }
 export function runtimeView(s,now=Date.now()){
  if(!s||!s.lastProbe)return null;
- return {presence:presenceView(s.presence,now),version:1,revision:s.revision,observedAt:s.lastProbe,world:s.world,voice:{completed:s.voice.count,initiatives:s.voice.initiativeCount,lastAt:s.voice.lastAt,lastSession:s.voice.lastSession,recent:s.voice.recent.slice(-6),durationMs:s.voice.timings.at(-1)??null,announced:s.voice.announced||[]},
+ return {presence:presenceView(s.presence,now),version:1,revision:s.revision,observedAt:s.lastProbe,world:s.world,voice:{completed:s.voice.count,initiatives:s.voice.initiativeCount,lastAt:s.voice.lastAt,lastSession:s.voice.lastSession,recent:s.voice.recent.slice(-6),durationMs:s.voice.timings.at(-1)??null,lastTiming:s.voice.lastTiming||null,announced:s.voice.announced||[]},
   work:s.work,attention:s.attention||"idle",interests:s.interest.map(x=>({topic:x.topic,label:TOPICS[x.topic]?.label})),
   research:{running:s.research.lease?.until>now?s.research.lease.topic:null,reports:s.research.reports.slice(0,4)},reflection:{running:s.reflection.lease?.until>now,at:s.reflection.lastCompleted||null,status:s.reflection.status||null},selfModel:s.predictiveModel?summarizeSelfModel(s.predictiveModel):null,readiness:s.readiness||null,workspaceEpoch:s.epoch,continuousCore:continuousCoreView(s.continuousCore,now),anticipation:anticipationView(s.anticipation,now),cognitiveWorkspace:workspaceView(s.cognitiveWorkspace,s.world,now,s.research.reports.length>0),ledger:s.ledger.slice(0,12)};
 }
@@ -231,6 +240,7 @@ export async function advanceRuntime(env,store,raw,epoch,{clock=Date.now,securit
    if(event.kind==="turn"){
     s.voice.count++;s.voice.recent.push({role:"user",content:event.user,at:now,kind:"turn"});
     if(event.durationMs!==null)s.voice.timings=[...s.voice.timings,event.durationMs].slice(-20);
+    s.voice.lastTiming=event.voiceTiming?{...event.voiceTiming,at:now}:null;
     interest(s,curiosityTopic(event.user),now);
    }else {s.voice.initiativeCount++;if(event.source)s.voice.announced=[...new Set([...(s.voice.announced||[]),event.source])].slice(-32);}
    s.voice.recent=[...s.voice.recent,receipt].slice(-24);s.voice.lastAt=now;

@@ -20,6 +20,10 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"alfred-qa",
      if(url.pathname.includes(":streamGenerateContent"))return new Response('data: {"candidates":[{"content":{"parts":[{"text":"The system is ready. "}]}}]}\n\ndata: {"candidates":[{"content":{"parts":[{"text":"Right away."}]}}]}\n\n',{headers:{"Content-Type":"text/event-stream"}});
      return Response.json({candidates:[{content:{parts:[{text:"Synthetic audio transcript"}]}}]});
    }
+   if(url.hostname==="api.crossref.org"&&url.pathname==="/works"){
+     assert.ok(["spoken dialogue systems turn taking speech recognition interruption","long term memory retrieval conversational agents evaluation","metacognition attention cognitive architectures empirical evaluation","event driven architecture distributed systems reliability fault tolerance","accessible human computer interaction voice interfaces assistive technology"].includes(url.searchParams.get("query.bibliographic")),"Only bounded public research terms may leave the runtime");
+     return Response.json({message:{items:[]}});
+   }
    return new Response("QA blocked unexpected external request",{status:503});
  }
 }]}));
@@ -37,6 +41,9 @@ try{
  check("signed owner session issued",r.status===303&&r.headers.get("Set-Cookie")?.includes("HttpOnly"));
  const cookie=r.headers.get("Set-Cookie").split(";")[0];
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
+ r=await post("/api/runtime-event",{kind:"turn",id:"qa-v32-latency",user:"Good morning",assistant:"Good morning, sir.",durationMs:1800,voiceTiming:{firstScheduledMs:650,firstVoicedEstimateMs:710,recognitionMs:200,endpointSource:"speechend",ignored:"not a timing"}});
+ const measured=await r.json(),mirror=await (await mf.getKVNamespace("MEMORY")).get("alfred-runtime-mirror-v1","json");
+ check("actual private runtime receipt carries only bounded V32 latency stages",r.ok&&measured.view?.voice?.lastTiming?.firstScheduledMs===650&&mirror?.voice?.lastTiming?.firstVoicedEstimateMs===710&&!Object.hasOwn(mirror.voice.lastTiming,"ignored"));
  r=await mf.dispatchFetch(origin+"/",{headers:{Cookie:cookie}});
  check("authenticated UI serves real deployed HTML",r.status===200&&(await r.text()).includes("Alfred"));
  r=await mf.dispatchFetch(origin+"/?native=1",{headers:{Cookie:cookie}});
@@ -130,6 +137,6 @@ try{
  const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);
  r=await mf.dispatchFetch(origin+"/api/transcribe",{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"audio/wav"},body:audio});
  check("real transcription endpoint preserves returned transcript",r.status===200&&(await r.json()).text==="Synthetic audio transcript");
- check("all outbound providers were isolated",requests.every(x=>["web.push.apple.com","api.elevenlabs.io","generativelanguage.googleapis.com"].includes(x.host)));
+ check("all outbound providers were isolated",requests.every(x=>["web.push.apple.com","api.elevenlabs.io","generativelanguage.googleapis.com","api.crossref.org"].includes(x.host)));
  console.log("ISOLATED WORKER SMOKE PASSED",passed,"checks");
 } finally{await mf.dispose()}

@@ -369,9 +369,9 @@
   }
 
   class StreamPlayer {
-    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false}={}) {
+    constructor(context,{stable=false,completeReply=false,lead=null,onFirst=()=>{},clock=()=>performance.now(),outputGain=1,adaptiveStart=false,fastHistory=false,ultraHistory=false,instantStart=false,responsiveStart=false,onVoiced=null}={}) {
       this.completeReply=completeReply;
-      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;this.instantStart=instantStart;
+      this.stable=stable;this.adaptiveStart=adaptiveStart;this.fastHistory=fastHistory;this.ultraHistory=ultraHistory;this.instantStart=instantStart;this.responsiveStart=responsiveStart;this.fastIntervals=0;
       this.streaming=false;this.probe=null;this.previousChunkAt=null;
       this.clock=clock;this.started=clock();this.held=[];this.heldSamples=0;this.batch=false;
       this.output=context.destination;
@@ -400,7 +400,7 @@
         this.output=bass;this.filters.push(bass,warmth,mudCut,clarity);
       }
       this.context=context;this.lead=lead;this.onFirst=onFirst;this.nodes=new Map();this.next=0;
-      this.first=false;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
+      this.first=false;this.onVoiced=onVoiced;this.voiced=false;this.firstAt=null;this.cancelled=false;this.last=Promise.resolve();this.underruns=0;
     }
     push(pcm) {
       if(this.cancelled)return;
@@ -418,6 +418,11 @@
         // two fast intervals after a slow start before releasing the reserve.
         const now=this.clock(),elapsed=now-this.started;
         const duration=1000*this.heldSamples/RATE;
+        const interval=this.previousChunkAt===null?Infinity:now-this.previousChunkAt;
+        this.fastIntervals=interval<=.35*(1000*pcm.length/RATE)?this.fastIntervals+1:0;
+        // Initial decoder latency is not the sustained rate. Two observed
+        // fast intervals plus at least 320 ms of PCM prove a useful reserve.
+        const recovered=this.responsiveStart&&this.adaptiveStart&&!this.first&&this.fastIntervals>=2&&duration>=320;
         // A shorter reserve is allowed only after two empirically fast chunks.
         // Slow or irregular generation retains the ordinary reserve/full phrase.
         const quick=this.adaptiveStart&&this.held.length>=2&&duration>=320&&(elapsed<=.5*duration||this.fastHistory)&&
@@ -430,10 +435,10 @@
         // 80 ms batches, cold starts, and slower producers keep V30 safeguards.
         const instant=this.instantStart&&this.adaptiveStart&&this.ultraHistory&&!this.first&&
           this.held.length===1&&duration>=160&&elapsed<=.35*duration;
-        if(!this.waitForPhrase&&(instant||this.held.length>=2&&(duration>=400||quick||ultra))){
+        if(!this.waitForPhrase&&(instant||recovered||this.held.length>=2&&(duration>=400||quick||ultra))){
           const caughtUp=this.probe&&this.held.length>=3&&
             duration-this.probe.duration>=400&&now-this.probe.at<=.65*(duration-this.probe.duration);
-          if(instant||ultra||quick||elapsed<=.65*duration||caughtUp){
+          if(instant||recovered||ultra||quick||elapsed<=.65*duration||caughtUp){
             this.streaming=true;
             this.flush();
           }
@@ -465,7 +470,7 @@
     endPhrase(){
       this.flush();
       this.streaming=false;
-      this.waitForPhrase=false;this.probe=null;this.previousChunkAt=null;
+      this.waitForPhrase=false;this.probe=null;this.previousChunkAt=null;this.fastIntervals=0;
       this.started=this.clock();
     }
     flush(){
@@ -506,7 +511,19 @@
       this.nodes.set(n,end);n.onended=end;
       try{n.start(at);}catch(e){end();throw e;}
       this.next=at+b.duration;
-      if(!this.first){this.first=true;this.onFirst(at);}
+      if(!this.first){this.first=true;this.firstAt=at;this.onFirst(at);}
+      // Actual PCM onset estimate; do not mistake a queued silent prefix for
+      // sound heard by the owner. The device output path remains unmeasured.
+      if(this.onVoiced&&!this.voiced){
+        const samples=b.getChannelData(0),window=240;
+        for(let i=0;i<samples.length;i+=window){
+          const end=Math.min(samples.length,i+window);let energy=0;
+          for(let j=i;j<end;j++)energy+=samples[j]*samples[j];
+          if(energy>=(end-i)*.002**2){
+            this.voiced=true;this.onVoiced(Math.max(0,at+i/RATE-this.firstAt),at+i/RATE);break;
+          }
+        }
+      }
     }
     disconnect(){for(const node of this.filters||[])node.disconnect();this.filters=[];}
     async drain(){this.flush();await this.last;this.disconnect();return this.first&&!this.cancelled;}

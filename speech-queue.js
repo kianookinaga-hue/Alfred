@@ -84,7 +84,7 @@ globalThis.AlfredSpeechQueue = class {
 // Start complete sentences as they arrive. The original speech adapter already
 // generates and schedules them in order, including when playback overlaps inference.
 globalThis.AlfredEarlySpeech = class {
-  constructor(enqueue,{terminalBoundary=false,earlyClause=false,realtimeClause=false,ultraClause=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.realtimeClause=realtimeClause;this.ultraClause=ultraClause;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
+  constructor(enqueue,{terminalBoundary=false,earlyClause=false,realtimeClause=false,ultraClause=false,shortAnswer=false}={}) { this.enqueue=enqueue;this.terminalBoundary=terminalBoundary;this.earlyClause=earlyClause;this.realtimeClause=realtimeClause;this.ultraClause=ultraClause;this.shortAnswer=shortAnswer;this.first="";this.consumed="";this.previous="";this.pending=[];this.finished=false; }
   queue(text) {
     if(!this.first)this.first=text;
     this.pending.push(Promise.resolve(this.enqueue(text,this.previous.slice(-400))).catch(()=>false));
@@ -120,7 +120,8 @@ globalThis.AlfredEarlySpeech = class {
       for(const boundary of trimmed.matchAll(this.terminalBoundary?/[.!?](?:\s+|$)/g:/[.!?]\s+/g)) {
         const n=boundary.index+1;
         if(n>220||end&&n>=end)break;
-        if(n<10&&!/^(?:yes|no|done|ready|right|all set|of course|very good)(?:, sir)?[.!]$/i.test(trimmed.slice(0,n)))continue;
+        if(n<10&&!/^(?:yes|no|done|ready|right|all set|of course|very good)(?:, sir)?[.!]$/i.test(trimmed.slice(0,n))&&
+          !(this.shortAnswer&&/^(?:at (?:noon|dawn|dusk)|not yet|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|never|always|neither|both|none|all)[.]$/i.test(trimmed.slice(0,n))))continue;
         const first=trimmed.slice(0,n).trim();
         if(/\b(?:mr|mrs|ms|dr|st|vs|etc|prof|jr|sr|e\.g|i\.e|u\.s|a\.m|p\.m)\.$/i.test(first)||/\d\.$/.test(first)||/\b[A-Z]\.$/.test(first)||/\.\.$/.test(first))continue;
         if(n===trimmed.length&&/(?:https?:|www\.|[\x60]|\b[\w-]+\.[\w-]+\.$)/i.test(first))continue;
