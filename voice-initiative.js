@@ -1,3 +1,4 @@
+import {unifiedInitiative} from "./unified-cognition.mjs";
 // Foreground initiative uses saved, time-stamped events and a single read-only
 // conversational decision. It never installs a schedule or executes a tool.
 import {liveSnapshot} from "./live-awareness.js";
@@ -35,6 +36,8 @@ export function buildVoiceAwareness({rows,engineering,desktop,awareness,runtime}
     !runtime.voice?.announced?.includes(presence.question.id)&&!result.some(e=>/^(appointment|diagnostic|tasks):/.test(e.id))){
   result.unshift(presence.question);
  }
+ const unified=unifiedInitiative(runtime,now,authorizedEpoch);
+ if(unified&&!result.some(e=>/^(appointment|diagnostic|tasks|review|thread):/.test(e.id)))result.push(unified);
  const anticipated=anticipationQuestion(runtime,now,authorizedEpoch);
  if(anticipated&&!result.some(e=>/^(appointment|diagnostic|tasks|review|thread):/.test(e.id)))result.push(anticipated);
  const research=runtime?.research?.reports?.[0];

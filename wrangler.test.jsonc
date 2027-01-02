@@ -20,6 +20,7 @@
       "id": "14c1623e99cb463b9d7a7130d914e743"
     }
   ],
+  "triggers": {"crons":["*/5 * * * *"]},
   "observability": {
     "enabled": true
   },

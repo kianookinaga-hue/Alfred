@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 const qa="synthetic-local-qa-only",origin="https://alfred-qa.invalid";
 const requests=[],liveBridgeRequests=[];
-const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"alfred-qa",
+const mf=new Miniflare(convertV4MiniflareOptions({unsafeTriggerHandlers:true,workers:[{name:"alfred-qa",
  modules:true,scriptPath:resolve(".release/worker.js"),compatibilityDate:"2026-12-02",
  bindings:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
  kvNamespaces:{MEMORY:"qa-memory"},
@@ -208,6 +208,27 @@ try{
  r=await post("/api/alfred",{message:"Check last desktop launch status"});
  check("V36 queued desktop status remains unconfirmed",r.ok&&/not yet confirmed/.test((await r.json()).reply));
  check("V36 exact actions caused no model or production RPC calls",requests.filter(x=>x.host==="generativelanguage.googleapis.com").length===inferenceBefore&&liveBridgeRequests.length===remoteCount);
+ // V41: schedule dispatch runs the deployed scheduled handler and real DO.
+ const prePulse=await post("/api/runtime-status",{}),pre=(await prePulse.json()).view.unified;
+ const outBefore=requests.length, bridgeBefore=liveBridgeRequests.length;
+ r=await mf.dispatchFetch(origin+"/cdn-cgi/local/scheduled?cron="+encodeURIComponent("*/5 * * * *"));
+ check("V41 scheduled event handler executed",r.ok);
+ let pulse=null;
+ for(let i=0;i<30;i++){const sr=await post("/api/runtime-status",{});pulse=(await sr.json()).view?.unified;if(pulse?.pulses>pre.pulses)break;await new Promise(resolve=>setTimeout(resolve,100));}
+ check("V41 pulse persisted cognitive state via actual Durable Object",pulse?.pulses===pre.pulses+1&&pulse.lastPulse>0&&pulse.consciousnessClaim===false);
+ check("V41 pulse called neither an external provider nor production bridge",requests.length===outBefore&&liveBridgeRequests.length===bridgeBefore);
+ r=await post("/api/runtime-event",{kind:"pulse",id:"v41:pulse:1"});
+ check("V41 client cannot forge a scheduled observation",r.status===400);
+ r=await post("/api/alfred",{message:"Show your unified cognition"});
+ check("V41 awareness status comes from actual unified cycles",r.ok&&/background pulses/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"Pause background awareness"});
+ check("V41 owner can pause scheduler",r.ok&&/paused/.test((await r.json()).reply));
+ r=await post("/api/runtime-status",{});
+ check("V41 pause persisted",r.ok&&(await r.json()).view.unified.backgroundPaused===true);
+ r=await post("/api/alfred",{message:"Resume background awareness"});
+ check("V41 owner can resume scheduler",r.ok&&/enabled/.test((await r.json()).reply));
+ r=await post("/api/runtime-status",{});
+ check("V41 resume persisted",r.ok&&(await r.json()).view.unified.backgroundPaused===false);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
  const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);

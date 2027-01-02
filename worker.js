@@ -1,3 +1,4 @@
+import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
 import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
 import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
@@ -522,6 +523,18 @@ export default {
   // BACKGROUND INTELLIGENCE
 
   async scheduled(event, env, ctx) {
+    // Test worker only: deterministic snapshot pulse, no legacy scheduled push,
+    // network research, engineering writes, or model calls.
+    if(env.BATCOMPUTER_CORE){
+      ctx.waitUntil((async()=>{
+        const pulse=pulseEvent(event.scheduledTime);
+        if(!pulse)return;
+        const security=await incidentCall(env,"status");
+        if(!security||incidentDenied(security))return;
+        const response=await centerCall(env,{app:"alfred",action:"unified-pulse",event:pulse,epoch:security.revokedBefore||0});
+        if(!response.ok)console.error("[ALFRED V41] Background pulse unavailable",response.status);
+      })().catch(()=>console.error("[ALFRED V41] Background pulse failed")));return;
+    }
     ctx.waitUntil((async()=>{
       const securityBefore=await incidentCall(env,"status");if(!securityBefore||incidentDenied(securityBefore))return;
       await reviewDuties(env).catch(error=>console.error("[ALFRED] Duty review failed",error.message));
@@ -609,6 +622,17 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
+  const cognitive=env.BATCOMPUTER_CORE?cognitionIntent(message):null;
+  if(cognitive){
+    try{
+      const security=await incidentCall(env,"status");
+      if(!security||incidentDenied(security))return "I cannot verify cognitive access, sir.";
+      const r=await centerCall(env,{app:"alfred",action:cognitive==="status"?"runtime-status":"unified-control",enabled:cognitive==="resume",epoch:security.revokedBefore||0});
+      if(!r.ok)return "I could not confirm the cognitive operation, sir.";
+      const data=await r.json();
+      return cognitive==="status"?describeUnified(data.view?.unified):data.ok?(cognitive==="pause"?"Scheduled background awareness is paused, sir. Foreground tools remain available.":"Scheduled background awareness is enabled, sir. The next verified pulse will appear in the awareness report."):"The change was not confirmed.";
+    }catch{return "I could not verify the cognitive operation, sir.";}
+  }
   const command=parseReminder(message);
   if(command){
     if(command.error)return command.error;
@@ -1019,7 +1043,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
