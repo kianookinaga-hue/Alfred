@@ -188,6 +188,26 @@ try{
  const queueReply=await r.json(),queue=await kv.get("batcomputer-bridge-commands-v1","json");
  check("V35 real isolated desktop enqueue reports queued, not opened",r.ok&&queueReply.reply.includes("not yet confirmed")&&queue?.some(x=>x.app==="files")&&liveBridgeRequests.length===remoteCount);
  check("V35 exact capability and workspace routes made no model requests",requests.filter(x=>x.host==="generativelanguage.googleapis.com").length===inferenceBefore);
+ // V36: isolated execution using actual Worker persistence, not model-generated success.
+ r=await post("/api/alfred",{message:"Complete task V35 synthetic task"});
+ check("V36 task completion has a storage receipt",r.ok&&/Marked V35 synthetic task complete/.test((await r.json()).reply)&&(await kv.get("alfred-organizer-v1","json")).some(x=>x.title==="V35 synthetic task"&&x.done));
+ r=await post("/api/intent",{text:"Reopen task V35 synthetic task"});
+ check("V36 intent route reopens exact task",r.ok&&/pending/.test((await r.json()).reply)&&(await kv.get("alfred-organizer-v1","json")).some(x=>x.title==="V35 synthetic task"&&!x.done));
+ r=await post("/api/alfred",{message:"Add event called V36 synthetic appointment on 2027-02-28 at 14:30"});
+ check("V36 calendar action saves isolated organizer entry",r.ok&&/Saved V36 synthetic appointment/.test((await r.json()).reply)&&(await kv.get("alfred-organizer-v1","json")).some(x=>x.title==="V36 synthetic appointment"&&x.time==="14:30"));
+ r=await post("/api/alfred",{message:"List test BatCalendar"});
+ check("V36 test calendar list is explicitly local",r.ok&&(await r.json()).reply.includes("V36 synthetic appointment"));
+ r=await post("/api/chat",{message:"Update journal entry containing V35 synthetic journal with V36 updated journal"});
+ check("V36 transactional journal update confirmed from legacy chat",r.ok&&/Saved the test journal edit/.test((await r.json()).response));
+ r=await post("/api/alfred",{message:"List my journal"});
+ check("V36 updated journal persists",r.ok&&(await r.json()).reply.includes("V36 updated journal"));
+ r=await post("/api/alfred",{message:"Open file explorer on the live Batcomputer"});
+ check("V36 explicit production launch denied before any remote call",r.ok&&/Production writes and launches are disabled/.test((await r.json()).reply)&&liveBridgeRequests.length===remoteCount);
+ r=await post("/api/batcomputer",{action:"ack",ids:queue.map(x=>x.id)});
+ check("V36 browser cannot forge desktop ACK",r.status===400);
+ r=await post("/api/alfred",{message:"Check last desktop launch status"});
+ check("V36 queued desktop status remains unconfirmed",r.ok&&/not yet confirmed/.test((await r.json()).reply));
+ check("V36 exact actions caused no model or production RPC calls",requests.filter(x=>x.host==="generativelanguage.googleapis.com").length===inferenceBefore&&liveBridgeRequests.length===remoteCount);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
  const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);

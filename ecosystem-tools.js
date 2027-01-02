@@ -40,7 +40,7 @@ export async function ecosystemStatus(env,clock){
  const live=remote.ok&&typeof remote.data.online==="boolean"&&Object.hasOwn(remote.data,"lastSync");
  const liveDesktop=live?desktopSnapshot({updated:remote.data.lastSync,openApps:remote.data.openApps,build:remote.data.build},clock??Date.now()):null;
  return {scope:"current Alfred deployment",sharedStorage:storage,desktop:local,liveBridge:{configured:!!env.BATCOMPUTER_CORE,reachable:!!live,desktop:liveDesktop},
-  tools:{calendar:storage,notes:storage,files:storage,journal:storage,profileMemory:storage,notifications:!!env.PUSH_CENTER,desktopLaunch:storage&&local.online,naturalToolModel:!!env.GEMINI_API_KEY},
+  tools:{calendar:storage,notes:storage,files:storage,journal:storage,profileMemory:storage,notifications:!!env.PUSH_CENTER,desktopLaunch:storage&&local.online,naturalToolModel:!!env.GEMINI_API_KEY,activeControl:!!env.BATCOMPUTER_CORE&&storage,productionWrites:false},
   standaloneApps:{batcalendar:live?"live organizer read-only; test writes isolated":"same-deployment calendar available",batcomms:"no direct connector",batvision:"explicitly shared files only",batnav:"no direct connector",batgarage:"no direct connector",honolulu:live?"published archive read-only":"same-deployment archive only"}};
 }
 export function ecosystemIntent(input){
@@ -77,7 +77,7 @@ export function describeEcosystem(s){
  const d=s.liveBridge?.reachable?s.liveBridge.desktop:s.desktop;
  const scope=s.liveBridge?.reachable?"Live Batcomputer":"This deployment's Batcomputer";
  const desktop=d.online?scope+" heartbeat is current"+(d.openApps.length?", with "+d.openApps.join(", ")+" open":"")+".":d.lastSync?scope+" heartbeat is stale; live desktop activity is not confirmed.":"No "+scope.toLowerCase()+" heartbeat is available.";
- return "I'm Alfred, your personal assistant, not merely a chat interface, sir. "+(s.sharedStorage?"I can work with this deployment's calendar, tasks, notes, file library, journal and saved memory. ":"I couldn't verify this deployment's storage. ")+desktop+" "+(s.liveBridge?.reachable?"The live Batcomputer service is reachable for read-only workspace queries. Test writes and launch requests stay isolated. ":s.liveBridge?.configured?"The configured live Batcomputer service could not be verified. ":"Separate deployments do not automatically share data. ")+"BatCalendar, published Drifter Log entries and explicitly shared BatVision files use workspace services. BatComms, BatNav and BatGarage have no direct connector for their private app data.";
+ return "I'm Alfred, your personal assistant, not merely a chat interface, sir. "+(s.sharedStorage?"I can work with this deployment's calendar, tasks, notes, file library, journal and saved memory. ":"I couldn't verify this deployment's storage. ")+desktop+" "+(s.liveBridge?.reachable?"The live Batcomputer service is reachable for read-only workspace queries. Test writes and launch requests stay isolated. I can manage exact test tasks, calendar entries and journal edits, and check whether a queued desktop launch was acknowledged. ":s.liveBridge?.configured?"The configured live Batcomputer service could not be verified. ":"Separate deployments do not automatically share data. ")+"BatCalendar, published Drifter Log entries and explicitly shared BatVision files use workspace services. BatComms, BatNav and BatGarage have no direct connector for their private app data.";
 }
 export async function describeLiveRead(env,kind){
  const result=await liveRead(env,kind);

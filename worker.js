@@ -1,3 +1,4 @@
+import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
 import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
@@ -642,6 +643,18 @@ async function runtimeDecision(message,env,request){
 }
 
 async function directEcosystemResult(message,env,request){
+ const control=env.BATCOMPUTER_CORE?activeIntent(message):null;
+ if(control){
+  if(control.kind==="capabilities")return {handled:true,reply:describeEcosystem(await ecosystemStatus(env))};
+  const callLocal=async(handler,body)=>{const r=await handler(new Request(request.url,{method:"POST",body:JSON.stringify(body)}),env);return await r.json();};
+  return executeActive(control,{
+   list:async()=> (await callLocal(organizer,{action:"list"})).entries,
+   setTask:(id,done)=>callLocal(organizer,{action:"task-state",id,done}),
+   add:entry=>callLocal(organizer,{action:"add",entry}),
+   editJournal:async i=>{if(!env.JOURNAL_STORE)return {error:"Transactional journal storage unavailable."};const r=await env.JOURNAL_STORE.getByName("personal").fetch("https://journal.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"journal-edit",query:i.query,mode:i.mode,content:i.content})});return r.json();},
+   lastLaunch:()=>env.MEMORY.get(LAST_LAUNCH,"json")
+  });
+ }
  const intent=ecosystemIntent(message);
  if(!intent)return null;
  const reply=reply=>({handled:true,reply});
@@ -939,10 +952,12 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
     const online=desktopSnapshot(state,now).online;
     if(!online)return json({queued:false,online:false,error:"The desktop display is offline. Shared organizer and saved notes remain available."},409);
     const rows=await env.MEMORY.get(BAT_KEYS.queue,"json");
-    const pending=(Array.isArray(rows)?rows:[]).filter(x=>now-x.created<120000).slice(-12);
+    const pending=(Array.isArray(rows)?rows:[]).filter(x=>now-x.created<120000);
+    if(pending.length>=12)return json({error:"The desktop command queue is full."},409);
     const command={id:crypto.randomUUID(),app:body.app,created:now};
     pending.push(command);
     await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending));
+    if(env.BATCOMPUTER_CORE)await env.MEMORY.put(LAST_LAUNCH,JSON.stringify({...command,state:"queued"}));
     return json({queued:true,online:true,commandId:command.id});
   }
   if(action==="sync"&&trustedDesktop) {
@@ -975,6 +990,11 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
       if(!row||typeof row.ok!=="boolean"||!ids.has(row.id)||!pending.some(x=>x.id===row.id&&["note-edit","photo-edit","local-file"].includes(x.kind)))continue;
       await env.MEMORY.put("batcomputer-note-edit-result-v1",JSON.stringify({id:row.id,ok:row.ok,reason:String(row.reason||"").slice(0,200),at:now}));
     }
+    if(env.BATCOMPUTER_CORE){
+      const last=await env.MEMORY.get(LAST_LAUNCH,"json");
+      const command=pending.find(x=>x.id===last?.id&&ids.has(x.id)&&BAT_APPS.has(x.app)&&x.created<=now&&now-x.created<120000);
+      if(command)await env.MEMORY.put(LAST_LAUNCH,JSON.stringify(launchReceipt(command,await status(),now)));
+    }
     // A note edit must include an actual outcome; a plain launch acknowledgement is insufficient.
     const done=new Set([...ids].filter(id=>!pending.some(x=>x.id===id&&["note-edit","photo-edit","local-file"].includes(x.kind))||outcomes.some(x=>x?.id===id&&typeof x.ok==="boolean")));
     await env.MEMORY.put(BAT_KEYS.queue,JSON.stringify(pending.filter(x=>!done.has(x.id)&&now-x.created<120000)));
@@ -983,7 +1003,7 @@ async function batcomputerBridge(request, env, trustedDesktop=false) {
   return json({error:"Unsupported bridge operation."},400);
 }
 
-async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};const updated=[...rows,entry];await env.MEMORY.put(key,JSON.stringify(updated));await runtimeSignal(env,{kind:"organizer",id:crypto.randomUUID(),rows:updated});return json({entry})}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);const updated=rows.map(x=>x.id===b.id?{...x,done:true}:x);await env.MEMORY.put(key,JSON.stringify(updated));await runtimeSignal(env,{kind:"organizer",id:crypto.randomUUID(),rows:updated});return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
+async function organizer(request,env){try{if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>12000)return json({error:"Too large"},413);const b=JSON.parse(raw);const key="alfred-organizer-v1";const rows=await env.MEMORY.get(key,"json")||[];if(b.action==="list")return json({entries:rows});if(b.action==="add"){const x=b.entry;if(!x||!["task","event","schedule"].includes(x.kind)||typeof x.title!=="string"||!x.title.trim()||x.title.length>200||!/^\d{4}-\d{2}-\d{2}$|^$/.test(x.date)||!/^([01]\d|2[0-3]):[0-5]\d$|^$/.test(x.time)|| (x.kind!=="task"&&!x.date)||rows.length>=500)return json({error:"Invalid entry or organizer full"},400);const entry={id:crypto.randomUUID(),kind:x.kind,title:x.title.trim(),date:x.date,time:x.time,done:false};const updated=[...rows,entry];await env.MEMORY.put(key,JSON.stringify(updated));await runtimeSignal(env,{kind:"organizer",id:crypto.randomUUID(),rows:updated});return json({entry})}if(b.action==="task-state"&&env.BATCOMPUTER_CORE&&typeof b.id==="string"&&typeof b.done==="boolean"){const item=rows.find(x=>x.id===b.id&&x.kind==="task");if(!item)return json({error:"Task not found"},404);const entry={...item,done:b.done};const updated=rows.map(x=>x.id===item.id?entry:x);await env.MEMORY.put(key,JSON.stringify(updated));await runtimeSignal(env,{kind:"organizer",id:crypto.randomUUID(),rows:updated});return json({entry});}if(b.action==="complete"&&typeof b.id==="string"){if(!rows.some(x=>x.id===b.id))return json({error:"Not found"},404);const updated=rows.map(x=>x.id===b.id?{...x,done:true}:x);await env.MEMORY.put(key,JSON.stringify(updated));await runtimeSignal(env,{kind:"organizer",id:crypto.randomUUID(),rows:updated});return json({ok:true})}return json({error:"Unknown action"},400)}catch{return json({error:"Organizer unavailable"},503)}}
 async function reviewJournalDraft(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  if(!request.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
