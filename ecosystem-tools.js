@@ -20,18 +20,18 @@ const REMOTE_READS=Object.freeze({
  library:["/api/shared-library",null]
 });
 export async function liveRead(env,kind){
- if(!env.BATCOMPUTER_CORE||!Object.hasOwn(REMOTE_READS,kind))return {ok:false};
+ if(!env.BATCOMPUTER_CORE||!Object.hasOwn(REMOTE_READS,kind))return {ok:false,reason:"not-configured"};
  const [path,body]=REMOTE_READS[kind];
  try{
   const res=await env.BATCOMPUTER_CORE.fetch(new Request("https://batcomputer.internal"+path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(2500)}:{method:"GET",signal:AbortSignal.timeout(2500)}));
-  if(!res.ok)return {ok:false};
+  if(!res.ok)return {ok:false,reason:[401,403,423].includes(res.status)?"authorization-blocked":"service-error",status:res.status};
   const data=await res.json();
-  if(!data||typeof data!=="object"||Array.isArray(data)||data.error)return {ok:false};
+  if(!data||typeof data!=="object"||Array.isArray(data)||data.error)return {ok:false,reason:"invalid-response"};
   const key={notes:"notes",files:"files",calendar:"entries",journal:"entries",archive:"entries",library:"files"}[kind];
-  if(key&&!Array.isArray(data[key]))return {ok:false};
-  if(kind==="status"&&(typeof data.online!=="boolean"||!Object.hasOwn(data,"lastSync")))return {ok:false};
+  if(key&&!Array.isArray(data[key]))return {ok:false,reason:"invalid-response"};
+  if(kind==="status"&&(typeof data.online!=="boolean"||!Object.hasOwn(data,"lastSync")))return {ok:false,reason:"invalid-response"};
   return {ok:true,data};
- }catch{return {ok:false};}
+ }catch{return {ok:false,reason:"unreachable"};}
 }
 export async function ecosystemStatus(env,clock){
  const now=clock??Date.now();
@@ -42,11 +42,27 @@ export async function ecosystemStatus(env,clock){
  ]);
  const live=remote.ok&&typeof remote.data.online==="boolean"&&Object.hasOwn(remote.data,"lastSync");
  const liveDesktop=live?desktopSnapshot({updated:remote.data.lastSync,openApps:remote.data.openApps,build:remote.data.build},clock??Date.now()):null;
- return {scope:"current Alfred deployment",sharedStorage:storage,desktop:local,liveBridge:{configured:!!env.BATCOMPUTER_CORE,reachable:!!live,desktop:liveDesktop},
+ return {scope:"current Alfred deployment",sharedStorage:storage,desktop:local,liveBridge:{configured:!!env.BATCOMPUTER_CORE,reachable:!!live,reason:live?null:remote.reason||"invalid-response",desktop:liveDesktop},
   tools:{calendar:storage,notes:storage,files:storage,journal:storage,profileMemory:storage,notifications:!!env.PUSH_CENTER,desktopLaunch:storage&&local.online,naturalToolModel:!!(env.GEMINI_API_KEY||env.BATCOMPUTER_CORE&&env.AI),activeControl:!!env.BATCOMPUTER_CORE&&storage,productionWrites:false},
   standaloneApps:{batcalendar:live?"live organizer read-only; test writes isolated":"same-deployment calendar available",batcomms:"no direct connector",batvision:"explicitly shared files only",batnav:"no direct connector",batgarage:"no direct connector",honolulu:live?"published archive read-only":"same-deployment archive only"}};
 }
+// Capability questions and reported denials are read-only, even when phrased
+// negatively. Deliberately do not match instructions to change permissions.
+export function capabilityQuestion(input){
+ const q=String(input||"").trim().replace(/[’]/g,"'").replace(/^(?:(?:hey[, ]+)?alfred[, .]+)?(?:please[, ]+)?/i,"").replace(/[?!\.]+$/,"").trim().toLowerCase();
+ if(!q||q.length>240||/^["'`]/.test(q)||/\b(?:what if|hypothetically|how to|how (?:do|can|should) i)\b/.test(q))return false;
+ const target="(?:my |the |our )?(?:bat ?computer|bet computer|back computer)(?: (?:and|or) (?:my |the |your )?(?:apps|applications|companion apps))?";
+ const verb="(?:access|connect to|reach|use|control|manage|operate|communicate with)";
+ const question="(?:can|could|do|did|are|have|would|will|why can|why can't|why don't|why do|why are|why aren't) you";
+ return new RegExp("^"+target+"$").test(q)
+ ||new RegExp("^"+question+" (?:actually |really |still |currently |even |not )*(?:(?:able to |allowed to |authorized to )?"+verb+"|(?:have|got) (?:any |full |direct |real |authorized |live )*access to|(?:connected|linked) to) "+target+"(?: (?:at all|whatsoever|right now|now|or not|yet))?$").test(q)
+ ||new RegExp("^(?:so |but )?you (?:said (?:that )?you |say (?:that )?you )?(?:(?:do not|don't|can't|cannot) (?:have (?:any )?access to|access|reach|connect to)|have no access to|are not connected to|aren't connected to) "+target+"(?: (?:at all|whatsoever|right now|now))?$").test(q)
+ ||new RegExp("^(?:why|how come) (?:you |can you not |can't you |don't you |do you not )(?:(?:have )?(?:no |any )?access to|access|connect to|reach) "+target+"(?: (?:at all|whatsoever|right now|now))?$").test(q)
+ ||new RegExp("^(?:do you|have you) (?:have |got )?(?:any |full |direct |real |live )*access to "+target+"(?: (?:at all|whatsoever|right now|now))?$").test(q)
+ ||/^(?:what|which) (?:can you access|do you have access to|systems can you access|apps do you have access to)$/.test(q);
+}
 export function ecosystemIntent(input){
+ if(capabilityQuestion(input))return {kind:"capabilities"};
  const q=normalize(input),lower=q.toLowerCase();
  if(!q||/^["'`]/.test(q)||/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|hypothetically|do not|don't|never)\b/i.test(q))return null;
  // Natural, read-only requests use the actual connector, never a model.
@@ -86,12 +102,12 @@ export function ecosystemIntent(input){
 export function describeEcosystem(s){
  const d=s.liveBridge?.reachable?s.liveBridge.desktop:s.desktop;
  const scope=s.liveBridge?.reachable?"Live Batcomputer":"This deployment's Batcomputer";
- const desktop=d.online?scope+" heartbeat is current"+(d.openApps.length?", with "+d.openApps.join(", ")+" open":"")+".":d.lastSync?scope+" heartbeat is stale; live desktop activity is not confirmed.":"No "+scope.toLowerCase()+" heartbeat is available.";
- return "I'm Alfred, your personal assistant, not merely a chat interface, sir. "+(s.sharedStorage?"I can work with this deployment's calendar, tasks, notes, file library, journal and saved memory. ":"I couldn't verify this deployment's storage. ")+desktop+" "+(s.liveBridge?.reachable?"The live Batcomputer service is reachable for read-only workspace queries. Test writes and launch requests stay isolated. I can manage exact test tasks, calendar entries and journal edits, and check whether a queued desktop launch was acknowledged. ":s.liveBridge?.configured?"The configured live Batcomputer service could not be verified. ":"Separate deployments do not automatically share data. ")+"BatCalendar, published Drifter Log entries and explicitly shared BatVision files use workspace services. BatComms, BatNav and BatGarage have no direct connector for their private app data.";
+ const desktop=d.online?scope+" heartbeat is current"+(d.openApps.length?", with "+d.openApps.join(", ")+" open":"")+".":d.lastSync?scope+" heartbeat is stale; live desktop activity is not confirmed.":"No "+(s.liveBridge?.reachable?"live Batcomputer":"local Batcomputer")+" heartbeat is available.";
+ return "I'm Alfred, your personal assistant, not merely a chat interface, sir. "+(s.sharedStorage?"I can work with this deployment's calendar, tasks, notes, file library, journal and saved memory. ":"I couldn't verify this deployment's storage. ")+desktop+" "+(s.liveBridge?.reachable?"The live Batcomputer service is reachable for read-only workspace queries. Test writes and launch requests stay isolated. I can manage exact test tasks, calendar entries and journal edits, and check whether a queued desktop launch was acknowledged. ":s.liveBridge?.configured?(s.liveBridge.reason==="authorization-blocked"?"The live service refused authorization; access could not be verified. I will not bypass its security. ":"The configured live Batcomputer service could not be verified. "):"Separate deployments do not automatically share data. ")+"BatCalendar, published Drifter Log entries and explicitly shared BatVision files use workspace services. BatComms, BatNav and BatGarage have no direct connector for their private app data.";
 }
 export async function describeLiveRead(env,kind){
  const result=await liveRead(env,kind);
- if(!result.ok)return "I could not verify access to the live Batcomputer workspace, sir. Nothing was changed.";
+ if(!result.ok)return result.reason==="authorization-blocked"?"The live Batcomputer service refused authorization for that read, sir. Nothing was changed.":"I could not verify access to that live Batcomputer workspace resource, sir. Nothing was changed.";
  const data=result.data;
  const keys={notes:"notes",files:"files",calendar:"entries",journal:"entries",archive:"entries",library:"files"};
  const values=data[keys[kind]];
@@ -118,4 +134,21 @@ export async function reviewEcosystem(env){
  const desktop=s.liveBridge.reachable?(s.liveBridge.desktop.online?"live heartbeat confirmed":s.liveBridge.desktop.lastSync?"live service reachable; desktop heartbeat is stale":"live service reachable; no desktop heartbeat"):"live service not verified";
  const status=(r,key,description)=>r.ok?"verified "+description+" ("+r.data[key].length+" returned)":"read access could not be verified";
  return "Sir, I checked the available workspace connections. Batcomputer: "+desktop+". BatCalendar: "+status(calendar,"entries","read-only organizer")+". BatVision: "+status(library,"files","explicitly shared files")+". Drifter Log: "+status(archive,"entries","published archive")+". BatComms, BatNav and BatGarage have no direct private-data connector. No data was changed.";
+}
+
+// Test-only deployment audit. Store only boolean contract outcomes and status
+// classes, never record content, credentials, file names, or user messages.
+export const CAPABILITY_AUDIT_KEY="alfred-v501-bridge-audit";
+export async function auditLiveBridge(env){
+ const version=env.CF_VERSION_METADATA?.id;
+ if(!env.BATCOMPUTER_CORE||!env.MEMORY||!version||env.ALFRED_PRODUCTION_RELEASE)return null;
+ const prior=await env.MEMORY.get(CAPABILITY_AUDIT_KEY,"json");
+ if(prior?.version===version)return prior;
+ const results=await Promise.all(Object.keys(REMOTE_READS).map(async kind=>{
+  const r=await liveRead(env,kind);
+  return [kind,{ok:r.ok,...(!r.ok?{reason:r.reason,status:r.status??null}:{})}];
+ }));
+ const report={version,at:Date.now(),checks:Object.fromEntries(results)};
+ await env.MEMORY.put(CAPABILITY_AUDIT_KEY,JSON.stringify(report));
+ return report;
 }

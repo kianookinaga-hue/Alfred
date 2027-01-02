@@ -76,7 +76,15 @@ try{
    check("V47.1 no-model conversational route: "+message,r.ok&&re.test(body.reply));
    check("V47.1 no generic workspace unavailable: "+message,!body.reply.includes("Workspace intelligence is unavailable."));
   }
-  r=await post("/api/intent",{text:"Check the Batcomputer"});
+  for(const message of ["The back computer","Can you access my Batcomputer?","You said you have no access to the Batcomputer whatsoever","Why can't you access the Batcomputer?"]){
+   r=await post("/api/alfred",{message});
+   check("V50.1 voice transcription/access recovery: "+message,r.ok&&/live Batcomputer service is reachable/i.test((await r.json()).reply));
+  }
+  r=await post("/api/messages",{action:"send",id:crypto.randomUUID(),text:"Can you actually access the Batcomputer?"});
+  check("V50.1 Messages access query obtains verified status",r.ok&&/live Batcomputer service is reachable/i.test((await r.json()).rows?.at(-1)?.text));
+  r=await post("/api/chat",{message:"Do you have any access to the Batcomputer whatsoever?"});
+  check("V50.1 legacy chat gets live status",r.ok&&/live Batcomputer service is reachable/i.test((await r.json()).response));
+    r=await post("/api/intent",{text:"Check the Batcomputer"});
   check("V47.1 no-model intent route verifies status",r.ok&&/live Batcomputer service is reachable/i.test((await r.json()).reply));
   r=await post("/api/alfred",{message:"Alfred, review my apps",stream:true,speechPipeline:true});
   check("V47.1 voice path returns speech-ready verified app report",r.ok&&(await r.text()).includes("speechReady"));

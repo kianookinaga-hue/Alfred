@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead,verifyCompanion,reviewEcosystem} from "../ecosystem-tools.js";
+import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead,verifyCompanion,reviewEcosystem,auditLiveBridge,CAPABILITY_AUDIT_KEY} from "../ecosystem-tools.js";
 test("capability questions never need model inference",()=>{
  for(const q of ["Alfred, do you have access to the Batcomputer and the apps?","Who are you?","What apps can you access?","Is the Batcomputer connected?"]) assert.equal(ecosystemIntent(q)?.kind,"capabilities",q);
 });
@@ -92,4 +92,34 @@ test("V48 exact conversational connection questions shortcut model and never int
  assert.deepEqual(ecosystemIntent("Alfred, tell me whether the Batcomputer is online"),{kind:"capabilities"});
  assert.equal(ecosystemIntent("Don't tell me which of my apps are connected"),null);
  assert.equal(ecosystemIntent("Tell me which of my apps are connected and delete my files"),null);
+});
+
+
+test("V50.1 reported denial, speech correction and natural access questions are deterministic read-only status",()=>{
+ for(const q of ["The back computer","Bat computer","Can you access my Batcomputer?","Can you actually control the Batcomputer?","Do you have any access to the Batcomputer whatsoever?","You said you have no access to the Batcomputer whatsoever","Why can't you access the Batcomputer?","Are you able to access my Bat computer?","What do you have access to?"])assert.equal(ecosystemIntent(q)?.kind,"capabilities",q);
+ for(const q of ["Don't open the Batcomputer","How can I access the Batcomputer?","What if you had access to the Batcomputer?","Change access to the Batcomputer","Create a task called Back computer"])assert.notEqual(ecosystemIntent(q)?.kind,"capabilities",q);
+});
+test("V50.1 authorization failure is not confused with desktop offline",async()=>{
+ const env={MEMORY:{get:async()=>null},BATCOMPUTER_CORE:{fetch:async()=>Response.json({error:"locked"},{status:423})}};
+ const s=await ecosystemStatus(env);
+ assert.equal(s.liveBridge.reason,"authorization-blocked");
+ assert.match(describeEcosystem(s),/refused authorization/);
+ assert.match(await describeLiveRead(env,"calendar"),/refused authorization/);
+});
+test("V50.1 deployment audit is once per version, only allowlisted reads, no private data or production writes",async()=>{
+ let calls=0;const kv=new Map();
+ const env={CF_VERSION_METADATA:{id:"test-version"},MEMORY:{get:async k=>kv.get(k),put:async(k,v)=>kv.set(k,JSON.parse(v))},BATCOMPUTER_CORE:{fetch:async req=>{
+  calls++;assert.equal(req.headers.get("Authorization"),null);assert.equal(req.headers.get("Cookie"),null);
+  const q=req.method==="POST"?await req.json():null;
+  if(q?.action==="status")return Response.json({online:false,lastSync:null});
+  if(q?.action==="notes")return Response.json({notes:[{title:"PRIVATE"}]});
+  if(q?.action==="files"||req.method==="GET")return Response.json({files:[]});
+  assert.ok(["list","journal-list","honolulu-list"].includes(q?.action));
+  return Response.json({entries:[]});
+ }}};
+ const r=await auditLiveBridge(env);assert.equal(calls,7);assert.ok(Object.values(r.checks).every(x=>x.ok));
+ assert.equal(kv.size,1);assert.ok(kv.has(CAPABILITY_AUDIT_KEY));assert.doesNotMatch(JSON.stringify(r),/PRIVATE/);
+ await auditLiveBridge(env);assert.equal(calls,7);
+ assert.equal(await auditLiveBridge({...env,ALFRED_PRODUCTION_RELEASE:"v44.1"}),null);
+ assert.equal(await auditLiveBridge({...env,BATCOMPUTER_CORE:null}),null);
 });

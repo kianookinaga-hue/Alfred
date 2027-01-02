@@ -8,7 +8,7 @@ import {messagesPublic,messagesPage} from "./messages-ui.mjs";
 import {validText} from "./messages-store.mjs";
 import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
 import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
-import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, verifyCompanion, reviewEcosystem, DESKTOP_APPS } from "./ecosystem-tools.js";
+import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, verifyCompanion, reviewEcosystem, auditLiveBridge, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -575,7 +575,9 @@ export default {
         if(!pulse)return;
         const security=await incidentCall(env,"status");
         if(!security||incidentDenied(security))return;
+        const audit=auditLiveBridge(env).catch(()=>console.error("[ALFRED V50.1] Bridge audit unavailable"));
         const response=await centerCall(env,{app:"alfred",action:"unified-pulse",event:pulse,epoch:security.revokedBefore||0});
+        await audit;
         if(!response.ok)console.error("[ALFRED V41] Background pulse unavailable",response.status);
       })().catch(()=>console.error("[ALFRED V41] Background pulse failed")));return;
     }
