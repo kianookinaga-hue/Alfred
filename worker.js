@@ -167,8 +167,11 @@ export default {
     if(["/messages/","/api/messages","/api/messages-notifications"].includes(url.pathname)){
       if(!env.BATCOMPUTER_CORE)return json({error:"Unavailable"},404);
       if(!security||incidentDenied(security)||!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
-      if(url.pathname==="/messages/")return request.method==="GET"?messagesPage():json({error:"Method not allowed"},405);
       const epoch=security.revokedBefore||0;
+      if(url.pathname==="/messages/")return request.method==="GET"?messagesPage(async()=>{
+        const result=await centerCall(env,{app:"messages",action:"messages-list",epoch});
+        return result.ok?await result.json():null;
+      }):json({error:"Method not allowed"},405);
       if(url.pathname==="/api/messages-notifications")return pushApi(request,env,"messages",epoch);
       if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return json({error:"Forbidden"},403);
       const raw=await request.text();if(raw.length>10000)return json({error:"Message too large"},413);

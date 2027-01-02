@@ -247,6 +247,13 @@ try{
  const answer=conversation.rows[1].text;
  r=await msg({action:"send",id:mid,text:"What time is it?"});check("V42 duplicate message never executes again",r.ok&&(await r.json()).rows.length===2);
  r=await msg({action:"list"});check("V42 conversation survives independent request",(await r.json()).rows.length===2);
+ r=await mf.dispatchFetch(origin+"/messages/",{headers:{Cookie:cookie}});
+ const reader=r.body.getReader(),decoder=new TextDecoder();let html="";
+ for(let part=await reader.read();!part.done;part=await reader.read())html+=decoder.decode(part.value,{stream:true});
+ html+=decoder.decode();
+ const bootstrap=JSON.parse(html.match(/id="messages-bootstrap">([\s\S]*?)<\/script>/)[1]);
+ check("V42.1 navigation embeds the real authenticated conversation, no second client request required",r.ok&&bootstrap.rows.length===2&&bootstrap.rows[1].text===answer&&r.headers.get("Cache-Control").includes("no-store"));
+
  r=await post("/api/alfred",{message:"What did you just say?"});check("V42 voice recalls actual text turn",(await r.json()).reply===answer);
  check("V42 text did not invoke voice synthesis",requests.filter(x=>x.host==="api.elevenlabs.io").length===voiceBefore);
  const messageSub=await makeSub("messages-success");

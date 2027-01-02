@@ -41,3 +41,36 @@ test("shared text history supersedes stale overlapping voice transcript",()=>{
  const local=[{role:"user",content:"Voice"},{role:"assistant",content:"Voice reply"}],shared=[...local,{role:"user",content:"Text"},{role:"assistant",content:"Text reply"}];
  assert.deepEqual(mergeSharedHistory(shared,local),shared);
 });
+test("V42.1 sends the approved shell before the private history resolves, then escapes bootstrap data",async()=>{
+ let release;
+ const history=new Promise(resolve=>{release=resolve});
+ const page=messagesPage(()=>history);
+ assert.match(page.headers.get("Cache-Control"),/no-store/);
+ const reader=page.body.getReader(),decoder=new TextDecoder();
+ const shell=decoder.decode((await reader.read()).value);
+ assert.match(shell,/Alfred is typing/);
+ assert.match(shell,/Message Alfred/);
+ assert.doesNotMatch(shell,/<script type="application\/json" id="messages-bootstrap">/);
+ const text="</script><img src=x onerror=alert(1)> & private";
+ const data={rows:[{id:"test",text,role:"assistant",at:now}],pending:false};
+ release(data);
+ const suffix=decoder.decode((await reader.read()).value);
+ const json=suffix.match(/id="messages-bootstrap">([\s\S]*?)<\/script>/)[1];
+ assert.deepEqual(JSON.parse(json),data);
+ assert.doesNotMatch(json,/<[a-z/]/i);
+ assert.equal((await reader.read()).done,true);
+});
+test("V42.1 bootstrap failure still returns the shell and a null fallback, without leaking errors",async()=>{
+ const page=messagesPage(async()=>{throw Error("private secret")});
+ const html=await page.text();
+ assert.match(html,/id="messages-bootstrap">null<\/script>/);
+ assert.doesNotMatch(html,/private secret/);
+ assert.match(html,/bootTimeout=setTimeout/);
+ assert.match(html,/if\(!menu.hidden\)setup\(\)/);
+ assert.doesNotMatch(html,/setInterval\(refresh,10000\);refresh\(\);setup\(\)/);
+});
+test("V42.1 a cancelled navigation does not write a stale streamed history",async()=>{
+ let release;const history=new Promise(resolve=>{release=resolve});
+ const reader=messagesPage(()=>history).body.getReader();
+ await reader.read();await reader.cancel();release({rows:[],pending:false});await Promise.resolve();
+});
