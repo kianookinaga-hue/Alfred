@@ -1,3 +1,4 @@
+import {exerciseMessagesClient} from "./messages-client-qa.mjs";
 import { Miniflare,convertV4MiniflareOptions } from "miniflare";
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -251,8 +252,11 @@ try{
  const reader=r.body.getReader(),decoder=new TextDecoder();let html="";
  for(let part=await reader.read();!part.done;part=await reader.read())html+=decoder.decode(part.value,{stream:true});
  html+=decoder.decode();
- const bootstrap=JSON.parse(html.match(/id="messages-bootstrap">([\s\S]*?)<\/script>/)[1]);
+ const bootstrap=JSON.parse(html.match(/id="messages-bootstrap"[^>]*>([\s\S]*?)<\/script>/)[1]);
  check("V42.1 navigation embeds the real authenticated conversation, no second client request required",r.ok&&bootstrap.rows.length===2&&bootstrap.rows[1].text===answer&&r.headers.get("Cache-Control").includes("no-store"));
+ await exerciseMessagesClient(html);check("V42.2 actual bundled browser script reaches Online and enables the composer",true);
+ await exerciseMessagesClient(html,{fail:true});check("V42.2 failed bootstrap leaves Connecting and offers retry",true);
+
 
  r=await post("/api/alfred",{message:"What did you just say?"});check("V42 voice recalls actual text turn",(await r.json()).reply===answer);
  check("V42 text did not invoke voice synthesis",requests.filter(x=>x.host==="api.elevenlabs.io").length===voiceBefore);

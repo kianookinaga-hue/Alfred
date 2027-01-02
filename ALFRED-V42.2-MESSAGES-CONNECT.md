@@ -1,0 +1,5 @@
+# V42.2 — Fix stuck Connecting
+
+Root cause verified in the V42.1 Wrangler bundle: the Worker embeds client.toString() in HTML, but esbuild’s keepNames transform introduces calls to the server-only __name helper inside the serialized function. Safari throws before startup handlers run. The source-only tests missed this because Node does not apply the transform.
+
+The browser script is now emitted as literal standalone JavaScript, with no bundler helper references. An outer startup exception guard and a bounded history-request timeout expose a retry action instead of an indefinite Connecting state. The authenticated streamed bootstrap, original UI, notification behavior, and production-write restrictions remain unchanged. Regression tests execute both scripts extracted from the actual bundled Miniflare Worker HTML, verifying Online state, a usable composer, no redundant startup request, and actionable connection failure. Device-specific live verification still requires the owner's iPhone.

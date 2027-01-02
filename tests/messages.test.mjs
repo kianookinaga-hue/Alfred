@@ -50,12 +50,12 @@ test("V42.1 sends the approved shell before the private history resolves, then e
  const shell=decoder.decode((await reader.read()).value);
  assert.match(shell,/Alfred is typing/);
  assert.match(shell,/Message Alfred/);
- assert.doesNotMatch(shell,/<script type="application\/json" id="messages-bootstrap">/);
+ assert.doesNotMatch(shell,/<script type="application\/json" id="messages-bootstrap"[^>]*>/);
  const text="</script><img src=x onerror=alert(1)> & private";
  const data={rows:[{id:"test",text,role:"assistant",at:now}],pending:false};
  release(data);
  const suffix=decoder.decode((await reader.read()).value);
- const json=suffix.match(/id="messages-bootstrap">([\s\S]*?)<\/script>/)[1];
+ const json=suffix.match(/id="messages-bootstrap"[^>]*>([\s\S]*?)<\/script>/)[1];
  assert.deepEqual(JSON.parse(json),data);
  assert.doesNotMatch(json,/<[a-z/]/i);
  assert.equal((await reader.read()).done,true);
@@ -63,7 +63,7 @@ test("V42.1 sends the approved shell before the private history resolves, then e
 test("V42.1 bootstrap failure still returns the shell and a null fallback, without leaking errors",async()=>{
  const page=messagesPage(async()=>{throw Error("private secret")});
  const html=await page.text();
- assert.match(html,/id="messages-bootstrap">null<\/script>/);
+ assert.match(html,/id="messages-bootstrap"[^>]*>null<\/script>/);
  assert.doesNotMatch(html,/private secret/);
  assert.match(html,/bootTimeout=setTimeout/);
  assert.match(html,/if\(!menu.hidden\)setup\(\)/);
