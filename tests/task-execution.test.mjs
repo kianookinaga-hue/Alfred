@@ -46,3 +46,17 @@ test("V47.1 accepts natural speech and dictation without weakening write authori
  assert.equal(taskPlanIntent("don't review my day"),null);
  assert.equal(taskPlanIntent("how do I review my day"),null);
 });
+
+test("V48 auto read recovery is persisted, delayed, bounded and never retries a write",async()=>{
+ const {recoverReadOnlyPlan,recentRecovery}=await import("../task-execution.mjs");
+ const s=store();let now=1000,calls=[],allow=true;
+ const options={clock:()=>now,authorized:async()=>allow,execute:async row=>{calls.push(row.kind);return calls.length===2?null:"verified"}};
+ const run=q=>taskPlanOperation(s,0,taskPlanIntent(q),options);
+ const result=await run("do task: review my day");assert.match(result,/paused/);assert.deepEqual(calls,["calendar","local"]);
+ assert.equal(await recoverReadOnlyPlan(s,0,options),null);
+ now+=300000;allow=false;assert.equal(await recoverReadOnlyPlan(s,0,options),null);allow=true;
+ const results=await Promise.all([recoverReadOnlyPlan(s,0,options),recoverReadOnlyPlan(s,0,options)]);
+ assert.equal(results.filter(Boolean).length,1);assert.match(results.find(Boolean),/completed/);assert.deepEqual(calls,["calendar","local","local"]);
+ assert.equal((await recentRecovery(s,0,now)).id,id(result));assert.equal(await recentRecovery(s,1,now),null);
+ assert.equal(await recoverReadOnlyPlan(s,0,options),null);
+});

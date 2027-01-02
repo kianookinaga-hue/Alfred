@@ -1,5 +1,5 @@
 import {reserveWorkspaceBudget,workspaceProposal} from "./workspace-ai.mjs";
-import {taskPlanIntent,taskPlanOperation,executePlanStep} from "./task-execution.mjs";
+import {taskPlanIntent,taskPlanOperation,executePlanStep,recoverReadOnlyPlan,recentRecovery} from "./task-execution.mjs";
 import {initiativeIntent,initiativeSettings,initiativeState,chooseInitiative,reserveInitiative,initiativeMayDeliver,finishInitiative} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease,messagesOrigin} from "./release-policy.mjs";
 import {notificationCommand,claimNotification,TEST_TEXT} from "./notification-command.mjs";
@@ -229,6 +229,10 @@ export class PushCenter {
     try{await this.runButler(b.epoch);}catch{console.warn("[V44] Care/calendar review unavailable");}
     if(await store.get("v41-background-paused")===true)return json({ok:true,paused:true});
     const r=await advanceRuntime(this.env,store,event,b.epoch);
+    if(r&&!r.duplicate){
+      const authorized=async()=>{const current=await this.checkinSecurity();return !!current&&!incidentDenied(current)&&(current.revokedBefore||0)===b.epoch&&await store.get("v41-background-paused")!==true;};
+      await recoverReadOnlyPlan(store,b.epoch,{authorized,execute:s=>executePlanStep(this.env,s)}).catch(()=>{});
+    }
     if(r&&!r.duplicate)await this.runProactive(r.view,b.epoch).catch(()=>console.warn("[V42] Proactive delivery unavailable"));
     return r?json({ok:true,duplicate:r.duplicate===true}):json({error:"Pulse unavailable"},503);
    }
@@ -341,8 +345,8 @@ export class PushCenter {
   if(await store.get("v41-background-paused")===true||await butlerQuiet(store,epoch,now))return;
   const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
   if(!devices.length)return;
-  const [state,ledger,legacy]=await Promise.all([initiativeState(store,epoch),store.get("v42-messages"),store.get("v42-proactive")]);
-  const candidate=chooseInitiative({view,ledger,state,legacy,epoch,now});if(!candidate)return;
+  const [state,ledger,legacy,recovery]=await Promise.all([initiativeState(store,epoch),store.get("v42-messages"),store.get("v42-proactive"),recentRecovery(store,epoch,now)]);
+  const candidate=chooseInitiative({view,ledger,state,legacy,epoch,now,recovery});if(!candidate)return;
   const id=await reserveInitiative(store,epoch,candidate,now);if(!id)return;
   const current=await this.checkinSecurity(),target=await store.get(devices[0][0]),time=this.checkinClock();
   if(!current||incidentDenied(current)||(current.revokedBefore||0)!==epoch||!target||target.epoch!==epoch||await store.get("v41-background-paused")===true||await butlerQuiet(store,epoch,time)||!await initiativeMayDeliver(store,epoch,id,candidate,time))return;

@@ -248,7 +248,7 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     if(final){commit(text,"final");return;}
     scheduleSoft();
    };
-   r.onerror=e=>{if(!valid())return;if(e.error==="no-speech"){if(lostCapture())return;if(continuous&&turnBusy()){retire();return;}emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
+   r.onerror=e=>{if(!valid())return;if(continuous&&["network","aborted"].includes(e.error)){if(lostCapture())return;if(turnBusy()){retire();return;}const reason="Native hearing stopped after repeated "+e.error+" errors. Tap the mic to retry.";onStatus("Native hearing · reconnecting");emptyCycle(reason,Math.min(1200,300*2**empty),true);return;}if(e.error==="no-speech"){if(lostCapture())return;if(continuous&&turnBusy()){retire();return;}emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
    r.onend=()=>{if(!valid())return;ended=true;if(lostCapture())return;if(continuous&&turnBusy()){retire();return;}if(interim&&!isBusy()){if(bargePending&&isStopPhrase(interim)){retire();resumeListening();return;}commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
    r.start();return true;
   }catch(e){emit(allowSystemRecognition===true?{recognitionStartError:String(e?.name||"Error")}:{processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}

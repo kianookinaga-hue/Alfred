@@ -77,3 +77,14 @@ test("V45 rejects stale confirmed claims when another text arrives and enforces 
  await initiativeSettings(s,0,initiativeIntent("initiative low"));const low=await initiativeState(s,0);assert.equal(low.level,"low");
  low.attempts=[{key:"1",at:now-4*H,social:false},{key:"2",at:now-8*H,social:false}];assert.equal(choose(low,rows),null);
 });
+
+test("V48 recovered plan update obeys quiet, opt-out and deduplication; preview hides plan ID",async()=>{
+ const s=store(),state=await initiativeState(s,0),recovery={id:"012345abcdef",at:now-1000};
+ const rows=ledger("Please review my day");
+ await s.put("v42-messages",rows);
+ const c=choose(state,rows,view(),{recovery});assert.equal(c.kind,"recovery");
+ assert.equal(choose(state,rows,view(),{recovery,quiet:true}),null);
+ assert.equal(messagePreview("initiative-recovery-private",c.text),"Sir, I completed a previously interrupted review.");
+ const id=await reserveInitiative(s,0,c,now);assert.ok(id);await finishInitiative(s,0,id,true);
+ assert.equal(choose(await initiativeState(s,0),rows,view(),{recovery}),null);
+});

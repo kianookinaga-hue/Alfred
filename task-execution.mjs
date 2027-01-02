@@ -1,7 +1,7 @@
 // V47 bounded, owner-authorized task planner. Plans never interpret tool output
 // as commands. All state lives in the isolated PushCenter Durable Object.
 import {liveRead} from "./ecosystem-tools.js";
-const KEY="v47-task-plans", LIMIT=24, LEASE=60000;
+const KEY="v47-task-plans", LIMIT=24, LEASE=60000, RECOVERY_DELAY=5*60000, RECOVERY_WINDOW=60*60000;
 const READS={status:"Batcomputer status",calendar:"live BatCalendar",notes:"live Batcomputer notes",files:"live Batcomputer filenames",library:"shared BatVision files",archive:"published Drifter Log",local:"test organizer"};
 const goals={"review my day":["calendar","local"],"check the batcomputer":["status","files"],"review my project":["status","notes","archive"],"review my apps":["status","calendar","library","archive"]};
 export function taskPlanIntent(raw){
@@ -42,7 +42,7 @@ export async function taskPlanOperation(store,epoch,cmd,{execute,authorized,cloc
   if(cmd.op==="list")return {reply:state.plans.map(report).join(" ")||"No saved task plans, sir."};
   if(cmd.op==="create"){
    if(state.plans.length>=LIMIT)return {reply:"Task plan capacity reached, sir."};
-   const p={id:crypto.randomUUID().replaceAll("-","").slice(0,12),created:now,status:"planned",steps:cmd.steps.map(s=>({...s,status:"pending",attempts:0}))};
+   const p={id:crypto.randomUUID().replaceAll("-","").slice(0,12),created:now,autoRecover:cmd.auto===true&&cmd.steps.every(s=>Object.hasOwn(READS,s.kind)),status:"planned",steps:cmd.steps.map(s=>({...s,status:"pending",attempts:0}))};
    state.plans.push(p);await tx.put(KEY,state);
    if(!cmd.auto)return {reply:report(p)+" Say execute plan "+p.id+" to authorize these steps."};
    return {id:p.id};
@@ -80,7 +80,7 @@ export async function taskPlanOperation(store,epoch,cmd,{execute,authorized,cloc
    const s=fresh(await tx.get(KEY),epoch),p=s.plans.find(x=>x.id===id);
    if(!p||p.token!==token||p.status!=="running")return null;
    const idx=p.steps.findIndex(x=>x.status!=="completed");
-   if(idx<0){p.status="completed";delete p.token;await tx.put(KEY,s);return null;}
+   if(idx<0){p.status="completed";p.completedAt=clock();delete p.token;await tx.put(KEY,s);return null;}
    const row=p.steps[idx];
    if(row.attempts>=2){p.status="paused";delete p.token;await tx.put(KEY,s);return null;}
    row.status="running";row.attempts++;p.started=clock();await tx.put(KEY,s);return {...row,idx};
@@ -94,8 +94,8 @@ export async function taskPlanOperation(store,epoch,cmd,{execute,authorized,cloc
    const row=p.steps[step.idx];
    row.status=receipt?"completed":step.kind==="journal"&&!revoked?"uncertain":"failed";
    if(receipt)row.receipt=String(receipt).slice(0,500);
-   if(!receipt){p.status=row.status==="uncertain"?"uncertain":"paused";delete p.token;}
-   else if(p.steps.every(x=>x.status==="completed")){p.status="completed";delete p.token;}
+   if(!receipt){p.status=row.status==="uncertain"?"uncertain":"paused";p.failedAt=clock();delete p.token;}
+   else if(p.steps.every(x=>x.status==="completed")){p.status="completed";p.completedAt=clock();delete p.token;}
    await tx.put(KEY,s);
   });
   if(!receipt)break;
@@ -104,12 +104,35 @@ export async function taskPlanOperation(store,epoch,cmd,{execute,authorized,cloc
  const p=fresh(await store.get(KEY),epoch).plans.find(x=>x.id===id);
  return p?report(p)+(p.status==="uncertain"?" Inspect the test journal before attempting another write.":p.status==="paused"?" Use resume plan "+id+" to retry a failed read once.":""):"Task receipt unavailable.";
 }
+// A previously authorized automatic, read-only plan may recover once on a
+// later pulse. No new plans, new permissions, writes or unbounded retries.
+export async function recoverReadOnlyPlan(store,epoch,options){
+ const now=(options.clock||Date.now)();
+ if(!await options.authorized())return null;
+ const chosen=await store.transaction(async tx=>{
+  const state=fresh(await tx.get(KEY),epoch);
+  const p=state.plans.find(p=>p.autoRecover===true&&!p.recoveryClaimed&&now-p.created<=RECOVERY_WINDOW&&now>=p.created&&p.steps.every(s=>Object.hasOwn(READS,s.kind))&&(
+   p.status==="paused"&&now-p.failedAt>=RECOVERY_DELAY||
+   p.status==="running"&&now-p.started>=RECOVERY_DELAY
+  )&&p.steps.some(s=>s.status!=="completed"&&s.attempts<2));
+  if(!p)return null;
+  p.recoveryClaimed=true;await tx.put(KEY,state);return p.id;
+ });
+ if(!chosen)return null;
+ return taskPlanOperation(store,epoch,{op:"resume",id:chosen},options);
+}
+export async function recentRecovery(store,epoch,now=Date.now()){
+ const state=fresh(await store.get(KEY),epoch);
+ const p=state.plans.filter(p=>p.recoveryClaimed&&p.status==="completed"&&Number.isFinite(p.completedAt)&&p.completedAt<=now&&now-p.completedAt<60*60000).sort((a,b)=>b.completedAt-a.completedAt)[0];
+ return p?{id:p.id,at:p.completedAt}:null;
+}
 export async function executePlanStep(env,s){
  if(!env.BATCOMPUTER_CORE)return null;
  if(s.kind==="local"){
   const rows=await env.MEMORY.get("alfred-organizer-v1","json");
   if(rows!==null&&!Array.isArray(rows))return null;
-  return (rows||[]).filter(x=>x?.kind==="task"&&!x.done).length+" pending test tasks verified";
+  const pending=(rows||[]).filter(x=>x?.kind==="task"&&!x.done);
+  return pending.length+" pending test tasks verified"+(pending.length?": "+pending.slice(0,3).map(x=>String(x.title||"Untitled").slice(0,100)).join("; "):"");
  }
  if(s.kind==="journal"){
   if(!env.JOURNAL_STORE)return null;

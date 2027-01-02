@@ -86,3 +86,10 @@ test("V47.1 conversational review queries perform independent read-only checks",
  assert.match(reply,/BatComms, BatNav and BatGarage have no direct/);
  assert.equal(paths.length,4);
 });
+
+test("V48 exact conversational connection questions shortcut model and never interpret writes",()=>{
+ assert.deepEqual(ecosystemIntent("Tell me which of my apps are connected"),{kind:"app-review"});
+ assert.deepEqual(ecosystemIntent("Alfred, tell me whether the Batcomputer is online"),{kind:"capabilities"});
+ assert.equal(ecosystemIntent("Don't tell me which of my apps are connected"),null);
+ assert.equal(ecosystemIntent("Tell me which of my apps are connected and delete my files"),null);
+});

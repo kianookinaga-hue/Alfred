@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#080708">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=45.1"></script>
+<script src="native-hearing.js?v=48"></script>
 <script>const hybridMode=AlfredHybrid.mode(location.search);const hearingMode=AlfredNativeHearing.selectMode(window,location.search,hybridMode);const nativeMode=hearingMode!=="browser";const appleSpeechMode=hearingMode==="apple";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="speech-queue.js?v=22">

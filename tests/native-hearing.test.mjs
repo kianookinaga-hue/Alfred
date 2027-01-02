@@ -389,3 +389,17 @@ test("V45.1 startup prefers Apple on iOS but explicit local and hybrid routes wi
  assert.equal(select(phone,"",true),"browser");
  assert.equal(select({navigator:{userAgent:"iPhone"}},""),"browser");
 });
+
+test("V48 Apple transient errors retry twice, discard stale partials, and never retry permission denial",async()=>{
+
+ // harness is noncontinuous; exercise the actual continuous system mode directly.
+ let clock=0,n=0,timers=new Map(),replies=[],faults=[];
+ const e=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,route:t=>t,respond:t=>replies.push(t),onFault:t=>faults.push(t),now:()=>clock,delay:(fn,ms)=>{timers.set(++n,{fn,ms});return n},cancel:id=>timers.delete(id)});
+ const run=()=>{const a=[...timers];for(const [id,t] of a)if(timers.delete(id)){clock+=t.ms;t.fn();}};
+ e.start();let r=AppleSR.instances.at(-1);
+ r.onerror({error:"network"});r.onend();assert.equal(e.active,true);run();
+ assert.notEqual(AppleSR.instances.at(-1),r);
+ AppleSR.instances.at(-1).onerror({error:"aborted"});run();
+ AppleSR.instances.at(-1).onerror({error:"network"});assert.equal(e.active,false);assert.equal(faults.length,1);assert.deepEqual(replies,[]);
+ e.start();AppleSR.instances.at(-1).onerror({error:"not-allowed"});assert.equal(e.active,false);
+});

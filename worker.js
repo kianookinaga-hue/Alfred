@@ -789,7 +789,7 @@ async function directEcosystemResult(message,env,request){
  }catch{return reply("I could not confirm that operation, sir.");}
  return null;
 }
-async function personalToolResult(message,env,request,localReply=null){
+async function personalToolResult(message,env,request,localReply=null,history=null){
       if(localReply!==null&&((env.BATCOMPUTER_CORE&&(initiativeIntent(message)||taskPlanIntent(message)||confirmationIntent(message)))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
       const direct=await directEcosystemResult(message,env,request);
       if(direct)return direct;
@@ -801,7 +801,7 @@ async function personalToolResult(message,env,request,localReply=null){
       const academyIntent=trainingIntent(message);
       const naturalCandidate=naturalWorkspaceCandidate(message)||(env.BATCOMPUTER_CORE&&env.AI&&workspaceAIRequest(message));
       const createIntent=noteCreateIntent(message);
-      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):(!explicitWorkspaceMutation(message)&&workspaceIntent)?await readWorkspace(env,workspaceIntent):(!explicitWorkspaceMutation(message)&&noteIntent)?await readSavedNotes(env.MEMORY,noteIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):(!explicitWorkspaceMutation(message)&&workspaceIntent)?await readWorkspace(env,workspaceIntent):(!explicitWorkspaceMutation(message)&&noteIntent)?await readSavedNotes(env.MEMORY,noteIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message,history:recentConversation(null,history).filter(x=>x.role==="user").slice(-1)})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message,history:recentConversation(null,history).filter(x=>x.role==="user").slice(-1)})}),env).then(r=>r.json()).catch(()=>null);
 }
 
 const replica = {
@@ -899,7 +899,7 @@ const replica = {
       if(honoluluIntent){const {reply}=await readHonolulu(env,honoluluIntent);if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));await saveTurn(env.MEMORY,message,reply);if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});return json({reply,engine:"HONOLULU ARCHIVE",timestamp:new Date().toISOString()});}
       const runtimeReply=await runtimeDecision(message,env,request);
       const localReply = runtimeReply!==null?runtimeReply:metacognitionIntent(message) ? describeMetacognition(await readMetacognition(env)) : awarenessIntent(message) ? describeAwareness(await readAwareness(env)) : executiveStatusIntent(message) ? await centerCall(env,{action:"executive-status",app:"alfred"}).then(async r=>r.ok?summarizeExecutive(await r.json()):"I could not read my executive activity, sir.").catch(()=>"I could not read my executive activity, sir.") : (await extendedDecision(message, env)) ?? (await localDecision(message, env));
-      const toolResult=await personalToolResult(message,env,request,localReply);
+      const toolResult=await personalToolResult(message,env,request,localReply,body.history);
       if(toolResult?.handled){
         const reply=toolResult.reply;
         // Confirmed receipts are part of the conversation, not disposable UI output.
@@ -1199,7 +1199,7 @@ async function confirmWorkspaceAction(message,env,request){
  }catch{}
  return reply("Workspace action was not confirmed. Check the workspace before trying again, sir.");
 }
-async function workersWorkspace(text,env,request){
+async function workersWorkspace(text,env,request,clientHistory){
  const reply=reply=>({handled:true,reply});
  try{
   const owner=await workspaceOwner(env,request);if(!owner)return reply("Please sign in again to use workspace intelligence, sir.");
@@ -1208,8 +1208,12 @@ async function workersWorkspace(text,env,request){
   if(!reserved?.reserved)return reply("The daily workspace inference limit is reached or unavailable. Direct workspace tools still work, sir. Nothing was changed.");
   let reference="";
   if(/\b(?:it|that|those|them|previous)\b/i.test(text)){
-   const history=await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
-   if(Array.isArray(history))reference=history.filter(x=>x?.role==="user"&&typeof x.content==="string").at(-1)?.content?.slice(0,200)||"";
+   const prior=recentConversation(null,clientHistory).filter(x=>x.role==="user"&&x.content!==text).at(-1);
+   if(prior)reference=prior.content.slice(0,200);
+   else {
+    const history=await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
+    if(Array.isArray(history))reference=history.filter(x=>x?.role==="user"&&typeof x.content==="string"&&x.content!==text).at(-1)?.content?.slice(0,200)||"";
+   }
   }
   const selection=await selectWorkspace(env.AI,text,{context:reference});
   if(!selection)return null;
@@ -1268,7 +1272,7 @@ async function resolveIntent(request,env){
  if(directRead){const result=await readFallback();if(result)return json(result);}
 
  if(env.BATCOMPUTER_CORE&&env.AI){
-  const selected=await workersWorkspace(b.text,env,request);
+  const selected=await workersWorkspace(b.text,env,request,b.history);
   if(selected)return json(selected);
   const fallback=await readFallback();if(fallback)return json(fallback);
   return json({handled:true,reply:"I couldn't identify a verified workspace operation, sir. Which app or task did you mean? Nothing was changed."});

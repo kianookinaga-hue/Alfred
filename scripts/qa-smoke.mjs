@@ -103,6 +103,10 @@ try{
    r=await post("/api/notifications",{action:"workspace-ai-proposal"});
    check("V47.2 public push API cannot forge proposal",r.status===400);
   }
+  r=await post("/api/alfred",{message:"Tell me which of my apps are connected",stream:true,speechPipeline:true});
+  check("V48 fast natural read returns verified apps without model",r.ok&&/BatCalendar: verified/.test(await r.text()));
+  r=await post("/api/alfred",{message:"Do task: review my day"});
+  check("V48 saved read-only plan reports actual pending task titles",r.ok&&/Synthetic pending task/.test((await r.json()).reply));
   console.log(withAI?"WORKSPACE AI INTEGRATION PASSED":"NO-MODEL WORKSPACE SMOKE PASSED",passed,"checks");
  }else{
  r=await post("/api/runtime-event",{kind:"turn",id:"qa-v32-latency",user:"Good morning",assistant:"Good morning, sir.",durationMs:1800,voiceTiming:{firstScheduledMs:650,firstVoicedEstimateMs:710,recognitionMs:200,endpointSource:"speechend",ignored:"not a timing"}});

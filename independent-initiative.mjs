@@ -53,7 +53,7 @@ function eligible(s,legacy,now,key){
  return s.enabled&&recent.length+oldCount<l.max&&now-Math.max(old?.last||0,...recent.map(a=>a.at))>=l.gap&&!s.attempts.some(a=>a.key===key)&&!old?.keys?.includes(key);
 }
 function socialAllowed(s,latest,now){return latest&&s.attempts.every(a=>!a.social||a.at<latest.at||a.at>now);}
-export function chooseInitiative({view,ledger,state,legacy,epoch,now,quiet=false}){
+export function chooseInitiative({view,ledger,state,legacy,epoch,now,quiet=false,recovery=null}){
  if(!state.enabled||quiet||view?.workspaceEpoch!==epoch||!view.unified?.current||view.unified.paused||view.presence?.paused||!Number.isFinite(view.unified.at)||now-view.unified.at>15*MIN||view.unified.at>now)return null;
  const activity=userActivity(view,ledger,now,epoch),{latest,pending,lastVoiceSession}=activity;
  if(pending)return null;
@@ -62,6 +62,11 @@ export function chooseInitiative({view,ledger,state,legacy,epoch,now,quiet=false
  const rest=/^(?:(?:hey )?alfred[, ]+)?(?:please )?(?:not now|leave me alone|give me (?:a moment|some space)|i'm busy|don't interrupt|be quiet|good ?night|i'm going to sleep)[.!? ]*$/i;
  if(latest&&rest.test(latestText)&&now-latest.at<(/night|sleep/i.test(latestText)?10:2)*HOUR)return null;
  const excluded=[...state.attempts.map(x=>x.key),...(legacy?.epoch===epoch?legacy.keys||[]:[])];
+ // Only a verified recovered read-only plan may generate this generic update.
+ if(recovery&&/^[a-f0-9]{12}$/.test(recovery.id)&&recovery.at<=now&&now-recovery.at<HOUR){
+  const key="recovered:"+recovery.id;
+  if(eligible(state,legacy,now,key))return {key,kind:"recovery",text:"Sir, I completed a previously interrupted review. Ask me to show plan "+recovery.id+" for the verified results.",social:false,msgLast:activity.msgLast};
+ }
  // Existing verified, non-clinical evidence remains highest priority.
  const evidence=proactiveCandidate(view,now,excluded);
  if(evidence&&eligible(state,legacy,now,evidence.key))return {...evidence,kind:"evidence",social:false,msgLast:activity.msgLast};
@@ -101,6 +106,7 @@ export async function finishInitiative(store,epoch,id,accepted){
  return store.transaction(async tx=>{const s=fresh(await tx.get(KEY),epoch),a=s.attempts.find(a=>a.id===id);if(a?.status==="claimed"){a.status=accepted?"accepted":"failed";await tx.put(KEY,s)}});
 }
 export function initiativePreview(tag){
+ if(tag.startsWith("initiative-recovery-"))return "Sir, I completed a previously interrupted review.";
  if(tag.startsWith("initiative-followup-"))return "Sir, how are things coming along?";
  if(tag.startsWith("initiative-wellness-"))return "Sir, how are you doing today?";
  if(tag.startsWith("initiative-conversation-"))return "Sir, how has your day been so far?";

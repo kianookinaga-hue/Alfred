@@ -43,13 +43,17 @@ export async function ecosystemStatus(env,clock){
  const live=remote.ok&&typeof remote.data.online==="boolean"&&Object.hasOwn(remote.data,"lastSync");
  const liveDesktop=live?desktopSnapshot({updated:remote.data.lastSync,openApps:remote.data.openApps,build:remote.data.build},clock??Date.now()):null;
  return {scope:"current Alfred deployment",sharedStorage:storage,desktop:local,liveBridge:{configured:!!env.BATCOMPUTER_CORE,reachable:!!live,desktop:liveDesktop},
-  tools:{calendar:storage,notes:storage,files:storage,journal:storage,profileMemory:storage,notifications:!!env.PUSH_CENTER,desktopLaunch:storage&&local.online,naturalToolModel:!!env.GEMINI_API_KEY,activeControl:!!env.BATCOMPUTER_CORE&&storage,productionWrites:false},
+  tools:{calendar:storage,notes:storage,files:storage,journal:storage,profileMemory:storage,notifications:!!env.PUSH_CENTER,desktopLaunch:storage&&local.online,naturalToolModel:!!(env.GEMINI_API_KEY||env.BATCOMPUTER_CORE&&env.AI),activeControl:!!env.BATCOMPUTER_CORE&&storage,productionWrites:false},
   standaloneApps:{batcalendar:live?"live organizer read-only; test writes isolated":"same-deployment calendar available",batcomms:"no direct connector",batvision:"explicitly shared files only",batnav:"no direct connector",batgarage:"no direct connector",honolulu:live?"published archive read-only":"same-deployment archive only"}};
 }
 export function ecosystemIntent(input){
  const q=normalize(input),lower=q.toLowerCase();
  if(!q||/^["'`]/.test(q)||/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|hypothetically|do not|don't|never)\b/i.test(q))return null;
  // Natural, read-only requests use the actual connector, never a model.
+ // High-precision conversational read-only fast paths; no inference or writes.
+ if(/^(?:tell me |show me |find out )?(?:which|what) (?:of )?(?:my |the )?(?:apps|applications) (?:are|remain) (?:connected|linked|reachable)$/.test(lower))return {kind:"app-review"};
+ if(/^(?:tell me |show me )?(?:whether|if) (?:my |the )?bat ?computer is (?:online|connected|reachable)$/.test(lower))return {kind:"capabilities"};
+
  if(/^(?:review|check|inspect|show(?: me)?|list) (?:my |the |your )?(?:connected )?(?:apps|applications|app connections|companion apps)$/.test(lower))return {kind:"app-review"};
  if(/^(?:check|inspect|review|show(?: me)?) (?:my |the |live )?bat ?computer$/.test(lower)||/^how(?:'s| is) (?:my |the )?bat ?computer(?: doing)?$/.test(lower))return {kind:"capabilities"};
  if(/^(?:who are you|what are you|are you (?:just )?(?:a )?(?:conversational (?:ai|assistant)|chatbot)|what (?:can you do|tools do you (?:have|support))|(?:what|which) (?:apps|applications|systems|tools)(?: can you access| are (?:you )?connected to| do you have access to)?|(?:do you have|have you got|have you|are you connected|access|connectivity|connection)(?: access)? (?:to|with) (?:my |the )?(?:batcomputer|apps|applications|systems)(?: and (?:my |the )?(?:apps|applications))?|(?:check |show |list )?(?:my |the )?(?:batcomputer|app network|ecosystem) (?:status|connections|capabilities))$/i.test(q))return {kind:"capabilities"};
