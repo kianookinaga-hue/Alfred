@@ -288,6 +288,24 @@ try{
  check("V42 fresh evidence triggers one intentional push during waking hours, none during quiet hours",afterProactive===beforeProactive+(localHour>=8&&localHour<21?1:0));
  r=await pulseCall(pulseId);check("V42 duplicate background pulse does not send again",r.ok&&pushCount()===afterProactive);
  if(afterProactive>beforeProactive){r=await msg({action:"list"});check("V42 proactive observation appears in conversation", (await r.json()).rows.some(x=>x.kind==="proactive"&&!x.text.startsWith("Reminder:")));}
+ // V44 explicit care schedule, calendar and acknowledgements with real DO.
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"care reminder glucose daily at 08:00"});let careResult=await r.json();
+ check("V44 owner can schedule recurring personal care without clinical inference",r.ok&&/Scheduled care reminder/.test(careResult.rows.at(-1).text));
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"list care reminders"});careResult=await r.json();check("V44 shared brain reads effective care schedule",r.ok&&/glucose/.test(careResult.rows.at(-1).text));
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"care reminder supplies now"});check("V44 owner can explicitly schedule a one-off care check-in",r.ok);
+ const beforeCare=pushCount();
+ r=await pulseCall("v41:pulse:"+String(Math.floor(Date.now()/300000)+101));
+ check("V44 background care/calendar review succeeds",r.ok);
+ if(localHour>=8&&localHour<21){
+  r=await msg({action:"list"});const careRows=(await r.json()).rows;
+  const careMessage=careRows.find(x=>x.text.includes("Reply ‘care done ")&&x.text.includes("supplies"));
+  check("V44 actual background care reminder persisted before private push",!!careMessage&&pushCount()>beforeCare);
+  const receipt=careMessage.text.match(/care done (\d+)/)[1];
+  r=await msg({action:"send",id:crypto.randomUUID(),text:"care done "+receipt});careResult=await r.json();
+  check("V44 acknowledgement is recorded without claiming medical monitoring",r.ok&&/Acknowledged.*not verified/.test(careResult.rows.at(-1).text));
+ }else check("V44 quiet hours suppress routine push",pushCount()===beforeCare);
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"care reminders off"});careResult=await r.json();check("V44 owner can disable care and follow-ups",r.ok&&/turned off/.test(careResult.rows.at(-1).text));
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"calendar reminders 15 minutes before"});careResult=await r.json();check("V44 calendar lead time configurable",r.ok&&/15 minutes/.test(careResult.rows.at(-1).text));
  r=await notify("disable",messageSub);check("V42 owner can revoke Messages push",r.ok);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);

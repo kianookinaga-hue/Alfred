@@ -1,3 +1,4 @@
+import {butlerIntent,butlerCommand,claimButler,finishButler,butlerMayDeliver,messagePreview,butlerQuiet} from "./butler-care.mjs";
 import {messageOperation,proactiveCandidate,reserveProactive,appendProactive} from "./messages-store.mjs";
 import {parseReminder,change,dispatch} from "./reminders.js";
 import {beginNotification,finishNotification,notificationHistory} from "./notification-memory.js";
@@ -150,6 +151,15 @@ export class PushCenter {
     const result=await messageOperation(this.state.storage,b);return json(result,result.status||200);
    }
    if(app==="messages"&&!this.env.BATCOMPUTER_CORE)return json({error:"Unavailable"},403);
+   if(b.action==="butler-command"&&app==="alfred"){
+    if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
+    const sec=await this.checkinSecurity();
+    if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
+    const command=butlerIntent(b.message);
+    if(!command)return json({error:"Invalid care command"},400);
+    if(command.op==="add"&&!(await this.reminderDevices(b.epoch)).some(([,row])=>row.app==="messages"))return json({reply:"Enable notifications in Alfred Messages first, sir. Nothing was scheduled."});
+    return json({reply:await butlerCommand(this.state.storage,b.epoch,command)});
+   }
    if(b.action==="voice-reminder"&&app==="alfred"){
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
@@ -169,18 +179,19 @@ export class PushCenter {
       await store.put("v41-background-paused",!b.enabled);
       return json({ok:true});
     }
-    if(await store.get("v41-background-paused")===true)return json({ok:true,paused:true});
     const event=cleanRuntimeEvent(b.event);
     if(event?.kind!=="pulse"||!/^v41:pulse:\d+$/.test(event.id))return json({error:"Invalid pulse"},400);
+    try{await this.runButler(b.epoch);}catch{console.warn("[V44] Care/calendar review unavailable");}
+    if(await store.get("v41-background-paused")===true)return json({ok:true,paused:true});
     const r=await advanceRuntime(this.env,store,event,b.epoch);
     if(r&&!r.duplicate)try{
       const now=Date.now(),prior=await store.get("v42-proactive"),candidate=proactiveCandidate(r.view,now,prior?.epoch===b.epoch?prior.keys:[]);
       const devices=(await this.reminderDevices(b.epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
-      if(candidate&&devices.length&&await reserveProactive(store,b.epoch,candidate,now)){
+      if(candidate&&devices.length&&!await butlerQuiet(store,b.epoch,now)&&await reserveProactive(store,b.epoch,candidate,now)){
        const current=await this.checkinSecurity();
        if(current&&!incidentDenied(current)&&(current.revokedBefore||0)===b.epoch&&await store.get(devices[0][0])&&await store.get("v41-background-paused")!==true){
         await appendProactive(store,b.epoch,candidate.text,now);
-        await this.deliver(devices[0][0],devices[0][1],"messages-proactive","Alfred has a new message for you.");
+        await this.deliver(devices[0][0],devices[0][1],"messages-proactive",candidate.text);
        }
       }
     }catch{console.warn("[V42] Proactive delivery unavailable");}
@@ -264,11 +275,28 @@ export class PushCenter {
    return json({error:"Unknown action"},400)
   }catch{return json({error:"Notification service unavailable"},503)}
  }
+ async runButler(epoch){
+  const store=this.state.storage;
+  const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
+  if(!devices.length)return;
+  const rows=await this.env.MEMORY.get("alfred-organizer-v1","json").catch(()=>null);
+  const claims=await claimButler(store,epoch,rows,Date.now());
+  for(const claim of claims){
+   const sec=await this.checkinSecurity();
+   if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==epoch)return;
+   const target=await store.get(devices[0][0]);
+   if(!target||target.epoch!==epoch||!await butlerMayDeliver(store,epoch,claim.key))continue;
+   // Generic push payload and tag; details stay inside the signed-in conversation.
+   await appendProactive(store,epoch,claim.text,Date.now(),"butler-"+crypto.randomUUID());
+   const accepted=await this.deliver(devices[0][0],target,"butler-reminder-"+claim.kind+"-"+crypto.randomUUID(),claim.text);
+   await finishButler(store,epoch,claim.key,accepted);
+  }
+ }
  async deliver(id,row,tag,body,diagnostic=false){
   const store=this.state.storage;
   let notificationId=null;
-  try{notificationId=await beginNotification(store,row.app,tag,row.app==="messages"?"Alfred has a new message or reminder for you.":body)}catch(e){console.error("[PUSH] Receipt start unavailable",e?.name||"Error")}
-  let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const messages=row.app==="messages";const testOrigin="https://alfred-2-test.kianookinaga.workers.dev";const notification={title:named(row.app),body:messages?"Alfred has a new message or reminder for you.":body,tag,icon:messages?testOrigin+"/messages/icon.png":origin+icon(row.app),navigate:messages?testOrigin+"/messages/?history=1":origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body:notification.body,tag},this.keys);
+  try{notificationId=await beginNotification(store,row.app,tag,row.app==="messages"?messagePreview(tag,body):body)}catch(e){console.error("[PUSH] Receipt start unavailable",e?.name||"Error")}
+  let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const messages=row.app==="messages";const testOrigin="https://alfred-2-test.kianookinaga.workers.dev";const notification={title:named(row.app),body:messages?messagePreview(tag,body):body,tag,icon:messages?testOrigin+"/messages/icon.png":origin+icon(row.app),navigate:messages?testOrigin+"/messages/?history=1":origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body:notification.body,tag},this.keys);
    if(response.status===404||response.status===410){await this.state.storage.delete(id);result={ok:false,error:"Subscription expired. Disable this device, then enable again."};}
    else if(response.ok)result={ok:true};else{let reason="";try{const d=await response.json();if(typeof d.reason==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(d.reason))reason=" ("+d.reason+")"}catch{}result={ok:false,error:"Push provider rejected request: HTTP "+response.status+reason};}
   }catch(e){result={ok:false,error:"Push transport failed: "+(e?.pushStage||"delivery")+" ("+(e?.pushError||e?.name||"Error")+")."};}
@@ -406,7 +434,7 @@ export async function pushApi(request,env,app,epoch){
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
  if(app==="messages"&&!["key","enable","disable","status","test"].includes(b?.action))return json({error:"Unknown action"},400);
- return centerCall(env,{action:["messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["butler-command","messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

@@ -1,3 +1,4 @@
+import {butlerIntent} from "./butler-care.mjs";
 import {messagesPublic,messagesPage} from "./messages-ui.mjs";
 import {validText} from "./messages-store.mjs";
 import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
@@ -660,6 +661,16 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
+  if(env.BATCOMPUTER_CORE&&butlerIntent(message)){
+    try{
+      const sec=await incidentCall(env,"status");
+      if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again before managing care reminders, sir.";
+      const r=await centerCall(env,{action:"butler-command",app:"alfred",message,epoch:sec.revokedBefore||0});
+      if(r.ok)return (await r.json()).reply;
+    }catch{}
+    return "I could not confirm that care reminder change, sir.";
+  }
+
   const cognitive=env.BATCOMPUTER_CORE?cognitionIntent(message):null;
   if(cognitive){
     try{
