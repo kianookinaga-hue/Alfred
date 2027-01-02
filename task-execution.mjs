@@ -5,11 +5,16 @@ const KEY="v47-task-plans", LIMIT=24, LEASE=60000;
 const READS={status:"Batcomputer status",calendar:"live BatCalendar",notes:"live Batcomputer notes",files:"live Batcomputer filenames",library:"shared BatVision files",archive:"published Drifter Log",local:"test organizer"};
 const goals={"review my day":["calendar","local"],"check the batcomputer":["status","files"],"review my project":["status","notes","archive"],"review my apps":["status","calendar","library","archive"]};
 export function taskPlanIntent(raw){
- const q=String(raw||"").trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"").trim();
- if(/^list (?:my )?task plans[.!?]?$/i.test(q))return {op:"list"};
+ const q=String(raw||"").trim().replace(/^(?:(?:hey )?alfred[, .]+)?(?:please |can you |could you |would you )*/i,"").trim();
+ if(/^(?:(?:list|show(?: me)?|read|review) (?:my |your )?task plans|what tasks (?:do you have|are you working on)|what (?:task plans do you have|are your tasks|are you working on)|what(?:'s| is) your task list)[.!?]*$/i.test(q))return {op:"list"};
+ // Ordinary speech often omits the command prefix or the colon. Only known
+ // read-only review goals can start execution from conversational phrasing.
+ const plain=q.toLowerCase().replace(/[.!?]+$/,"").trim();
+ if(["review my day","review my project"].includes(plain))
+  return {op:"create",goal:plain,auto:true,steps:goals[plain].map(kind=>({kind}))};
  const match=q.match(/^(execute|resume|show|cancel) (?:task )?plan ([a-f0-9]{12})[.!?]?$/i);
  if(match)return {op:match[1].toLowerCase(),id:match[2].toLowerCase()};
- const p=q.match(/^(plan task|do task)\s*:\s*([^\n]{1,2000})$/i);
+ const p=q.match(/^(plan task|do task)(?:\s*:\s*|\s+)([^\n]{1,2000})$/i);
  if(!p)return null;
  const goal=p[2].trim(),auto=p[1].toLowerCase()==="do task";
  const normalized=goal.toLowerCase().replace(/[.!?]$/,"");

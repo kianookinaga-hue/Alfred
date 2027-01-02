@@ -45,10 +45,10 @@ export async function calendarRoute(request,env,organizer){
 }
 
 export async function calendarVoice(text,env){
- const q=text.trim().replace(/^(?:hey\s+)?alfred[,\s]+/i,"").replace(/^please\s+/i,"").replace(/[?!.]+$/,"").trim();
+ const q=text.trim().replace(/^(?:hey\s+)?alfred[,.\s]+/i,"").replace(/^(?:please |can you |could you |would you )+/i,"").replace(/[?!.]+$/,"").trim();
  const reply=reply=>({handled:true,reply});
  const dt=offset=>{const p=new Intl.DateTimeFormat("en-US",{timeZone:"Pacific/Honolulu",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(Date.now()+offset*86400000));const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.year+"-"+v.month+"-"+v.day;};
- const read=q.match(/^(?:(?:what(?:'s| is| do i have on)|show(?: me)?|read|list|review|check|tell me|what do i have)\s+)?(?:my\s+)?(?:batcalendar|calendar|schedule|appointments|events|tasks)(?:\s+(?:for\s+|on\s+)?(today|tomorrow|upcoming|this week|\d{4}-\d{2}-\d{2}))?$/i)||q.match(/^what do i have (today|tomorrow|this week)$/i);
+ const read=q.match(/^what (?:tasks|appointments|events) (?:do i have|are (?:on my calendar|pending))(?: (today|tomorrow|upcoming|this week|\d{4}-\d{2}-\d{2}))?$/i)||q.match(/^(?:(?:what(?:'s| is| do i have on)|show(?: me)?|read|list|review|check|tell me|what do i have)\s+)?(?:my\s+)?(?:batcalendar|calendar|schedule|appointments|events|tasks)(?:\s+(?:for\s+|on\s+)?(today|tomorrow|upcoming|this week|\d{4}-\d{2}-\d{2}))?$/i)||q.match(/^what do i have (today|tomorrow|this week)$/i);
  const direct=q.match(/^(delete|remove|cancel|complete|mark complete)\s+(?:my\s+|the\s+)?(?:calendar entry|appointment|event|schedule entry|task)\s+(.+)$/i);
  if(!read&&!direct)return null;
  if(!env.MEMORY)return reply("BatCalendar storage is unavailable.");
@@ -64,7 +64,8 @@ export async function calendarVoice(text,env){
   return reply(complete?"Marked "+item.title+" complete in BatCalendar.":"Removed "+item.title+" from BatCalendar.");
  }
  const period=(read[1]||"upcoming").toLowerCase(),today=dt(0),tomorrow=dt(1);
- const active=rows.filter(x=>!x.done).filter(x=>period==="today"?x.date===today:period==="tomorrow"?x.date===tomorrow:period==="this week"?x.date>=today&&x.date<=dt(6):/^\d{4}-\d{2}-\d{2}$/.test(period)?x.date===period:!x.date||x.date>=today);
+ const kindFilter=/\btasks\b/i.test(q)?"task":/\b(?:appointments|events)\b/i.test(q)?"event":null;
+ const active=rows.filter(x=>!x.done&&(!kindFilter||(kindFilter==="task"?x.kind==="task":x.kind!=="task"))).filter(x=>period==="today"?x.date===today:period==="tomorrow"?x.date===tomorrow:period==="this week"?x.date>=today&&x.date<=dt(6):/^\d{4}-\d{2}-\d{2}$/.test(period)?x.date===period:!x.date||x.date>=today);
  active.sort((a,b)=>(a.date||"9999").localeCompare(b.date||"9999")||(a.time||"").localeCompare(b.time||""));
  const fmt=t=>{if(!t)return "";const [h,m]=t.split(":").map(Number);return (h%12||12)+":"+String(m).padStart(2,"0")+(h<12?" AM":" PM");};
  return reply(active.length?active.slice(0,20).map(x=>x.title+(x.date?" on "+new Date(x.date+"T12:00:00Z").toLocaleDateString("en-US",{timeZone:"UTC",month:"long",day:"numeric"}):"")+(x.time?" at "+fmt(x.time):"")).join("; ")+(active.length>20?". There are "+(active.length-20)+" more entries in BatCalendar.":"."):"No pending entries for that period in BatCalendar.");

@@ -4,10 +4,11 @@ import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 const qa="synthetic-local-qa-only",origin="https://alfred-qa.invalid";
+const noModel=process.argv.includes("--workspace-no-model");
 const requests=[],liveBridgeRequests=[];
 const mf=new Miniflare(convertV4MiniflareOptions({unsafeTriggerHandlers:true,workers:[{name:"alfred-qa",
  modules:true,scriptPath:resolve(".release/worker.js"),compatibilityDate:"2026-12-02",
- bindings:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
+ bindings:noModel?{DIAGNOSTIC_KEY:qa}:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
  kvNamespaces:{MEMORY:"qa-memory"},
  durableObjects:Object.fromEntries(["SPEECH_BRIDGE:SpeechBridge","JOURNAL_STORE:JournalStore","INCIDENT_CONTROL:IncidentControl","PUSH_CENTER:PushCenter"].map(v=>{const [binding,className]=v.split(":");return [binding,{className,useSQLite:true}]})),
  ratelimits:{OWNER_ATTEMPTS:{namespace_id:"1002",simple:{limit:100,period:60}}},
@@ -54,6 +55,33 @@ try{
  check("signed owner session issued",r.status===303&&r.headers.get("Set-Cookie")?.includes("HttpOnly"));
  const cookie=r.headers.get("Set-Cookie").split(";")[0];
  const post=(path,body)=>mf.dispatchFetch(origin+path,{method:"POST",headers:{Origin:origin,Cookie:cookie,Authorization:"Bearer "+qa,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"});
+ if(noModel){
+  const kv=await mf.getKVNamespace("MEMORY");
+  await kv.put("alfred-organizer-v1",JSON.stringify([{id:"qa-task",title:"Synthetic pending task",kind:"task",date:"",time:"",done:false},{id:"qa-event",kind:"event",title:"Unrelated event",date:"2099-01-01",time:"",done:false}]));
+  for(const [message,re] of [
+   ["Alfred, review my apps",/BatCalendar: verified read-only organizer.*BatVision: verified explicitly shared files.*Drifter Log: verified published archive/],
+   ["What tasks do you have?",/No saved task plans/],
+   ["Check the Batcomputer",/live Batcomputer service is reachable/i],
+   ["What tasks do I have?",/Synthetic pending task/],
+   ["Do task review my day",/completed.*live BatCalendar.*records verified/],
+   ["Alfred, what tasks do you have?",/Plan [a-f0-9]{12}/]
+  ]){
+   r=await post("/api/alfred",{message});const body=await r.json();
+   check("V47.1 no-model conversational route: "+message,r.ok&&re.test(body.reply));
+   check("V47.1 no generic workspace unavailable: "+message,!body.reply.includes("Workspace intelligence is unavailable."));
+  }
+  r=await post("/api/intent",{text:"Check the Batcomputer"});
+  check("V47.1 no-model intent route verifies status",r.ok&&/live Batcomputer service is reachable/i.test((await r.json()).reply));
+  r=await post("/api/alfred",{message:"Alfred, review my apps",stream:true,speechPipeline:true});
+  check("V47.1 voice path returns speech-ready verified app report",r.ok&&(await r.text()).includes("speechReady"));
+  r=await post("/api/messages",{action:"send",id:crypto.randomUUID(),text:"What tasks do you have?"});
+  const msg=await r.json();check("V47.1 private Messages receives verified task plan reply",r.ok&&/Plan [a-f0-9]{12}/.test(msg.rows?.at(-1)?.text));
+  const prior=JSON.stringify(await kv.get("alfred-organizer-v1","json"));
+  r=await post("/api/alfred",{message:"Fix the task I mentioned"});
+  check("V47.1 ambiguous action requests clarification without changing the organizer",r.ok&&/Nothing was changed/i.test((await r.json()).reply)&&JSON.stringify(await kv.get("alfred-organizer-v1","json"))===prior);
+  check("V47.1 no Gemini or paid voice provider calls",requests.every(x=>!["generativelanguage.googleapis.com","api.elevenlabs.io"].includes(x.host)));
+  console.log("NO-MODEL WORKSPACE SMOKE PASSED",passed,"checks");
+ }else{
  r=await post("/api/runtime-event",{kind:"turn",id:"qa-v32-latency",user:"Good morning",assistant:"Good morning, sir.",durationMs:1800,voiceTiming:{firstScheduledMs:650,firstVoicedEstimateMs:710,recognitionMs:200,endpointSource:"speechend",ignored:"not a timing"}});
  const measured=await r.json(),mirror=await (await mf.getKVNamespace("MEMORY")).get("alfred-runtime-mirror-v1","json");
  check("actual private runtime receipt carries only bounded V32 latency stages",r.ok&&measured.view?.voice?.lastTiming?.firstScheduledMs===650&&mirror?.voice?.lastTiming?.firstVoicedEstimateMs===710&&!Object.hasOwn(mirror.voice.lastTiming,"ignored"));
@@ -356,4 +384,5 @@ try{
  check("real transcription endpoint preserves returned transcript",r.status===200&&(await r.json()).text==="Synthetic audio transcript");
  check("all outbound providers were isolated",requests.every(x=>["web.push.apple.com","api.elevenlabs.io","generativelanguage.googleapis.com","api.crossref.org"].includes(x.host)));
  console.log("ISOLATED WORKER SMOKE PASSED",passed,"checks");
+ }
 } finally{await mf.dispose()}

@@ -36,3 +36,13 @@ test("no tool executes after authorization revocation; production is never dispa
  assert.match(await run("execute plan "+key),/revoked/);assert.equal(count,0);
  assert.equal(await executePlanStep({MEMORY:{get(){throw Error("unsafe")}}},{kind:"local"}),null);
 });
+
+test("V47.1 accepts natural speech and dictation without weakening write authorization",()=>{
+ assert.equal(taskPlanIntent("What tasks do you have?").op,"list");
+ assert.equal(taskPlanIntent("Alfred, what are your tasks?").op,"list");
+ assert.deepEqual(taskPlanIntent("Alfred, can you review my day?").steps,[{kind:"calendar"},{kind:"local"}]);
+ assert.deepEqual(taskPlanIntent("Do task review my day").steps,[{kind:"calendar"},{kind:"local"}]);
+ assert.equal(taskPlanIntent("do task add test journal entry: no").op,"invalid");
+ assert.equal(taskPlanIntent("don't review my day"),null);
+ assert.equal(taskPlanIntent("how do I review my day"),null);
+});

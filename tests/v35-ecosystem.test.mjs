@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead,verifyCompanion} from "../ecosystem-tools.js";
+import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead,verifyCompanion,reviewEcosystem} from "../ecosystem-tools.js";
 test("capability questions never need model inference",()=>{
  for(const q of ["Alfred, do you have access to the Batcomputer and the apps?","Who are you?","What apps can you access?","Is the Batcomputer connected?"]) assert.equal(ecosystemIntent(q)?.kind,"capabilities",q);
 });
@@ -63,4 +63,26 @@ test("V46 companion access is verified through fixed read-only contracts",async(
  assert.deepEqual(seen,["/api/organizer","/api/shared-library"]);
  assert.equal(ecosystemIntent("Access BatCalendar").verify,true);
  assert.equal(ecosystemIntent("Open BatCalendar").verify,false);
+});
+
+test("V47.1 conversational review queries perform independent read-only checks",async()=>{
+ const paths=[];
+ const env={MEMORY:{get:async()=>null},BATCOMPUTER_CORE:{fetch:async r=>{
+  const path=new URL(r.url).pathname;paths.push(path);
+  if(path==="/api/batcomputer")return Response.json({online:true,lastSync:Date.now(),openApps:[]});
+  if(path==="/api/organizer")return Response.json({entries:[]});
+  if(path==="/api/shared-library")return Response.json({error:"unavailable"},{status:503});
+  if(path==="/internal/honolulu-archive")return Response.json({entries:[]});
+  assert.fail("unexpected connector");
+ }}};
+ assert.equal(ecosystemIntent("Alfred, review my apps").kind,"app-review");
+ assert.equal(ecosystemIntent("Check the Batcomputer").kind,"capabilities");
+ assert.equal(ecosystemIntent("Could you review my companion apps?").kind,"app-review");
+ assert.equal(ecosystemIntent("Don't review my apps"),null);
+ const reply=await reviewEcosystem(env);
+ assert.match(reply,/BatCalendar: verified read-only organizer/);
+ assert.match(reply,/BatVision: read access could not be verified/);
+ assert.match(reply,/Drifter Log: verified published archive/);
+ assert.match(reply,/BatComms, BatNav and BatGarage have no direct/);
+ assert.equal(paths.length,4);
 });

@@ -4,7 +4,7 @@ const rows=x=>Array.isArray(x)?x:[];
 export const DESKTOP_APPS=new Set(["files","browser","terminal","notes","media","monitor","settings","wayne","alfred"]);
 const aliases={"file explorer":"files",files:"files",browser:"browser",terminal:"terminal",notes:"notes",notepad:"notes","media player":"media",media:"media","system monitor":"monitor",monitor:"monitor",settings:"settings",wayne:"wayne",alfred:"alfred"};
 const companionNames={"batcalendar":"batcalendar","bat calendar":"batcalendar","batvision":"batvision","bat vision":"batvision","batcomms":"batcomms","bat comms":"batcomms","batnav":"batnav","bat nav":"batnav","batgarage":"batgarage","bat garage":"batgarage","honolulu project":"honolulu","drifter log":"honolulu","bat tracker":"battracker","battracker":"battracker","batphone":"batphone","bat phone":"batphone"};
-const normalize=input=>String(input||"").trim().replace(/^(?:hey[, ]+)?alfred[, ]+/i,"").replace(/^(?:please |can you |could you |would you )+/i,"").replace(/[?!\.]+$/,"").trim();
+const normalize=input=>String(input||"").trim().replace(/^(?:hey[, ]+)?alfred[, .]+/i,"").replace(/^(?:please |can you |could you |would you )+/i,"").replace(/[?!\.]+$/,"").trim();
 export function desktopSnapshot(state,now=Date.now()){
  const synced=Number.isFinite(state?.updated)&&state.updated>0&&state.updated<=now;
  const online=synced&&now-state.updated<120000;
@@ -49,6 +49,9 @@ export async function ecosystemStatus(env,clock){
 export function ecosystemIntent(input){
  const q=normalize(input),lower=q.toLowerCase();
  if(!q||/^["'`]/.test(q)||/\b(?:how (?:do|can|would|should) (?:i|we)|how to|what if|hypothetically|do not|don't|never)\b/i.test(q))return null;
+ // Natural, read-only requests use the actual connector, never a model.
+ if(/^(?:review|check|inspect|show(?: me)?|list) (?:my |the |your )?(?:connected )?(?:apps|applications|app connections|companion apps)$/.test(lower))return {kind:"app-review"};
+ if(/^(?:check|inspect|review|show(?: me)?) (?:my |the |live )?bat ?computer$/.test(lower)||/^how(?:'s| is) (?:my |the )?bat ?computer(?: doing)?$/.test(lower))return {kind:"capabilities"};
  if(/^(?:who are you|what are you|are you (?:just )?(?:a )?(?:conversational (?:ai|assistant)|chatbot)|what (?:can you do|tools do you (?:have|support))|(?:what|which) (?:apps|applications|systems|tools)(?: can you access| are (?:you )?connected to| do you have access to)?|(?:do you have|have you got|have you|are you connected|access|connectivity|connection)(?: access)? (?:to|with) (?:my |the )?(?:batcomputer|apps|applications|systems)(?: and (?:my |the )?(?:apps|applications))?|(?:check |show |list )?(?:my |the )?(?:batcomputer|app network|ecosystem) (?:status|connections|capabilities))$/i.test(q))return {kind:"capabilities"};
  if(/^(?:check|show(?: me)?|tell me|report|what(?:'s| is)|is|are)\b/i.test(q)&&/\b(?:batcomputer|desktop)\b/i.test(q)&&/\b(?:status|online|offline|connected|connection|connectivity|access|open apps|applications|heartbeat)\b/i.test(q)&&! /\b(?:files|notes|calendar|journal|tasks)\b/i.test(q))return {kind:"capabilities"};
  // Explicit source selection only; unqualified workspace commands stay in the
@@ -102,4 +105,13 @@ export async function verifyCompanion(env,app){
  const source={batcalendar:"calendar",batvision:"library",honolulu:"archive"}[app];
  if(!source)return null;
  return describeLiveRead(env,source);
+}
+
+// Verify each companion's actual read contract independently. A failed service
+// never prevents an honest report on the remaining integrations.
+export async function reviewEcosystem(env){
+ const [s,calendar,library,archive]=await Promise.all([ecosystemStatus(env),liveRead(env,"calendar"),liveRead(env,"library"),liveRead(env,"archive")]);
+ const desktop=s.liveBridge.reachable?(s.liveBridge.desktop.online?"live heartbeat confirmed":s.liveBridge.desktop.lastSync?"live service reachable; desktop heartbeat is stale":"live service reachable; no desktop heartbeat"):"live service not verified";
+ const status=(r,key,description)=>r.ok?"verified "+description+" ("+r.data[key].length+" returned)":"read access could not be verified";
+ return "Sir, I checked the available workspace connections. Batcomputer: "+desktop+". BatCalendar: "+status(calendar,"entries","read-only organizer")+". BatVision: "+status(library,"files","explicitly shared files")+". Drifter Log: "+status(archive,"entries","published archive")+". BatComms, BatNav and BatGarage have no direct private-data connector. No data was changed.";
 }

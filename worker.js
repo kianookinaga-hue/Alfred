@@ -7,7 +7,7 @@ import {messagesPublic,messagesPage} from "./messages-ui.mjs";
 import {validText} from "./messages-store.mjs";
 import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
 import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
-import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, verifyCompanion, DESKTOP_APPS } from "./ecosystem-tools.js";
+import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, verifyCompanion, reviewEcosystem, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -763,6 +763,7 @@ async function directEcosystemResult(message,env,request){
  const reply=reply=>({handled:true,reply});
  try{
   if(intent.kind==="capabilities")return reply(describeEcosystem(await ecosystemStatus(env)));
+  if(intent.kind==="app-review")return reply(await reviewEcosystem(env));
   if(intent.kind==="live-read"){if(!env.BATCOMPUTER_CORE&&!/\b(?:live|production)\b/i.test(message))return null;return reply(await describeLiveRead(env,intent.source));}
   if(intent.kind==="companion"){
    if(intent.verify&&env.BATCOMPUTER_CORE){const verified=await verifyCompanion(env,intent.app);if(verified!==null)return reply(verified);}
@@ -1195,7 +1196,7 @@ async function resolveIntent(request,env){
  };
  if(directRead){const result=await readFallback();if(result)return json(result);}
 
- const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"Workspace intelligence is unavailable. No action was confirmed."}):json({handled:true,reply:"I have shared workspace tools, but that request needs an available tool interpreter. Please specify the exact operation and target; no change was confirmed."}); }
+ const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"I can use the verified workspace tools directly, sir, but I could not safely identify that request. Tell me which app or exact task you want me to access, for example check the Batcomputer, review my apps, list BatCalendar, or list task plans. Nothing was changed."}):json({handled:true,reply:"I have shared workspace tools, but that request needs an available tool interpreter. Please specify the exact operation and target; no change was confirmed."}); }
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
  let model=toolModelCache;
