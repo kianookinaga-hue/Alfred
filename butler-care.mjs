@@ -123,6 +123,8 @@ export function messagePreview(tag,body){
  if(tag.startsWith("butler-reminder-calendar-"))return "Sir, you have something coming up on your schedule.";
  if(tag.startsWith("butler-reminder-follow-"))return "Sir, did you see my earlier message?";
  if(tag.startsWith("butler-reminder-care-"))return "Sir, it's time for your scheduled check-in.";
+ if(tag.startsWith("explicit-notification-test-"))return "Sir, our messages are coming through.";
+ if(tag.startsWith("explicit-notification-message-"))return "Sir, may I have a moment of your time?";
  if(tag.startsWith("voice-reminder-"))return "Sir, it's time for your reminder.";
  if(tag==="test")return "Sir, our messages are coming through.";
  return "Sir, may I have a moment of your time?";

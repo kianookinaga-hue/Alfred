@@ -30,7 +30,7 @@ export function timing(input,now){
  return at>now?{at,interval}:null;
 }
 export function parseReminder(raw,now=Date.now()){
- const s=raw.trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?/i,"").replace(/[.!?]+$/,"").replace(/\s+/g," ");
+ const s=raw.trim().replace(/^(?:(?:hey )?alfred[, ]+)?(?:please )?(?:(?:can|could|would|will) you )?(?:please )?/i,"").replace(/[.!?]+$/,"").replace(/\s+/g," ");
  if(/^(?:list|show)(?: my)? (?:voice |pending )?reminders$/i.test(s))return {op:"list"};
  const edit=s.match(/^(cancel|move|reschedule) reminder (?:number )?(\d+|[a-z]+)(?: (.+))?$/i);
  const invalid={error:"Please specify a time, for example tomorrow at nine AM, or in ten minutes. No changes made."};
@@ -78,7 +78,7 @@ export async function change(store,cmd,epoch){
   if(cmd.op==="add"){
    if(q.rows.length>=32)return "The reminder queue is full.";
    if(q.rows.some(r=>r.title===cmd.title&&Math.abs(r.at-cmd.at)<2000))return "That reminder is already queued.";
-   row={id:++q.serial,title:cmd.title,epoch};
+   row={id:++q.serial,title:cmd.title,epoch,...(cmd.messagesOnly?{messagesOnly:true}:{})};
    q.rows.push(row);
   }else if(!row)return "I couldn't find that reminder.";
   else if(row.lease)return "Delivery is in progress. Please check again shortly.";

@@ -266,6 +266,9 @@ try{
 
  r=await post("/api/alfred",{message:"What did you just say?"});check("V42 voice recalls actual text turn",(await r.json()).reply===answer);
  check("V42 text did not invoke voice synthesis",requests.filter(x=>x.host==="api.elevenlabs.io").length===voiceBefore);
+ // V44.1: A spoken or typed immediate notification is a real action, not model-generated prose.
+ r=await post("/api/alfred",{message:"Can you send me a notification?"});
+ check("V44.1 no Messages subscription reports missing, never simulates",(await r.json()).reply.includes("no Alfred Messages notification device"));
  const messageSub=await makeSub("messages-success");
  const notify=(action,subscription)=>mf.dispatchFetch(origin+"/api/messages-notifications",{method:"POST",headers:{Origin:origin,Cookie:cookie,"Content-Type":"application/json"},body:JSON.stringify({action,subscription})});
  r=await notify("enable",messageSub);check("V42 private messages subscription registered",r.ok);
@@ -306,6 +309,24 @@ try{
  }else check("V44 quiet hours suppress routine push",pushCount()===beforeCare);
  r=await msg({action:"send",id:crypto.randomUUID(),text:"care reminders off"});careResult=await r.json();check("V44 owner can disable care and follow-ups",r.ok&&/turned off/.test(careResult.rows.at(-1).text));
  r=await msg({action:"send",id:crypto.randomUUID(),text:"calendar reminders 15 minutes before"});careResult=await r.json();check("V44 calendar lead time configurable",r.ok&&/15 minutes/.test(careResult.rows.at(-1).text));
+ // V44.1 test through the exact authenticated text and voice paths.
+ const prev=pushCount(),commandId=crypto.randomUUID();
+ r=await msg({action:"send",id:commandId,text:"Can you send me a notification right now?"});let result=await r.json();
+ check("V44.1 typed immediate push is accepted by real transport",r.ok&&pushCount()===prev+1&&/push provider accepted/i.test(result.rows.at(-1).text));
+ check("V44.1 actual notification text stored in private thread",result.rows.some(x=>x.text==="Sir, our messages are coming through."&&x.kind==="proactive"));
+ r=await msg({action:"send",id:commandId,text:"Can you send me a notification right now?"});check("V44.1 duplicate message never sends twice",r.ok&&pushCount()===prev+1);
+ r=await post("/api/alfred",{message:"Send me a notification"});check("V44.1 spoken repeat is rate limited",r.ok&&/haven't sent a duplicate/.test((await r.json()).reply)&&pushCount()===prev+1);
+ r=await post("/api/alfred",{message:"Send me a notification in ten minutes to check the test schedule"});
+ let reply=(await r.json()).reply;check("V44.1 spoken scheduled notification queued",r.ok&&/Queued.*check the test schedule/.test(reply));
+ const scheduledId=reply.match(/Reminder (\d+)/)[1];r=await post("/api/alfred",{message:"Cancel reminder "+scheduledId});check("V44.1 scheduled notification can be cancelled",/Cancelled/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"What notification did you just send?"});check("V44.1 conversation recalls verified provider result",/provider accepted/.test((await r.json()).reply));
+ r=await notify("notification-command",messageSub);check("V44.1 direct internal action rejected",r.status===400);
+ // Separate isolated PushCenter instance lets us verify the failure branch without waiting out the owner rate limit.
+ const failureDO=pushNs.get(pushNs.idFromName("qa-v441-failure")),failedSub=await makeSub("messages-failure");
+ const failureCall=body=>failureDO.fetch("https://push.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ r=await failureCall({action:"enable",app:"messages",epoch:0,subscription:failedSub});check("V44.1 isolated rejected provider registered",r.ok);
+ r=await failureCall({action:"notification-command",app:"alfred",epoch:0,message:"send me a notification saying Private QA"});
+ check("V44.1 provider rejection not reported as success",r.ok&&/did not confirm delivery/.test((await r.json()).reply)&&requests.some(x=>x.path==="/messages-failure"));
  r=await notify("disable",messageSub);check("V42 owner can revoke Messages push",r.ok);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
