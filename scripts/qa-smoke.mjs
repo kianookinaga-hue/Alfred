@@ -211,6 +211,16 @@ try{
  r=await post("/api/alfred",{message:"Check last desktop launch status"});
  check("V36 queued desktop status remains unconfirmed",r.ok&&/not yet confirmed/.test((await r.json()).reply));
  check("V36 exact actions caused no model or production RPC calls",requests.filter(x=>x.host==="generativelanguage.googleapis.com").length===inferenceBefore&&liveBridgeRequests.length===remoteCount);
+ // V47: real isolated task plans, authorization and actual tool receipts.
+ const requestPlan=await post("/api/alfred",{message:"plan task: list test tasks; add test journal entry: V47 synthetic task receipt"});
+ const planned=(await requestPlan.json()).reply,planId=planned.match(/Plan ([a-f0-9]{12})/)?.[1];
+ check("V47 saved plan does not execute prematurely",requestPlan.ok&&!!planId&&/planned/.test(planned));
+ r=await post("/api/alfred",{message:"execute plan "+planId});check("V47 verified test organizer and journal receipts",r.ok&&/completed.*test journal saved/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"execute plan "+planId});check("V47 completed plan cannot replay",r.ok&&/completed/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"List my journal"});check("V47 journal persisted exactly once",r.ok&&((await r.json()).reply.match(/V47 synthetic task receipt/g)||[]).length===1);
+ r=await post("/api/alfred",{message:"do task: review my day"});check("V47 independent goal decomposes and verifies actual live read",r.ok&&/completed.*live BatCalendar.*records verified/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"list task plans"});check("V47 task plans survive subsequent requests",r.ok&&((await r.json()).reply.includes(planId)));
+ r=await post("/api/notifications",{action:"task-plan-command"});check("V47 internal command not exposed through push endpoint",r.status===400);
  // V41: schedule dispatch runs the deployed scheduled handler and real DO.
  const prePulse=await post("/api/runtime-status",{}),pre=(await prePulse.json()).view.unified;
  const outBefore=requests.length, bridgeBefore=liveBridgeRequests.length;

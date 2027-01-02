@@ -1,0 +1,4 @@
+# V47 Intelligent Task Execution (test only)
+Try `do task: review my day`, `do task: review my apps`, or `plan task: check the Batcomputer`.
+The planner supports four predefined review goals and up to four explicit allowlisted steps separated by semicolons. Use `list task plans`, `show plan ID`, `execute plan ID`, `resume plan ID`, or `cancel plan ID`.
+Each plan is persisted in the epoch-bound test Durable Object. Execution claims one plan and each step before calling the actual tool. Read failures may be retried once; uncertain writes never automatically retry. Journal add requires explicit execution of a saved plan (e.g. `plan task: list test tasks; add test journal entry: My test notes`). The journal receipt is checked against the requested content. Production endpoints remain read-only, no model-generated execution, external messages, arbitrary code or production mutations.

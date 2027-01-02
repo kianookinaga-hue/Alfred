@@ -1,3 +1,4 @@
+import {taskPlanIntent} from "./task-execution.mjs";
 import {initiativeIntent} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease} from "./release-policy.mjs";
 import {notificationCommand} from "./notification-command.mjs";
@@ -664,6 +665,13 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
+  if(env.BATCOMPUTER_CORE&&taskPlanIntent(message)){
+    try{const sec=await incidentCall(env,"status");
+     if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again to manage task plans, sir.";
+     const r=await centerCall(env,{action:"task-plan-command",app:"alfred",message,epoch:sec.revokedBefore||0});if(r.ok)return (await r.json()).reply;
+    }catch{}
+    return "Task execution was not confirmed, sir. Check saved task plans before retrying.";
+  }
   if(env.BATCOMPUTER_CORE&&initiativeIntent(message)){
     try{
       const sec=await incidentCall(env,"status");
@@ -778,7 +786,7 @@ async function directEcosystemResult(message,env,request){
  return null;
 }
 async function personalToolResult(message,env,request,localReply=null){
-      if(localReply!==null&&((env.BATCOMPUTER_CORE&&initiativeIntent(message))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
+      if(localReply!==null&&((env.BATCOMPUTER_CORE&&(initiativeIntent(message)||taskPlanIntent(message)))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
       const direct=await directEcosystemResult(message,env,request);
       if(direct)return direct;
       if(localReply===null){const calendar=await calendarVoice(message,env);if(calendar)return calendar;}
@@ -1116,7 +1124,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["scheduled","executive-status","runtime-event","runtime-status","notification-history","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["task-plan-command","scheduled","executive-status","runtime-event","runtime-status","notification-history","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
@@ -1153,7 +1161,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
- if(env.BATCOMPUTER_CORE&&initiativeIntent(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
+ if(env.BATCOMPUTER_CORE&&(initiativeIntent(b.text)||taskPlanIntent(b.text)))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  if(messagesEnabled(env)&&notificationCommand(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  const direct=await directEcosystemResult(b.text,env,request);if(direct)return json(direct);
  const notification=notificationIntent(b.text);
