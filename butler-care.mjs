@@ -1,3 +1,4 @@
+import {initiativePreview} from "./independent-initiative.mjs";
 import {timing} from "./reminders.js";
 // Personal care is an opt-in scheduling service, never a clinical monitor.
 const MIN=60000,DAY=86400000,OFFSET=36000000,KEY="v44-butler",MAX_CARE=12;
@@ -118,6 +119,7 @@ export async function butlerMayDeliver(store,epoch,key,now=Date.now()){
 
 // Lock-screen previews are human messages, never free-form private content.
 export function messagePreview(tag,body){
+ const initiative=initiativePreview(tag);if(initiative)return initiative;
  const safeProactive=["Sir, a recorded system check needs attention. Shall we review it?","Sir, I noticed overlapping entries in your saved calendar. Would you like to review them?","Sir, a new research report is ready for review.","Sir, there are saved task priorities to review. Shall we look at your plan?"];
  if(tag==="messages-proactive"&&safeProactive.includes(body))return body;
  if(tag.startsWith("butler-reminder-calendar-"))return "Sir, you have something coming up on your schedule.";

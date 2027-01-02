@@ -6,6 +6,7 @@ const apps=["alfred","batcomputer","messages"];
 const source=app=>app==="batcomputer"?"Batcomputer":"Alfred";
 const clean=(s,n)=>typeof s==="string"?s.slice(0,n):"";
 export function notificationReason(tag){
+ if(/^initiative-(?:wellness|followup|conversation)-/.test(tag))return "a bounded independent conversation check-in";
  if(/^explicit-notification-/.test(tag))return "an owner-requested message notification";
  if(/^voice-reminder-\d+$/.test(tag))return "an owner-requested voice reminder";
  const reasons={"messages-proactive":"a fresh recorded observation warranted review","test":"an owner-requested notification test","background-test":"an owner-requested background delivery test","calendar":"an upcoming calendar entry","report":"a scheduled report became ready","daily-diagnostics":"a recent Batcomputer diagnostic review","awareness-review":"repeated system diagnostics needed attention","runtime-research":"verified public research references were collected"};
@@ -83,7 +84,7 @@ export function notificationIntent(text){
 }
 const when=at=>new Date(at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
 const spokenReasons={"messages-proactive":"a fresh recorded observation warranted review","test":"you requested a notification test","background-test":"you requested a background delivery test","calendar":"a calendar entry was coming up","report":"a scheduled report was ready","daily-diagnostics":"Batcomputer had completed a diagnostic review","awareness-review":"repeated diagnostics needed attention","runtime-research":"new public research references were ready to review"};
-const spokenReason=tag=>/^explicit-notification-/.test(tag)?"you asked me to send you a message":Object.hasOwn(spokenReasons,tag)?spokenReasons[tag]:(/^check-in-\d{4}-\d{2}-\d{2}$/.test(tag)?"a previous check-in was selected":null);
+const spokenReason=tag=>/^initiative-(?:wellness|followup|conversation)-/.test(tag)?"I chose a context-aware check-in":/^explicit-notification-/.test(tag)?"you asked me to send you a message":Object.hasOwn(spokenReasons,tag)?spokenReasons[tag]:(/^check-in-\d{4}-\d{2}-\d{2}$/.test(tag)?"a previous check-in was selected":null);
 const statusText=r=>r.status==="accepted"?"The push provider accepted it":r.status==="failed"?"The delivery attempt failed":r.status==="sending"?"The attempt was recorded, but its result is not confirmed":"The result is not confirmed";
 function describeRecord(r){
  const owner=r.app==="batcomputer"?"Batcomputer":"I";

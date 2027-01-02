@@ -1,3 +1,4 @@
+import {initiativeIntent} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease} from "./release-policy.mjs";
 import {notificationCommand} from "./notification-command.mjs";
 import {butlerIntent} from "./butler-care.mjs";
@@ -663,6 +664,15 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
+  if(env.BATCOMPUTER_CORE&&initiativeIntent(message)){
+    try{
+      const sec=await incidentCall(env,"status");
+      if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again to manage independent initiative, sir.";
+      const r=await centerCall(env,{action:"initiative-command",app:"alfred",message,epoch:sec.revokedBefore||0});
+      if(r.ok)return (await r.json()).reply;
+    }catch{}
+    return "Sir, I could not confirm that initiative setting.";
+  }
   if(messagesEnabled(env)&&notificationCommand(message)){
     try{
       const sec=await incidentCall(env,"status");
@@ -767,7 +777,7 @@ async function directEcosystemResult(message,env,request){
  return null;
 }
 async function personalToolResult(message,env,request,localReply=null){
-      if(localReply!==null&&messagesEnabled(env)&&notificationCommand(message))return {handled:true,reply:localReply};
+      if(localReply!==null&&((env.BATCOMPUTER_CORE&&initiativeIntent(message))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
       const direct=await directEcosystemResult(message,env,request);
       if(direct)return direct;
       if(localReply===null){const calendar=await calendarVoice(message,env);if(calendar)return calendar;}
@@ -1142,6 +1152,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
+ if(env.BATCOMPUTER_CORE&&initiativeIntent(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  if(messagesEnabled(env)&&notificationCommand(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  const direct=await directEcosystemResult(b.text,env,request);if(direct)return json(direct);
  const notification=notificationIntent(b.text);

@@ -327,6 +327,15 @@ try{
  r=await failureCall({action:"enable",app:"messages",epoch:0,subscription:failedSub});check("V44.1 isolated rejected provider registered",r.ok);
  r=await failureCall({action:"notification-command",app:"alfred",epoch:0,message:"send me a notification saying Private QA"});
  check("V44.1 provider rejection not reported as success",r.ok&&/did not confirm delivery/.test((await r.json()).reply)&&requests.some(x=>x.path==="/messages-failure"));
+ // V45: exact owner commands, real isolated background delivery already verified above.
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"initiative settings"});let initiativeResult=await r.json();
+ check("V45 actual conversation reports independent initiative settings",r.ok&&/initiative is on.*up to 4 unsolicited/.test(initiativeResult.rows.at(-1).text));
+ r=await post("/api/alfred",{message:"initiative high"});check("V45 voice configures bounded frequency",r.ok&&/up to 6 unsolicited/.test((await r.json()).reply));
+ r=await post("/api/alfred",{message:"initiative off"});check("V45 owner can stop unsolicited messages without disabling care",r.ok&&/initiative is off.*scheduled reminders still work/.test((await r.json()).reply));
+ const initiativeBefore=pushCount();r=await pulseCall("v41:pulse:"+String(Math.floor(Date.now()/300000)+102));
+ check("V45 paused initiative emits no unsolicited push",r.ok&&pushCount()===initiativeBefore);
+ r=await notify("initiative-command",messageSub);check("V45 browser push endpoint cannot forge internal command",r.status===400);
+ r=await post("/api/alfred",{message:"initiative on"});check("V45 owner can resume independent initiative",r.ok&&/initiative is on/.test((await r.json()).reply));
  r=await notify("disable",messageSub);check("V42 owner can revoke Messages push",r.ok);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);

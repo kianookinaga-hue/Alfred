@@ -1,3 +1,4 @@
+import {initiativeIntent,initiativeSettings,initiativeState,chooseInitiative,reserveInitiative,initiativeMayDeliver,finishInitiative} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease,messagesOrigin} from "./release-policy.mjs";
 import {notificationCommand,claimNotification,TEST_TEXT} from "./notification-command.mjs";
 import {butlerIntent,butlerCommand,claimButler,finishButler,butlerMayDeliver,messagePreview,butlerQuiet} from "./butler-care.mjs";
@@ -153,6 +154,12 @@ export class PushCenter {
     const result=await messageOperation(this.state.storage,b);return json(result,result.status||200);
    }
    if(app==="messages"&&!messagesEnabled(this.env))return json({error:"Unavailable"},403);
+   if(b.action==="initiative-command"&&app==="alfred"){
+    if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
+    const sec=await this.checkinSecurity();if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
+    const cmd=initiativeIntent(b.message);if(!cmd)return json({error:"Invalid initiative command"},400);
+    return json({reply:await initiativeSettings(this.state.storage,b.epoch,cmd)});
+   }
    if(b.action==="notification-command"&&app==="alfred"){
     if(!messagesEnabled(this.env))return json({error:"Unavailable"},403);
     const sec=await this.checkinSecurity();
@@ -294,6 +301,7 @@ export class PushCenter {
   }catch{return json({error:"Notification service unavailable"},503)}
  }
  async runProactive(view,epoch){
+  if(this.env.BATCOMPUTER_CORE)return this.runIndependent(view,epoch);
   const store=this.state.storage;
       const now=Date.now(),prior=await store.get("v42-proactive"),candidate=proactiveCandidate(view,now,prior?.epoch===epoch?prior.keys:[]);
       const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
@@ -304,6 +312,22 @@ export class PushCenter {
         await this.deliver(devices[0][0],devices[0][1],"messages-proactive",candidate.text);
        }
       }
+ }
+ async runIndependent(view,epoch){
+  if(!this.env.BATCOMPUTER_CORE)return;
+  const store=this.state.storage,now=this.checkinClock();
+  if(await store.get("v41-background-paused")===true||await butlerQuiet(store,epoch,now))return;
+  const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
+  if(!devices.length)return;
+  const [state,ledger,legacy]=await Promise.all([initiativeState(store,epoch),store.get("v42-messages"),store.get("v42-proactive")]);
+  const candidate=chooseInitiative({view,ledger,state,legacy,epoch,now});if(!candidate)return;
+  const id=await reserveInitiative(store,epoch,candidate,now);if(!id)return;
+  const current=await this.checkinSecurity(),target=await store.get(devices[0][0]),time=this.checkinClock();
+  if(!current||incidentDenied(current)||(current.revokedBefore||0)!==epoch||!target||target.epoch!==epoch||await store.get("v41-background-paused")===true||await butlerQuiet(store,epoch,time)||!await initiativeMayDeliver(store,epoch,id,candidate,time))return;
+  await appendProactive(store,epoch,candidate.text,time,"initiative-"+id);
+  const tag=candidate.kind==="evidence"?"messages-proactive":"initiative-"+candidate.kind+"-"+id;
+  const accepted=await this.deliver(devices[0][0],target,tag,candidate.text);
+  await finishInitiative(store,epoch,id,accepted);
  }
  async runButler(epoch){
   const store=this.state.storage;
@@ -464,7 +488,7 @@ export async function pushApi(request,env,app,epoch){
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
  if(app==="messages"&&!["key","enable","disable","status","test"].includes(b?.action))return json({error:"Unknown action"},400);
- return centerCall(env,{action:["notification-command","butler-command","messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["initiative-command","notification-command","butler-command","messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});
