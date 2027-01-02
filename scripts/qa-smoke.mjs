@@ -255,6 +255,12 @@ try{
  const bootstrap=JSON.parse(html.match(/id="messages-bootstrap"[^>]*>([\s\S]*?)<\/script>/)[1]);
  check("V42.1 navigation embeds the real authenticated conversation, no second client request required",r.ok&&bootstrap.rows.length===2&&bootstrap.rows[1].text===answer&&r.headers.get("Cache-Control").includes("no-store"));
  await exerciseMessagesClient(html);check("V42.2 actual bundled browser script reaches Online and enables the composer",true);
+ await exerciseMessagesClient(html,{notification:true});check("V43 normal startup begins fresh, history remains available, notification opens saved conversation",true);
+ r=await mf.dispatchFetch(origin+"/messages/?history=1",{redirect:"manual"});
+ check("V43 notification launch preserves history mode through owner login",r.status===303&&r.headers.get("Location")==="/unlock?messages=2");
+ r=await mf.dispatchFetch(origin+"/unlock",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key:qa,messages:"2"}),redirect:"manual"});
+ check("V43 notification sign-in routes back to previous conversations",r.status===303&&r.headers.get("Location")==="/messages/?history=1");
+
  await exerciseMessagesClient(html,{fail:true});check("V42.2 failed bootstrap leaves Connecting and offers retry",true);
 
 
@@ -265,7 +271,7 @@ try{
  r=await notify("enable",messageSub);check("V42 private messages subscription registered",r.ok);
  r=await notify("test",messageSub);check("V42 real encrypted test accepted by isolated provider",r.ok);
  r=await notify("messages-begin",messageSub);check("V42 internal notification action rejected",r.status===400);
- r=await mf.dispatchFetch(origin+"/messages/sw.js");check("V42 push click deep link scoped to Messages",(await r.text()).includes("openWindow('/messages/')"));
+ r=await mf.dispatchFetch(origin+"/messages/sw.js");check("V42 push click deep link scoped to Messages",(await r.text()).includes("openWindow('/messages/?history=1')"));
  r=await msg({action:"send",id:crypto.randomUUID(),text:"Alfred, remind me in one second to check the test message"});check("V42 explicit text reminder queued",r.ok);
  for(let i=0;i<50;i++){await new Promise(resolve=>setTimeout(resolve,100));r=await msg({action:"list"});if((await r.clone().json()).rows.some(x=>x.text==="Reminder: check the test message"))break;}
  check("V42 explicit background reminder arrives in persistent text thread",(await r.json()).rows.some(x=>x.text==="Reminder: check the test message"));

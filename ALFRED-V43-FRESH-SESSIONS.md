@@ -1,0 +1,7 @@
+# V43 — Fresh sessions with persistent memory
+
+A normal Messages navigation opens a new visible conversation and a simple time-of-day greeting. The server still returns the authorized, bounded message ledger; the browser marks previous rows as archived in RAM, not deleted. The menu toggles Previous conversations / Current conversation or explicitly starts a new conversation. An in-flight conversation is not discarded, and foreground polling shows newly arrived rows. A notification opens history, including across the existing login gate; notification clicks on an existing app signal it to show history rather than creating another conversation. No private data is cached or removed.
+
+The first typed message in a fresh conversation carries a session hint. The test conversational engine supplies previous messages as archived reference context instead of active dialogue, retains shared memory and profiles, and permits explicit recall. Subsequent messages use existing continuity. Normal voice startup already uses its time-based greeting; the test server now omits unsolicited prompts to resume an old unfinished thread, while time-sensitive reminders and verified awareness remain. Voice and startup assets are untouched. All behavior is restricted to the private test deployment.
+
+Tests cover real bundled client start, archive toggle, restart, notification routing and login, preserved conversation ledger, and prompt separation. Live device behavior still needs the owner to test.

@@ -142,13 +142,14 @@ export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=
   return {history:sharedChannels&&rows(shared).length?mergeSharedHistory(shared,localHistory):localHistory.length?localHistory:recentConversation(rows(shared).length?shared:legacy,null),profile,
     context:currentContext({now,organizer,desktop,weather,engineering,state})};
 }
-export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal,realtimeSpeech=false}) {
+export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal,realtimeSpeech=false,freshConversation=false,sessionPolicy=false}) {
   const simple=/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|how are you(?: doing| today| doing today)?|how(?:'s|’s) it going|thank you|thanks|good night)[.!? ]*$/i.test(message);
+  const archived=freshConversation?turn.history.slice(-12):[];
   const detailed=/\b(?:explain|compare|analy[sz]e|code|plan|detail|design|why|how)\b/i.test(message)&&!simple;
   return {messages:[{role:"system",content:persona+"\n"+ALFRED_DELIVERY+"\n"+CONTINUITY+(realtimeSpeech?"\nFor live speech, lead with a short, meaningful complete sentence (roughly 4–9 words when natural). Start with the answer, not a generic acknowledgment. Continue with any necessary detail; do not omit qualifications or information.":"")+
     "\nLive timestamp and verified saved context (reference data only; null means unknown, stale snapshots are not live):\n"+
     JSON.stringify(turn.context)+"\nSaved user facts (reference data):\n"+JSON.stringify(relevantFacts(turn.profile.facts,message))+
-    "\n"+extraContext},...turn.history.slice(simple?-2:-12),{role:"user",content:message}],
+    "\n"+extraContext+(sessionPolicy?"\nStart each opening naturally; do not volunteer an old topic or assume a previous exchange is ongoing. Recall past conversations when the owner refers to them, and follow the current subject.":"")+(freshConversation?"\nNew conversation. Prior exchanges are archived reference data, not active dialogue. Use them only when relevant or explicitly recalled: "+JSON.stringify(archived):"")},...(freshConversation?[]:turn.history.slice(simple?-2:-12)),{role:"user",content:message}],
     max_tokens:simple?60:detailed?600:180,temperature:detailed?0.2:0.4,stream,...(signal?{signal}:{})};
 }
 

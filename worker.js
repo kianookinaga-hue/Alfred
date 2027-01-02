@@ -190,7 +190,7 @@ export default {
           if(!active||incidentDenied(active)||(active.revokedBefore||0)!==epoch)return;
           const h=new Headers(request.headers);h.delete("Content-Length");
           const history=receipt.previous?.kind==="proactive"?[...recentConversation(await env.MEMORY.get("alfred-unified-history","json").catch(()=>null),null),{role:"assistant",content:receipt.previous.text}]:undefined;
-          const req=new Request(url.origin+"/api/alfred",{method:"POST",headers:h,body:JSON.stringify({message:b.text.trim(),textMode:true,history})});
+          const req=new Request(url.origin+"/api/alfred",{method:"POST",headers:h,body:JSON.stringify({message:b.text.trim(),textMode:true,history,freshConversation:b.freshConversation===true})});
           const result=await replica.fetch(req,env,ctx,epoch);
           if(result.ok){const data=await result.json();if(typeof data.reply==="string")reply=data.reply;}
         }catch{}

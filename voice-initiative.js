@@ -51,7 +51,9 @@ export async function readVoiceAwareness(env,now=Date.now(),authorizedEpoch){
  const keys={rows:"alfred-organizer-v1",engineering:"engineering:last-report",desktop:"batcomputer-bridge-status-v1",awareness:"alfred-self-awareness-v1",runtime:RUNTIME_MIRROR};
  const batch=await readJsonBatch(env.MEMORY,Object.values(keys));
  const pairs=Object.entries(keys).map(([name,key])=>[name,batch.get(key)?.value??null]);
- return buildVoiceAwareness(Object.fromEntries(pairs),now,authorizedEpoch);
+ const result=buildVoiceAwareness(Object.fromEntries(pairs),now,authorizedEpoch);
+ if(env.BATCOMPUTER_CORE)result.events=result.events.filter(e=>!e.id.startsWith("thread:"));
+ return result;
 }
 
 export function parseVoiceFollowup(raw){

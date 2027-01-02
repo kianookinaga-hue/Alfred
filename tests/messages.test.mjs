@@ -33,7 +33,7 @@ test("fresh proactive evidence respects quiet hours, duplicates and cooldown",as
 });
 test("PWA is separately scoped and service worker deep links only to messages",async()=>{
  const m=await messagesPublic("/messages/manifest.webmanifest").json();assert.equal(m.id,"/messages/");assert.equal(m.scope,m.id);
- assert.match(await messagesPublic("/messages/sw.js").text(),/openWindow\('\/messages\/'\)/);
+ assert.match(await messagesPublic("/messages/sw.js").text(),/openWindow\('\/messages\/\?history=1'\)/);
  const icon=await messagesPublic("/messages/icon.png").arrayBuffer();assert.equal(new Uint8Array(icon)[0],137);
  const page=await messagesPage().text();assert.match(page,/#42171c/);assert.match(page,/IMG_5336.jpeg/);assert.match(page,/Alfred is typing/);assert.doesNotMatch(page,/innerHTML/);
 });
@@ -73,4 +73,15 @@ test("V42.1 a cancelled navigation does not write a stale streamed history",asyn
  let release;const history=new Promise(resolve=>{release=resolve});
  const reader=messagesPage(()=>history).body.getReader();
  await reader.read();await reader.cancel();release({rows:[],pending:false});await Promise.resolve();
+});
+
+import {makeConversationOptions} from "../alfred-core.mjs";
+test("fresh conversation preserves old memory as archived reference rather than active dialogue",()=>{
+ const history=[{role:"user",content:"Earlier task"},{role:"assistant",content:"Earlier reply"}];
+ const turn={history,profile:{facts:[]},context:{}};
+ const fresh=makeConversationOptions({message:"Hello",turn,persona:"Alfred",freshConversation:true,sessionPolicy:true});
+ assert.equal(fresh.messages.length,2);assert.match(fresh.messages[0].content,/Earlier task/);assert.match(fresh.messages[0].content,/archived reference data/);
+ assert.equal(fresh.messages[1].content,"Hello");
+ const resumed=makeConversationOptions({message:"Continue",turn,persona:"Alfred",sessionPolicy:true});
+ assert.equal(resumed.messages[1].content,"Earlier task");assert.equal(resumed.messages[2].content,"Earlier reply");
 });

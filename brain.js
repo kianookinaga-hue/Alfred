@@ -173,7 +173,7 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
     briefSocial?"":extraContext(message,readEnv)
   ]);
   const context=briefSocial?"\nRespond naturally to this greeting or thanks. No detailed system or notification status was requested; do not invent one.":awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
-  const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true});
+  const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true,sessionPolicy:!!env.BATCOMPUTER_CORE,freshConversation:!!env.BATCOMPUTER_CORE&&body.freshConversation===true});
   const selected=options.max_tokens===60?MODEL:model;
   const providerStarted=performance.now();
   // Dispatch exactly one selected provider request before doing diagnostic serialization.
