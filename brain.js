@@ -1,3 +1,4 @@
+import {messagesEnabled} from "./release-policy.mjs";
 import {jsonReadScope} from "./read-batch.mjs";
 import {readNotificationHistory,notificationContext} from "./notification-memory.js";
 import { readMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -168,12 +169,12 @@ export async function runAlfredConversation(message,env,{stream=false,format="ss
   const briefSocial=stream&&body.speechTiming===true&&/^(?:(?:hey )?alfred[, ]+)?(?:hello|hi|hey|good morning|good evening|thank you|thanks|good night)[.!? ]*$/i.test(message);
   const readEnv={...env,MEMORY:jsonReadScope(env.MEMORY)};
   const [turn,awareness,metacognition,runtime,notifications,publicData]=await Promise.all([
-    prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory,briefSocial,sharedChannels:!!readEnv.BATCOMPUTER_CORE}),
+    prepareTurn(readEnv.MEMORY,message,{clientHistory:body.history,clientFacts:body.memory,briefSocial,sharedChannels:messagesEnabled(readEnv)}),
     briefSocial?null:readAwareness(readEnv),briefSocial?null:readMetacognition(readEnv),briefSocial?null:readRuntimeMirror(readEnv,authorizedEpoch),socialOnly?null:readNotificationHistory(env,authorizedEpoch),
     briefSocial?"":extraContext(message,readEnv)
   ]);
   const context=briefSocial?"\nRespond naturally to this greeting or thanks. No detailed system or notification status was requested; do not invent one.":awarenessContext(awareness)+metacognitionContext(metacognition)+runtimeContext(runtime,Date.now(),turn.history.slice(-2))+(socialOnly?"\nNo detailed notification lookup was requested; do not claim notification delivery.":notificationContext(notifications))+"\n"+publicData;
-  const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true,sessionPolicy:!!env.BATCOMPUTER_CORE,freshConversation:!!env.BATCOMPUTER_CORE&&body.freshConversation===true});
+  const options=makeConversationOptions({message,turn,persona,extraContext:context,stream,signal,realtimeSpeech:stream&&body.speechTiming===true,sessionPolicy:messagesEnabled(env),freshConversation:messagesEnabled(env)&&body.freshConversation===true});
   const selected=options.max_tokens===60?MODEL:model;
   const providerStarted=performance.now();
   // Dispatch exactly one selected provider request before doing diagnostic serialization.

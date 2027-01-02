@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "alfred",
   "main": "./worker.js",
+  "vars": {"ALFRED_PRODUCTION_RELEASE": "v44.1"},
   "compatibility_date": "2026-12-02",
   "assets": {
     "directory": "./.public",

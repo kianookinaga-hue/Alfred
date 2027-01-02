@@ -1,3 +1,4 @@
+import {messagesEnabled,productionRelease,messagesOrigin} from "./release-policy.mjs";
 import {notificationCommand,claimNotification,TEST_TEXT} from "./notification-command.mjs";
 import {butlerIntent,butlerCommand,claimButler,finishButler,butlerMayDeliver,messagePreview,butlerQuiet} from "./butler-care.mjs";
 import {messageOperation,proactiveCandidate,reserveProactive,appendProactive} from "./messages-store.mjs";
@@ -146,14 +147,14 @@ export class PushCenter {
    if(request.method!=="POST")return json({error:"Method not allowed"},405);
    const b=await request.json(),app=b.app;
    if(["messages-list","messages-begin","messages-finish"].includes(b.action)){
-    if(!this.env.BATCOMPUTER_CORE||app!=="messages")return json({error:"Unavailable"},403);
+    if(!messagesEnabled(this.env)||app!=="messages")return json({error:"Unavailable"},403);
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
     const result=await messageOperation(this.state.storage,b);return json(result,result.status||200);
    }
-   if(app==="messages"&&!this.env.BATCOMPUTER_CORE)return json({error:"Unavailable"},403);
+   if(app==="messages"&&!messagesEnabled(this.env))return json({error:"Unavailable"},403);
    if(b.action==="notification-command"&&app==="alfred"){
-    if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
+    if(!messagesEnabled(this.env))return json({error:"Unavailable"},403);
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
     const cmd=notificationCommand(b.message);
@@ -173,7 +174,7 @@ export class PushCenter {
     return json({reply:result.ok?"Sir, I sent the message and the push provider accepted it. I cannot yet confirm your phone displayed it.":"Sir, the message is saved in our conversation, but the push provider did not confirm delivery. Please check your Messages notification settings and try again after 30 seconds."});
    }
    if(b.action==="butler-command"&&app==="alfred"){
-    if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
+    if(!messagesEnabled(this.env))return json({error:"Unavailable"},403);
     const sec=await this.checkinSecurity();
     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
     const command=butlerIntent(b.message);
@@ -205,17 +206,7 @@ export class PushCenter {
     try{await this.runButler(b.epoch);}catch{console.warn("[V44] Care/calendar review unavailable");}
     if(await store.get("v41-background-paused")===true)return json({ok:true,paused:true});
     const r=await advanceRuntime(this.env,store,event,b.epoch);
-    if(r&&!r.duplicate)try{
-      const now=Date.now(),prior=await store.get("v42-proactive"),candidate=proactiveCandidate(r.view,now,prior?.epoch===b.epoch?prior.keys:[]);
-      const devices=(await this.reminderDevices(b.epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
-      if(candidate&&devices.length&&!await butlerQuiet(store,b.epoch,now)&&await reserveProactive(store,b.epoch,candidate,now)){
-       const current=await this.checkinSecurity();
-       if(current&&!incidentDenied(current)&&(current.revokedBefore||0)===b.epoch&&await store.get(devices[0][0])&&await store.get("v41-background-paused")!==true){
-        await appendProactive(store,b.epoch,candidate.text,now);
-        await this.deliver(devices[0][0],devices[0][1],"messages-proactive",candidate.text);
-       }
-      }
-    }catch{console.warn("[V42] Proactive delivery unavailable");}
+    if(r&&!r.duplicate)await this.runProactive(r.view,b.epoch).catch(()=>console.warn("[V42] Proactive delivery unavailable"));
     return r?json({ok:true,duplicate:r.duplicate===true}):json({error:"Pulse unavailable"},503);
    }
    if(b.action==="runtime-event"&&app==="alfred"){
@@ -240,6 +231,11 @@ export class PushCenter {
    }
    if(b.action==="scheduled"){
     let pushFailed=false;
+    if(productionRelease(this.env)){
+     const sec=await this.checkinSecurity();
+     if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
+     try{await this.runButler(b.epoch);}catch{console.warn("[V44] Care/calendar review unavailable");}
+    }
     try{await this.run(b.now,b.reportCount,b.epoch)}catch(e){pushFailed=true;console.error("[ALFRED] Scheduled push review failed",e?.name||"Error")}
     try{await executiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Executive review failed",e?.name||"Error")}
     try{
@@ -249,6 +245,7 @@ export class PushCenter {
     try{await metacognitiveCycle(this.env,this.state.storage,Date.now(),b.epoch)}catch(e){console.error("[ALFRED] Metacognitive review failed",e?.name||"Error")}
     try{
       const r=await advanceRuntime(this.env,this.state.storage,{kind:"observe",id:"scan:"+Math.floor(Date.now()/900000)},b.epoch);
+      if(productionRelease(this.env)&&r&&!r.duplicate)await this.runProactive(r.view,b.epoch).catch(()=>{});
       const latest=r?.researchCompleted||r?.view?.research?.reports?.[0]?.id;
       if(latest)await this.notifyRuntimeResult(r.view,latest,b.epoch);
     }catch(e){console.error("[ALFRED] Unified runtime review failed",e?.name||"Error")}
@@ -296,12 +293,24 @@ export class PushCenter {
    return json({error:"Unknown action"},400)
   }catch{return json({error:"Notification service unavailable"},503)}
  }
+ async runProactive(view,epoch){
+  const store=this.state.storage;
+      const now=Date.now(),prior=await store.get("v42-proactive"),candidate=proactiveCandidate(view,now,prior?.epoch===epoch?prior.keys:[]);
+      const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
+      if(candidate&&devices.length&&!await butlerQuiet(store,epoch,now)&&await reserveProactive(store,epoch,candidate,now)){
+       const current=await this.checkinSecurity();
+       if(current&&!incidentDenied(current)&&(current.revokedBefore||0)===epoch&&await store.get(devices[0][0])&&await store.get("v41-background-paused")!==true){
+        await appendProactive(store,epoch,candidate.text,now);
+        await this.deliver(devices[0][0],devices[0][1],"messages-proactive",candidate.text);
+       }
+      }
+ }
  async runButler(epoch){
   const store=this.state.storage;
   const devices=(await this.reminderDevices(epoch)).filter(([,row])=>row.app==="messages").sort((a,b)=>b[1].enabledAt-a[1].enabledAt);
   if(!devices.length)return;
   const rows=await this.env.MEMORY.get("alfred-organizer-v1","json").catch(()=>null);
-  const claims=await claimButler(store,epoch,rows,Date.now());
+  const claims=await claimButler(store,epoch,rows,Date.now(),productionRelease(this.env)?20:10);
   for(const claim of claims){
    const sec=await this.checkinSecurity();
    if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==epoch)return;
@@ -317,7 +326,7 @@ export class PushCenter {
   const store=this.state.storage;
   let notificationId=null;
   try{notificationId=await beginNotification(store,row.app,tag,row.app==="messages"?messagePreview(tag,body):body)}catch(e){console.error("[PUSH] Receipt start unavailable",e?.name||"Error")}
-  let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const messages=row.app==="messages";const testOrigin="https://alfred-2-test.kianookinaga.workers.dev";const notification={title:named(row.app),body:messages?messagePreview(tag,body):body,tag,icon:messages?testOrigin+"/messages/icon.png":origin+icon(row.app),navigate:messages?testOrigin+"/messages/?history=1":origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body:notification.body,tag},this.keys);
+  let result;try{const origin=row.app==="batcomputer"?"https://batcomputer-os.kianookinaga.workers.dev":"https://alfred.kianookinaga.workers.dev";const messages=row.app==="messages";const testOrigin=messagesOrigin(this.env);const notification={title:named(row.app),body:messages?messagePreview(tag,body):body,tag,icon:messages?testOrigin+"/messages/icon.png":origin+icon(row.app),navigate:messages?testOrigin+"/messages/?history=1":origin+"/",silent:false};const response=await send(row.subscription,{web_push:8030,notification,title:notification.title,body:notification.body,tag},this.keys);
    if(response.status===404||response.status===410){await this.state.storage.delete(id);result={ok:false,error:"Subscription expired. Disable this device, then enable again."};}
    else if(response.ok)result={ok:true};else{let reason="";try{const d=await response.json();if(typeof d.reason==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(d.reason))reason=" ("+d.reason+")"}catch{}result={ok:false,error:"Push provider rejected request: HTTP "+response.status+reason};}
   }catch(e){result={ok:false,error:"Push transport failed: "+(e?.pushStage||"delivery")+" ("+(e?.pushError||e?.name||"Error")+")."};}
@@ -381,7 +390,7 @@ export class PushCenter {
      await this.deliver(id,row,"background-test","Background notification test. This was sent by the server while the app could be closed.");prioritized=true;
     }else if(queued.epoch===(epoch||0)&&queued.queuedAt>now){await store.put("background:"+id,queued);}
    }
-   if(!await store.get(id))continue;
+   if(!await store.get(id)||row.app==="messages")continue;
    const sent=Object.fromEntries(Object.entries(row.sent||{}).filter(([,t])=>t>now-86400000));
    const due=reminders.filter(x=>!sent[x.id+":"+x.at]);
    let changed=false;

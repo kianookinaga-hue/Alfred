@@ -1,3 +1,4 @@
+import {messagesEnabled} from "./release-policy.mjs";
 import { containmentPage } from "./vengeance-screen.js";
 import {wordField,setupPage,readBoundedForm,validWord} from "./codeword.js";
 import {incidentCall} from "./incident-control.js";
@@ -64,7 +65,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
  }
  if(path==="/unlock"){
    if(loginLockedUntil>Date.now())return loginContainment(request,loginLockedUntil);
-   if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1",version,url.searchParams.get("setup")==="1",url.searchParams.get("calendar")==="1",!!env.BATCOMPUTER_CORE&&["1","2"].includes(url.searchParams.get("messages")),url.searchParams.get("messages")==="2");
+   if(request.method==="GET")return loginPage(false,url.searchParams.get("core")==="1",version,url.searchParams.get("setup")==="1",url.searchParams.get("calendar")==="1",messagesEnabled(env)&&["1","2"].includes(url.searchParams.get("messages")),url.searchParams.get("messages")==="2");
    if(request.method!=="POST")return response("Method not allowed",405);
    if(request.headers.get("Origin")!==url.origin)return response("Forbidden",403);
    if(!env.DIAGNOSTIC_KEY)return response("Unavailable",503);
@@ -74,7 +75,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
    let size=0,parts=[];
    try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return response("Invalid request",413)}parts.push(value)}}finally{reader.releaseLock()}
    const form=new URLSearchParams(await new Blob(parts).text());const key=form.get("key")||"";
-   const core=form.get("core")==="1",setup=form.get("setup")==="1",calendar=form.get("calendar")==="1",messages=!!env.BATCOMPUTER_CORE&&["1","2"].includes(form.get("messages")),messageHistory=form.get("messages")==="2";
+   const core=form.get("core")==="1",setup=form.get("setup")==="1",calendar=form.get("calendar")==="1",messages=messagesEnabled(env)&&["1","2"].includes(form.get("messages")),messageHistory=form.get("messages")==="2";
    if(!equal(await signature(env.DIAGNOSTIC_KEY,key),await signature(env.DIAGNOSTIC_KEY,env.DIAGNOSTIC_KEY))){const event=await incidentEvent(env,"alfred-signin-failed");if(event?.loginLockedUntil>Date.now())return loginContainment(request,event.loginLockedUntil);return loginPage(true,core,version,setup,calendar,messages,messageHistory);}
    if(version){
      const result=await incidentCall(env,"codeword-verify",{version,word:form.get("codeword")||""});
@@ -104,7 +105,7 @@ export async function ownerGate(request,env,url,revokedBefore=0,version="",login
  if(await ownerSession(request,env,Date.now(),revokedBefore,version))return null;
  if(websocket)return response("Unauthorized",401);
  if(path==="/calendar/data")return response("Owner sign-in required",401);
- if(env.BATCOMPUTER_CORE&&request.method==="GET"&&path==="/messages/")return response(null,303,{"Location":"/unlock?messages="+(url.searchParams.get("history")==="1"?"2":"1")});
+ if(messagesEnabled(env)&&request.method==="GET"&&path==="/messages/")return response(null,303,{"Location":"/unlock?messages="+(url.searchParams.get("history")==="1"?"2":"1")});
  if(request.method==="GET"&&(path==="/calendar/"||path==="/calendar/index.html"))return response(null,303,{"Location":"/unlock?calendar=1"});
  if(request.method==="GET"&&(path==="/"||path.endsWith(".html")))return response(null,303,{"Location":"/unlock"+(url.searchParams.get("speechcore")==="1"?"?core=1":"")});
  return response("Not found",404);

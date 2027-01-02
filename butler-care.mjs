@@ -80,7 +80,7 @@ function calendarCandidates(rows,s,now){
  .sort((a,b)=>a.at-b.at).map(({r,at})=>({key:"calendar:"+r.id+":"+at,kind:"calendar",text:"Sir, your scheduled event “"+r.title.slice(0,200)+"” is at "+stamp(at)+"."}));
 }
 // Claim before network I/O, no blind retries after uncertain provider outcomes.
-export async function claimButler(store,epoch,rows,now=Date.now()){
+export async function claimButler(store,epoch,rows,now=Date.now(),windowMinutes=10){
  return store.transaction(async tx=>{
   const s=fresh(await tx.get(KEY),epoch);s.occurrences=s.occurrences.filter(o=>now-o.at<7*DAY).slice(-180);
   const candidates=[];
@@ -88,7 +88,7 @@ export async function claimButler(store,epoch,rows,now=Date.now()){
    if(r.at>now)continue;
    const at=r.at+(r.interval?Math.floor((now-r.at)/r.interval)*r.interval:0);
    // Do not replay missed check-ins. A 10-minute window covers the five-minute scheduler.
-   if(now-at<=10*MIN&&!quiet(s,now))candidates.push({key:"care:"+r.id+":"+at,kind:"care",scheduleId:r.id,text:templates[r.category],row:r,scheduledAt:at});
+   if(now-at<=Math.max(10,Math.min(20,windowMinutes))*MIN&&!quiet(s,now))candidates.push({key:"care:"+r.id+":"+at,kind:"care",scheduleId:r.id,text:templates[r.category],row:r,scheduledAt:at});
    else if(r.interval)r.at=at+r.interval;else r.expired=true;
   }
   if(!quiet(s,now)){

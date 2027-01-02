@@ -1,3 +1,4 @@
+import {messagesEnabled,productionRelease} from "./release-policy.mjs";
 import {notificationCommand} from "./notification-command.mjs";
 import {butlerIntent} from "./butler-care.mjs";
 import {messagesPublic,messagesPage} from "./messages-ui.mjs";
@@ -145,7 +146,7 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (env.BATCOMPUTER_CORE&&["GET","HEAD"].includes(request.method)) {const asset=messagesPublic(url.pathname);if(asset)return asset;}
+    if (messagesEnabled(env)&&["GET","HEAD"].includes(request.method)) {const asset=messagesPublic(url.pathname);if(asset)return asset;}
     if (["GET","HEAD"].includes(request.method)) { const asset = calendarPublic(url.pathname); if (asset) return asset; }
     if (url.pathname==="/notification-sw.js" && ["GET","HEAD"].includes(request.method)) return pushAssets(url.pathname,"alfred");
     // Installation assets contain only the public icon and app metadata.
@@ -167,7 +168,7 @@ export default {
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
     if(["/messages/","/api/messages","/api/messages-notifications"].includes(url.pathname)){
-      if(!env.BATCOMPUTER_CORE)return json({error:"Unavailable"},404);
+      if(!messagesEnabled(env))return json({error:"Unavailable"},404);
       if(!security||incidentDenied(security)||!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
       const epoch=security.revokedBefore||0;
       if(url.pathname==="/messages/")return request.method==="GET"?messagesPage(async()=>{
@@ -662,7 +663,7 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
-  if(env.BATCOMPUTER_CORE&&notificationCommand(message)){
+  if(messagesEnabled(env)&&notificationCommand(message)){
     try{
       const sec=await incidentCall(env,"status");
       if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again before sending or scheduling a notification, sir.";
@@ -671,7 +672,7 @@ async function runtimeDecision(message,env,request){
     }catch{}
     return "Sir, I could not confirm the notification operation. Please check our conversation and notification history before retrying.";
   }
-  if(env.BATCOMPUTER_CORE&&butlerIntent(message)){
+  if(messagesEnabled(env)&&butlerIntent(message)){
     try{
       const sec=await incidentCall(env,"status");
       if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again before managing care reminders, sir.";
@@ -681,7 +682,8 @@ async function runtimeDecision(message,env,request){
     return "I could not confirm that care reminder change, sir.";
   }
 
-  const cognitive=env.BATCOMPUTER_CORE?cognitionIntent(message):null;
+  const cognitive=messagesEnabled(env)?cognitionIntent(message):null;
+  if(productionRelease(env)&&cognitive&&cognitive!=="status")return "Sir, the original Alfred retains its existing read-only background reviews; test-only unified pulse controls do not change production. Care schedules can be managed separately.";
   if(cognitive){
     try{
       const security=await incidentCall(env,"status");
@@ -765,7 +767,7 @@ async function directEcosystemResult(message,env,request){
  return null;
 }
 async function personalToolResult(message,env,request,localReply=null){
-      if(localReply!==null&&env.BATCOMPUTER_CORE&&notificationCommand(message))return {handled:true,reply:localReply};
+      if(localReply!==null&&messagesEnabled(env)&&notificationCommand(message))return {handled:true,reply:localReply};
       const direct=await directEcosystemResult(message,env,request);
       if(direct)return direct;
       if(localReply===null){const calendar=await calendarVoice(message,env);if(calendar)return calendar;}
@@ -863,8 +865,8 @@ const replica = {
       // Repeat requests are local conversation recall, never new tool or search commands.
       if(recallLastReply(message,[])!==null){
         const provided=recentConversation(null,body.history);
-        const stored=provided.length&&!env.BATCOMPUTER_CORE?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
-        const reply=recallLastReply(message,env.BATCOMPUTER_CORE?mergeSharedHistory(stored,provided):provided.length?provided:recentConversation(stored,null));
+        const stored=provided.length&&!messagesEnabled(env)?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
+        const reply=recallLastReply(message,messagesEnabled(env)?mergeSharedHistory(stored,provided):provided.length?provided:recentConversation(stored,null));
         if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
@@ -1140,7 +1142,7 @@ let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
- if(env.BATCOMPUTER_CORE&&notificationCommand(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
+ if(messagesEnabled(env)&&notificationCommand(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  const direct=await directEcosystemResult(b.text,env,request);if(direct)return json(direct);
  const notification=notificationIntent(b.text);
  if(notification)return json({handled:true,reply:describeNotifications(await readNotificationHistory(env),notification)});

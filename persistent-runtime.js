@@ -1,3 +1,4 @@
+import {messagesEnabled} from "./release-policy.mjs";
 import {advanceUnified,unifiedView,unifiedPrompt} from "./unified-cognition.mjs";
 import {presenceStep,presenceView} from "./presence.js";
 import {QUEUE} from "./reminders.js";
@@ -284,7 +285,7 @@ export async function advanceRuntime(env,store,raw,epoch,{clock=Date.now,securit
    const agency=createChaoticAgency({seed:s.chaos?.x??0.3719,r:s.chaos?.r??3.87});
    s.readiness=agency.next({freeEnergy:s.predictiveModel.lastFreeEnergy,quiet:event.kind==="observe",listening:event.kind==="turn"});
    s.chaos=agency.state;
-   if(env.BATCOMPUTER_CORE)s.unified=advanceUnified(s.unified,{world:s.world,core:continuousCoreView(s.continuousCore,now),workspace:workspaceView(s.cognitiveWorkspace,s.world,now,s.research.reports.length>0),anticipation:anticipationView(s.anticipation,now),presence:presenceView(s.presence,now),event,now,readErrors:source.readErrors,epoch:s.epoch,reflection:s.reflection,research:s.research});
+   if(messagesEnabled(env))s.unified=advanceUnified(s.unified,{world:s.world,core:continuousCoreView(s.continuousCore,now),workspace:workspaceView(s.cognitiveWorkspace,s.world,now,s.research.reports.length>0),anticipation:anticipationView(s.anticipation,now),presence:presenceView(s.presence,now),event,now,readErrors:source.readErrors,epoch:s.epoch,reflection:s.reflection,research:s.research});
   }
   s.attention=s.world.diagnostics?.state==="review-required"?"system-review":s.world.organizer?.conflicts?"calendar-conflict":researchJob?"public-research":reflectionJob?"reflection":changes.includes("organizer")?"organizer-reviewed":"idle";
   s.revision++;await tx.put(RUNTIME_KEY,s);return {state:s,researchJob,reflectionJob};
