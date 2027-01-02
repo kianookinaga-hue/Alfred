@@ -229,6 +229,49 @@ try{
  check("V41 owner can resume scheduler",r.ok&&/enabled/.test((await r.json()).reply));
  r=await post("/api/runtime-status",{});
  check("V41 resume persisted",r.ok&&(await r.json()).view.unified.backgroundPaused===false);
+ // V42 private standalone messaging and shared conversation.
+ const msg=(body,headers={})=>mf.dispatchFetch(origin+"/api/messages",{method:"POST",headers:{Origin:origin,Cookie:cookie,"Content-Type":"application/json",...headers},body:JSON.stringify(body),redirect:"manual"});
+ r=await mf.dispatchFetch(origin+"/messages/",{redirect:"manual"});
+ check("V42 unauthorized launch redirects to messages login",r.status===303&&r.headers.get("Location")==="/unlock?messages=1");
+ r=await mf.dispatchFetch(origin+"/unlock?messages=1");check("V42 login preserves dedicated app identity",(await r.text()).includes("/messages/manifest.webmanifest"));
+ r=await mf.dispatchFetch(origin+"/unlock",{method:"POST",headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({key:qa,messages:"1"}),redirect:"manual"});
+ check("V42 login returns directly to text app",r.status===303&&r.headers.get("Location")==="/messages/");
+ r=await mf.dispatchFetch(origin+"/messages/",{headers:{Cookie:cookie}});const page=await r.text();
+ check("V42 authenticated PWA renders approved UI",r.ok&&page.includes("#42171c")&&page.includes("IMG_5336.jpeg")&&page.includes("Alfred is typing"));
+ r=await mf.dispatchFetch(origin+"/messages/manifest.webmanifest");check("V42 separate installable app",(await r.json()).id==="/messages/");
+ r=await mf.dispatchFetch(origin+"/api/messages",{method:"POST",headers:{Origin:origin,Authorization:"Bearer "+qa},body:JSON.stringify({action:"list"})});check("V42 bearer alone cannot read chat",r.status===401);
+ r=await msg({action:"list"},{Origin:"https://attacker.invalid"});check("V42 cross-origin forbidden",r.status===403);
+ const mid=crypto.randomUUID(),voiceBefore=requests.filter(x=>x.host==="api.elevenlabs.io").length;
+ r=await msg({action:"send",id:mid,text:"What time is it?"});const conversation=await r.json();
+ check("V42 real Alfred brain text reply and verified read receipt",r.ok&&conversation.rows[0].state==="read"&&conversation.rows[1].role==="assistant");
+ const answer=conversation.rows[1].text;
+ r=await msg({action:"send",id:mid,text:"What time is it?"});check("V42 duplicate message never executes again",r.ok&&(await r.json()).rows.length===2);
+ r=await msg({action:"list"});check("V42 conversation survives independent request",(await r.json()).rows.length===2);
+ r=await post("/api/alfred",{message:"What did you just say?"});check("V42 voice recalls actual text turn",(await r.json()).reply===answer);
+ check("V42 text did not invoke voice synthesis",requests.filter(x=>x.host==="api.elevenlabs.io").length===voiceBefore);
+ const messageSub=await makeSub("messages-success");
+ const notify=(action,subscription)=>mf.dispatchFetch(origin+"/api/messages-notifications",{method:"POST",headers:{Origin:origin,Cookie:cookie,"Content-Type":"application/json"},body:JSON.stringify({action,subscription})});
+ r=await notify("enable",messageSub);check("V42 private messages subscription registered",r.ok);
+ r=await notify("test",messageSub);check("V42 real encrypted test accepted by isolated provider",r.ok);
+ r=await notify("messages-begin",messageSub);check("V42 internal notification action rejected",r.status===400);
+ r=await mf.dispatchFetch(origin+"/messages/sw.js");check("V42 push click deep link scoped to Messages",(await r.text()).includes("openWindow('/messages/')"));
+ r=await msg({action:"send",id:crypto.randomUUID(),text:"Alfred, remind me in one second to check the test message"});check("V42 explicit text reminder queued",r.ok);
+ for(let i=0;i<50;i++){await new Promise(resolve=>setTimeout(resolve,100));r=await msg({action:"list"});if((await r.clone().json()).rows.some(x=>x.text==="Reminder: check the test message"))break;}
+ check("V42 explicit background reminder arrives in persistent text thread",(await r.json()).rows.some(x=>x.text==="Reminder: check the test message"));
+ check("V42 reminder uses dedicated Messages push subscription",requests.filter(x=>x.path==="/messages-success").length>=2);
+ // A real DO pulse with current recorded task evidence; quiet hours are deterministic.
+ const pushNs=await mf.getDurableObjectNamespace("PUSH_CENTER"),pushDO=pushNs.get(pushNs.idFromName("owner"));
+ const pulseCall=id=>pushDO.fetch("https://push.internal/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({app:"alfred",action:"unified-pulse",epoch:0,event:{kind:"pulse",id}})});
+ const pushCount=()=>requests.filter(x=>x.path==="/messages-success").length;
+ const beforeProactive=pushCount(),localHour=new Date(Date.now()-36000000).getUTCHours();
+ const pulseId="v41:pulse:"+String(Math.floor(Date.now()/300000)+100);
+ r=await pulseCall(pulseId);
+ check("V42 real background pulse completes",r.ok);
+ const afterProactive=pushCount();
+ check("V42 fresh evidence triggers one intentional push during waking hours, none during quiet hours",afterProactive===beforeProactive+(localHour>=8&&localHour<21?1:0));
+ r=await pulseCall(pulseId);check("V42 duplicate background pulse does not send again",r.ok&&pushCount()===afterProactive);
+ if(afterProactive>beforeProactive){r=await msg({action:"list"});check("V42 proactive observation appears in conversation", (await r.json()).rows.some(x=>x.kind==="proactive"&&!x.text.startsWith("Reminder:")));}
+ r=await notify("disable",messageSub);check("V42 owner can revoke Messages push",r.ok);
  r=await post("/api/voice?stream=1",{text:"Synthetic QA only"});
  check("real streaming voice endpoint relays PCM response",r.status===200&&r.headers.get("Content-Type")==="audio/pcm"&&(await r.arrayBuffer()).byteLength===4800);
  const audio=new Uint8Array(108);audio.set(new TextEncoder().encode("RIFF"),0);audio.set(new TextEncoder().encode("WAVE"),8);

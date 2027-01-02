@@ -26,3 +26,16 @@ export async function saveTurn(memory, message, reply) {
     await memory.put(HISTORY_KEY,JSON.stringify([...previous,{role:"user",content:message},{role:"assistant",content:reply}].slice(-40)));
   } catch { console.warn("[ALFRED] Conversation memory persistence unavailable."); }
 }
+
+// When the active voice transcript overlaps persisted history, preserve newer
+// text turns without displacing unsaved local speech.
+export function mergeSharedHistory(shared,client){
+ const remote=cleanHistory(shared,40),local=cleanHistory(client,12);
+ if(!local.length)return remote.slice(-12);
+ const same=(a,b)=>a?.role===b?.role&&a?.content===b?.content;
+ for(let i=local.length-1;i>=0;i--){
+  const j=remote.findLastIndex(x=>same(x,local[i]));
+  if(j>=0)return [...remote,...local.slice(i+1).filter(x=>!remote.slice(j+1).some(y=>same(x,y)))].slice(-12);
+ }
+ return [...remote.slice(-6),...local].slice(-12);
+}

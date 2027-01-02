@@ -2,12 +2,12 @@
 import {incidentCall,incidentDenied} from "./incident-control.js";
 export const NOTIFICATION_LEDGER="notification-ledger-v1";
 const LIMIT=32;
-const apps=["alfred","batcomputer"];
+const apps=["alfred","batcomputer","messages"];
 const source=app=>app==="batcomputer"?"Batcomputer":"Alfred";
 const clean=(s,n)=>typeof s==="string"?s.slice(0,n):"";
 export function notificationReason(tag){
  if(/^voice-reminder-\d+$/.test(tag))return "an owner-requested voice reminder";
- const reasons={"test":"an owner-requested notification test","background-test":"an owner-requested background delivery test","calendar":"an upcoming calendar entry","report":"a scheduled report became ready","daily-diagnostics":"a recent Batcomputer diagnostic review","awareness-review":"repeated system diagnostics needed attention","runtime-research":"verified public research references were collected"};
+ const reasons={"messages-proactive":"a fresh recorded observation warranted review","test":"an owner-requested notification test","background-test":"an owner-requested background delivery test","calendar":"an upcoming calendar entry","report":"a scheduled report became ready","daily-diagnostics":"a recent Batcomputer diagnostic review","awareness-review":"repeated system diagnostics needed attention","runtime-research":"verified public research references were collected"};
  return Object.hasOwn(reasons,tag)?reasons[tag]:/^check-in-\d{4}-\d{2}-\d{2}$/.test(tag)?"a previous check-in decision":"a reason not recorded by the transport";
 }
 const bounded=records=>apps.flatMap(app=>records.filter(x=>x.app===app).sort((a,b)=>b.at-a.at).slice(0,LIMIT)).sort((a,b)=>b.at-a.at);
@@ -81,18 +81,18 @@ export function notificationIntent(text){
  return {app:/\bbat\s*computer\b/.test(s)?"batcomputer":/\b(?:all|both|my) notifications?\b/.test(s)&&!/\b(?:you|alfred)\b/.test(s)?"all":"alfred",list:/\b(?:list|read|history|recent|all|notifications have|notifications did)\b/.test(s)&&!/\b(?:last|latest|most recent|that|just)\b/.test(s),why:/\bwhy\b/.test(s)};
 }
 const when=at=>new Date(at).toLocaleString("en-US",{timeZone:"Pacific/Honolulu",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
-const spokenReasons={"test":"you requested a notification test","background-test":"you requested a background delivery test","calendar":"a calendar entry was coming up","report":"a scheduled report was ready","daily-diagnostics":"Batcomputer had completed a diagnostic review","awareness-review":"repeated diagnostics needed attention","runtime-research":"new public research references were ready to review"};
+const spokenReasons={"messages-proactive":"a fresh recorded observation warranted review","test":"you requested a notification test","background-test":"you requested a background delivery test","calendar":"a calendar entry was coming up","report":"a scheduled report was ready","daily-diagnostics":"Batcomputer had completed a diagnostic review","awareness-review":"repeated diagnostics needed attention","runtime-research":"new public research references were ready to review"};
 const spokenReason=tag=>Object.hasOwn(spokenReasons,tag)?spokenReasons[tag]:(/^check-in-\d{4}-\d{2}-\d{2}$/.test(tag)?"a previous check-in was selected":null);
 const statusText=r=>r.status==="accepted"?"The push provider accepted it":r.status==="failed"?"The delivery attempt failed":r.status==="sending"?"The attempt was recorded, but its result is not confirmed":"The result is not confirmed";
 function describeRecord(r){
- const owner=r.app==="alfred"?"I":"Batcomputer";
+ const owner=r.app==="batcomputer"?"Batcomputer":"I";
  const body=r.body===null?"The exact message text wasn't saved before this upgrade.":r.body?'The message was: “'+r.body+'”':'No message text was recorded.';
  const reason=spokenReason(r.tag);
  return owner+(r.status==="accepted"?" sent a notification on ":" attempted a notification on ")+when(r.at)+(reason?" because "+reason+".":". The reason was not recorded.")+" "+body+" "+statusText(r)+".";
 }
 export function describeNotifications(history,intent){
  if(!history)return "I cannot verify my notification history right now, sir.";
- const records=history.records.filter(r=>intent.app==="all"||r.app===intent.app);
+ const records=history.records.filter(r=>intent.app==="all"||r.app===intent.app||(intent.app==="alfred"&&r.app==="messages"));
  if(!records.length)return "I have no recorded "+(intent.app==="all"?"":source(intent.app)+" ")+"notification attempts, sir. Earlier history may be incomplete.";
  if(intent.list)return "Here are the latest recorded notification attempts, sir. "+records.slice(0,5).map(describeRecord).join(" ")+" Provider acceptance does not confirm the phone displayed a message.";
  const record=records[0];

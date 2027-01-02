@@ -1,3 +1,5 @@
+import {messagesPublic,messagesPage} from "./messages-ui.mjs";
+import {validText} from "./messages-store.mjs";
 import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
 import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
 import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, DESKTOP_APPS } from "./ecosystem-tools.js";
@@ -41,7 +43,7 @@ import { profileCommand, confirmedSpeechReply } from "./alfred-core.mjs";
 import { deviceAction } from "./device-actions.mjs";
 
 import { spokenAnswer } from "./spoken-answer.js";
-import { CONTINUITY, recentConversation, recallLastReply, saveTurn } from "./conversation-continuity.js";
+import { CONTINUITY, recentConversation, recallLastReply, saveTurn, mergeSharedHistory } from "./conversation-continuity.js";
 import { ownerGate, protectAsset, ownerSession, browserApiSession } from "./owner-access.js";
 import { incidentCall, incidentDenied } from "./incident-control.js";
 export { IncidentControl } from "./incident-control.js";
@@ -141,6 +143,7 @@ async function synthesizeVoice(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (env.BATCOMPUTER_CORE&&["GET","HEAD"].includes(request.method)) {const asset=messagesPublic(url.pathname);if(asset)return asset;}
     if (["GET","HEAD"].includes(request.method)) { const asset = calendarPublic(url.pathname); if (asset) return asset; }
     if (url.pathname==="/notification-sw.js" && ["GET","HEAD"].includes(request.method)) return pushAssets(url.pathname,"alfred");
     // Installation assets contain only the public icon and app metadata.
@@ -161,6 +164,38 @@ export default {
     }
     const denied = await ownerGate(request, env, url, security?.revokedBefore||0,security?.codewordVersion||"",security?.loginLockedUntil||0);
     if (denied) return denied;
+    if(["/messages/","/api/messages","/api/messages-notifications"].includes(url.pathname)){
+      if(!env.BATCOMPUTER_CORE)return json({error:"Unavailable"},404);
+      if(!security||incidentDenied(security)||!await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))return json({error:"Owner sign-in required"},401);
+      if(url.pathname==="/messages/")return request.method==="GET"?messagesPage():json({error:"Method not allowed"},405);
+      const epoch=security.revokedBefore||0;
+      if(url.pathname==="/api/messages-notifications")return pushApi(request,env,"messages",epoch);
+      if(request.method!=="POST"||request.headers.get("Origin")!==url.origin)return json({error:"Forbidden"},403);
+      const raw=await request.text();if(raw.length>10000)return json({error:"Message too large"},413);
+      let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400);}
+      const call=(action,extra={})=>centerCall(env,{app:"messages",action,epoch,...extra});
+      if(b?.action==="list")return call("messages-list");
+      if(b?.action!=="send"||!validText(b.text))return json({error:"Invalid message"},400);
+      const started=await call("messages-begin",{id:b.id,text:b.text});
+      if(!started.ok)return started;
+      const receipt=await started.json();
+      if(!receipt.claimed)return json(receipt);
+      const work=(async()=>{
+        let reply=null;
+        try{
+          const active=await incidentCall(env,"status");
+          if(!active||incidentDenied(active)||(active.revokedBefore||0)!==epoch)return;
+          const h=new Headers(request.headers);h.delete("Content-Length");
+          const history=receipt.previous?.kind==="proactive"?[...recentConversation(await env.MEMORY.get("alfred-unified-history","json").catch(()=>null),null),{role:"assistant",content:receipt.previous.text}]:undefined;
+          const req=new Request(url.origin+"/api/alfred",{method:"POST",headers:h,body:JSON.stringify({message:b.text.trim(),textMode:true,history})});
+          const result=await replica.fetch(req,env,ctx,epoch);
+          if(result.ok){const data=await result.json();if(typeof data.reply==="string")reply=data.reply;}
+        }catch{}
+        return call("messages-finish",{id:b.id,reply});
+      })();
+      ctx?.waitUntil?.(work.then(()=>{}).catch(()=>{}));
+      return await work||json({error:"Reply not confirmed"},503);
+    }
     if (url.pathname === "/alfred-05d5.wav" || url.pathname === "/voice-05d5-samples.json") {
       const headers = {"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"};
       if (request.method !== "GET" || !security || !await ownerSession(request,env,Date.now(),security.revokedBefore||0,security.codewordVersion||""))
@@ -803,8 +838,8 @@ const replica = {
       // Repeat requests are local conversation recall, never new tool or search commands.
       if(recallLastReply(message,[])!==null){
         const provided=recentConversation(null,body.history);
-        const stored=provided.length?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
-        const reply=recallLastReply(message,provided.length?provided:recentConversation(stored,null));
+        const stored=provided.length&&!env.BATCOMPUTER_CORE?null:await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
+        const reply=recallLastReply(message,env.BATCOMPUTER_CORE?mergeSharedHistory(stored,provided):provided.length?provided:recentConversation(stored,null));
         if(body.stream===true&&body.speechPipeline===true)return confirmedSpeechReply(reply,()=>saveTurn(env.MEMORY,message,reply),{},ctx?.waitUntil?.bind(ctx));
         await saveTurn(env.MEMORY,message,reply);
         if(body.stream===true)return new Response("data: "+JSON.stringify({response:reply})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-store"}});
@@ -836,7 +871,7 @@ const replica = {
       const streaming=body.stream===true;
       const result=await runAlfredConversation(message,env,{
         body,stream:streaming,signal:request.signal,waitUntil:ctx?.waitUntil?.bind(ctx),authorizedEpoch,requestRouteMs:Math.round(performance.now()-routeStarted),
-        persona:PERSONALITY,model:MODEL,extraContext:(_,readEnv)=>dutyContext(readEnv)
+        persona:PERSONALITY+(body.textMode===true?"\nThe current conversation is typed in Alfred Messages. Reply in text; no audio is being played.":"") ,model:MODEL,extraContext:(_,readEnv)=>dutyContext(readEnv)
       });
       if(streaming)return new Response(result,{headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}});
       return json({reply:result.response,engine:"ALFRED 2.0",model:result.model,timestamp:result.timestamp});

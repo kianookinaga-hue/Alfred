@@ -1,6 +1,6 @@
 // ALFRED 2.0: transport-independent conversation, owner memory and context.
 // The UI, microphone and enrolled speech engine are adapters, not dependencies.
-import { recentConversation, cleanHistory, saveTurn, CONTINUITY } from "./conversation-continuity.js";
+import { recentConversation, cleanHistory, saveTurn, CONTINUITY, mergeSharedHistory } from "./conversation-continuity.js";
 import { liveSnapshot } from "./live-awareness.js";
 
 export const ALFRED_DELIVERY = `
@@ -130,16 +130,16 @@ export function currentContext({now=Date.now(),organizer,desktop,weather,enginee
     goals:rows(state?.goals).filter(x=>typeof x==="string").slice(-8)};
 }
 
-export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=Date.now(),briefSocial=false}={}) {
+export async function prepareTurn(memory,message,{clientHistory,clientFacts,now=Date.now(),briefSocial=false,sharedChannels=false}={}) {
   // The active device already supplies authoritative recent context. Never
   // fetch history it will discard; persistence still reads the live store.
   const localHistory=cleanHistory(clientHistory,12);
   const [shared,legacy,profile,organizer,desktop,weather,engineering,state]=await Promise.all([
-    localHistory.length?null:safeGet(memory,"alfred-unified-history"),localHistory.length?null:safeGet(memory,"alfred-conversations"),readProfile(memory,clientFacts).catch(()=>({facts:[],migrated:true,unavailable:true})),
+    localHistory.length&&!sharedChannels?null:safeGet(memory,"alfred-unified-history"),localHistory.length?null:safeGet(memory,"alfred-conversations"),readProfile(memory,clientFacts).catch(()=>({facts:[],migrated:true,unavailable:true})),
     briefSocial?null:safeGet(memory,"alfred-organizer-v1"),briefSocial?null:safeGet(memory,"batcomputer-bridge-status-v1"),
     briefSocial?null:safeGet(memory,"alfred-public-intel-v1"),briefSocial?null:safeGet(memory,"engineering:last-report"),briefSocial?null:safeGet(memory,"alfred-state")
   ]);
-  return {history:localHistory.length?localHistory:recentConversation(rows(shared).length?shared:legacy,null),profile,
+  return {history:sharedChannels&&rows(shared).length?mergeSharedHistory(shared,localHistory):localHistory.length?localHistory:recentConversation(rows(shared).length?shared:legacy,null),profile,
     context:currentContext({now,organizer,desktop,weather,engineering,state})};
 }
 export function makeConversationOptions({message,turn,persona,extraContext="",stream=false,signal,realtimeSpeech=false}) {
