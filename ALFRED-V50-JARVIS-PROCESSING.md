@@ -1,0 +1,15 @@
+# V50 JARVIS-class processing — test deployment
+
+Baseline: 8a76495869b0b5a13cd8fd93fd04f4c9cad63a17.
+
+- Exact transcript drafts locally prepare the existing authenticated request body against the current memory revision, and only the accepted identical transcript can reuse it. No partial audio/text leaves the device through a new service; no speculative cloud inference or actions. Existing Apple opt-in and final-action gates remain in force.
+- Reduce unrelated context reads only for an allowlist of unambiguous standalone educational definitions. Same quality model, personality, recent conversation and profile; general, personal, ambiguous and tool requests retain all context and authorization. No additional provider or inference call. No global user-data cache.
+- Original exact audio uses a four-entry bundled PCM cache, with idle predecode of common clips. A reference-verified, unexpired exact neural replay can bypass a cancelled generation without starting a second neural job. Preserve voice profile and output order. New free-form audio still requires existing local neural synthesis.
+- 40 ms corroboration threshold only for explicit, high-confidence non-echo interruptions with multiple transcript updates; other thresholds unchanged. Immediate idle audioend recovery; exact high-confidence arithmetic can use the existing read-only endpoint. Never use an interim to execute an action.
+- Diagnostic-only browser speech-start-to-first-interim and transcript-routing time are collected without transcript in timing fields. Existing provider, context, speech scheduling, first voiced estimate, and output latency metrics remain. No claim acoustic onset is available through Apple Web Speech. Browser connection reuse stays managed by the browser; no extra connection or API.
+
+## Acceptance and benchmarking
+
+Run `node scripts/benchmark-v50.mjs /path/to/v49-source`. Real local CPU costs are measured separately from controlled service-delay fixtures. In the controlled 5-run educational case median context 121→9 ms and server-first-text 263→150 ms; same model selection, 5 provider calls each. Personal context remains 121 ms with that fixture. Alternating exact bundled PCM lookup median 0.329→0.001 ms in Node; payload assembly 0.006→0.001 ms. These are not acoustic, Safari or live provider measurements. No live paid model calls were added for this benchmark.
+
+Voice detection (5–20ms), Apple incremental transcription (30–100ms), live context (5–30ms), real command (10–50ms), live reasoning (50–200ms), novel voice synthesis (50–150ms), physical interruption (20–50ms), total audible response (150–350ms): **none certified on physical iPhone**. The 40ms corroboration timer is not acoustic interrupt timing. Safari owns capture/transcription, Cloudflare model scheduling is external, and local voice throughput is hardware-dependent. No general 150–350ms guarantee. A native foreground audio engine or more capable compute may be needed for reliable full-duplex low latency; new paid APIs, native tooling and production changes were not authorized for this release.

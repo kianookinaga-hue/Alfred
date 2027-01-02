@@ -176,19 +176,18 @@ globalThis.AlfredSpeculativeTurn = class {
 // for the current in-memory revision, and trim exactly as the legacy loop did.
 globalThis.AlfredVoicePayload = {
   prepare(history,facts){
-    return {
-      history:history.slice(-12).map(item=>JSON.stringify({role:item.role,content:String(item.content||"").slice(0,1500)})),
-      facts:facts.slice(-100).filter(f=>typeof f?.content==="string").map(f=>JSON.stringify({content:f.content.slice(0,160)}))
-    };
+    const h=history.slice(-12).map(item=>JSON.stringify({role:item.role,content:String(item.content||"").slice(0,1500)}));
+    const f=facts.slice(-100).filter(f=>typeof f?.content==="string").map(f=>JSON.stringify({content:f.content.slice(0,160)}));
+    return {history:h,facts:f,historyJSON:h.join(","),factsJSON:f.join(",")};
   },
   build(message,stream,speechTiming,prepared){
     const prefix=JSON.stringify({message,stream:!!stream,speechPipeline:!!stream,speechTiming:!!speechTiming}).slice(0,-1)+',"history":[';
     const middle='],"memory":[',suffix=']}';
     const h=prepared.history,f=prepared.facts;
     const size=a=>a.reduce((n,x)=>n+x.length,Math.max(0,a.length-1));
-    let length=prefix.length+middle.length+suffix.length+size(h)+size(f),i=0,j=0;
+    let length=prefix.length+middle.length+suffix.length+(prepared.historyJSON?.length??size(h))+(prepared.factsJSON?.length??size(f)),i=0,j=0;
     while(length>24000&&i<h.length){length-=h[i].length+(i<h.length-1?1:0);i++;}
     while(length>24000&&j<f.length){length-=f[j].length+(j<f.length-1?1:0);j++;}
-    return prefix+h.slice(i).join(",")+middle+f.slice(j).join(",")+suffix;
+    return prefix+(i===0&&prepared.historyJSON!==undefined?prepared.historyJSON:h.slice(i).join(","))+middle+(j===0&&prepared.factsJSON!==undefined?prepared.factsJSON:f.slice(j).join(","))+suffix;
   }
 };

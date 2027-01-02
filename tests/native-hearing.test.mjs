@@ -429,3 +429,25 @@ test("V49 accepts immediate follow-up after playback, rejects old slots and unco
  speechResults(r,"First question","echo","Second question",["delete the"]);r.onend();await flush();
  assert.equal(spoken.length,2);h.stop();
 });
+
+test("V50 explicit high-confidence barge-in needs two corroborating events over 40ms; echo and weak speech stay gated",async()=>{
+ let now=0,stops=0;const done=[],debug=[];
+ const h=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,liveDuplex:true,continuousRecovery:true,ultraEndpoint:true,fastBarge:true,route:t=>t,respond:t=>new Promise(r=>done.push(r)),onInterrupt:()=>stops++,isBargeEcho:t=>t.includes("echo"),now:()=>now,onDebug:p=>debug.push(p)});
+ h.start();const r=AppleSR.instances.at(-1);
+ const event=(text,confidence=.99)=>r.onresult({results:[Object.assign([{transcript:"First question"}],{isFinal:true}),Object.assign([{transcript:text,confidence}],{isFinal:false})]});
+ speechResults(r,"First question");await flush();h.markAudio();
+ event("Actually echo words");now=40;event("Actually echo words again");assert.equal(stops,0);
+ now=100;event("Actually please tell",.9);now=140;event("Actually please tell me",.9);assert.equal(stops,0);
+ now=200;event("Wait I need");now=239;event("Wait I need help");assert.equal(stops,0);
+ now=240;event("Wait I need help");assert.equal(stops,1);
+ assert.ok(debug.some(x=>x.bargeConfirmMs===40));
+ h.stop();done.forEach(r=>r());await flush();
+});
+test("V50 measures browser speech-to-interim and transcript routing without storing transcript",async()=>{
+ let now=0,debug=[];
+ const h=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,route:t=>{now+=3;return t},respond:()=>{},now:()=>now,onDebug:x=>debug.push(x)});
+ h.start();const r=AppleSR.instances.at(-1);r.onspeechstart();now=65;
+ speechResults(r,["Private words"]);now=110;speechResults(r,"Private words");await flush();
+ const d=debug.find(x=>x.commitReason);assert.equal(d.speechToInterimMs,65);assert.equal(d.transcriptRouteMs,3);
+ assert.ok(debug.every(x=>!JSON.stringify(x).includes("Private words")));h.stop();
+});

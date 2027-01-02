@@ -121,10 +121,10 @@ try{
  r=await mf.dispatchFetch(origin+"/?native=1&apple=1",{headers:{Cookie:cookie}});
  const appleHTML=await r.text();
  check("authenticated Apple system speech route includes explicit opt-in and processing notice",r.ok&&appleHTML.includes('id="apple-speech-consent"')&&appleHTML.includes("offline recognition is not guaranteed"));
- check("V49 authenticated voice page activates continuous recovery and versioned streaming assets",appleHTML.includes("continuousRecovery:true")&&appleHTML.includes("native-hearing.js?v=49")&&appleHTML.includes("speech-queue.js?v=49"));
- for(const [path,marker] of [["/native-hearing.js?v=49","continuousRecovery"],["/speech-queue.js?v=49","continuousClauses"]]){
+ check("V50 authenticated voice page activates continuous recovery and versioned streaming assets",appleHTML.includes("continuousRecovery:true,fastBarge:true")&&appleHTML.includes("native-hearing.js?v=50")&&appleHTML.includes("speech-queue.js?v=50"));
+ for(const [path,marker] of [["/native-hearing.js?v=50","fastBarge"],["/speech-queue.js?v=50","continuousClauses"],["/pocket-voice-core.js?v=50","cachedPCM"],["/signature.js?v=50","const cached=new Map()"]]){
   const a=await mf.dispatchFetch(origin+path,{headers:{Cookie:cookie}});
-  check("V49 authenticated streaming asset "+path,a.ok&&(await a.text()).includes(marker));
+  check("V50 authenticated streaming asset "+path,a.ok&&(await a.text()).includes(marker));
  }
  check("V34 authenticated voice page contains actual waveform canvas and state controls",appleHTML.includes('id="live-wave-canvas"')&&appleHTML.includes('id="live-mic-meter"')&&appleHTML.includes('live-interface.css?v=2'));
  for(const [path,marker] of [["/live-interface.js","AlfredLiveInterface={waveform"],["/live-interface.css",".live-ring"]]){

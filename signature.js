@@ -3,7 +3,7 @@
 (function(root){
  // Treat stored clips strictly as data. Fresh synthesis works without this cache.
  if(root.document)fetch("/voice-05d5-samples.json",{credentials:"same-origin",cache:"no-store"})
-  .then(r=>r.ok?r.json():null).then(data=>{if(data)root.AlfredSamples=data}).catch(()=>{});
+  .then(r=>r.ok?r.json():null).then(data=>{if(data){root.AlfredSamples=data;const warm=()=>{for(const line of [lines.here,lines.thanks,lines.back,lines.done])prepared(line,null);};if(typeof root.requestIdleCallback==="function")root.requestIdleCallback(warm,{timeout:1500});else root.setTimeout?.(warm,0);}}).catch(()=>{});
  const lines={
   here:"I'm here, sir. What's on your mind?",
   thanks:"You're very welcome, sir.",
@@ -28,15 +28,15 @@
   return null;
  }
  const keyFor=text=>Object.keys(lines).find(k=>lines[k]===text.replace("I am curious","I'm curious"));
- let cached=null;
+ const cached=new Map();
  function prepared(text,approval){
   if(approval)return null;
   const key=keyFor(text);
   const data=key&&root.AlfredSamples?.[key];
-  if(typeof data!=="string"||data.length>600000||data.length<6400||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
-  if(data.length%4!==0)return null;
-  if(cached?.key===key&&cached.data===data)return cached.pcm;
-  const remember=pcm=>{cached={key,data,pcm};return pcm;};
+  if(typeof data!=="string"||data.length>600000||data.length<6400)return null;
+  const prior=cached.get(key);if(prior?.data===data)return prior.pcm;
+  if(data.length%4!==0||!/^[a-zA-Z0-9+/]+=*$/.test(data))return null;
+  const remember=pcm=>{cached.set(key,{data,pcm});while(cached.size>4)cached.delete(cached.keys().next().value);return pcm;};
   // Decode the little-endian PCM directly without two temporary sample arrays.
   const raw=atob(data);
   if(raw.length%2)return null;

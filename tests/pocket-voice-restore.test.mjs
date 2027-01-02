@@ -347,3 +347,16 @@ test("V21 a revised or canceled draft cannot emit audio into the next accepted r
  w.emit("audio_chunk",{data:pcm(.5)});w.emit("stream_ended");assert.equal((await accepted).ok,true);
  assert.deepEqual(output,[.5]);
 });
+
+test("V50 exact cached PCM is available during cancelled generation, copied and scoped to reference and TTL",async()=>{
+ let now=0;const w=new FakeWorker(),e=new P.PocketEngine({makeWorker:()=>w,clock:()=>now,timeout:1000,cacheEntries:4});
+ const reference=ref();await e.warm(reference);
+ const first=e.generate("Exact response.",()=>{});w.emit("audio_chunk",{data:pcm()});w.emit("stream_ended");await first;
+ const interrupted=e.generate("Another response.",()=>{});e.cancel();
+ const cached=e.cachedPCM("Exact response.",reference.digest);assert.equal(cached[0].length,24000);cached[0].fill(0);
+ assert.ok(e.cachedPCM("Exact response.",reference.digest)[0].every(x=>x>.1));
+ assert.equal(e.cachedPCM("Exact response.","wrong-digest"),null);assert.equal(e.cachedPCM("Different text.",reference.digest),null);
+ assert.equal(w.messages.filter(m=>m.type==="generate").length,2);
+ now=60000;assert.equal(e.cachedPCM("Exact response.",reference.digest),null);
+ w.emit("generation_stopped");assert.equal((await interrupted).ok,false);
+});

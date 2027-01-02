@@ -187,3 +187,15 @@ test('V49 exact original PCM bypasses cancelled generation, but subsequent synth
  nodes[0].onended();nodes[1].onended();
  assert.deepEqual(await Promise.all([ack,next]),[true,true]);
 });
+
+test("V50 verified original-reference replay bypasses cancellation without routing a second neural job",async()=>{
+ const {env,nodes,calls}=setup();
+ const reference={sourceId:"custom",digest:"a".repeat(64),label:"approved original"};
+ env.pocketReference=reference;env.AlfredPocketVoice.approved=()=>({sourceId:reference.sourceId,digest:reference.digest});
+ env.pocketEngine.cachedPCM=(text,digest)=>text==="Exact reply."&&digest===reference.digest?[new Float32Array(24000).fill(.1)]:null;
+ let release;const generate=env.pocketEngine.generate.bind(env.pocketEngine);
+ env.pocketEngine.generate=(line,send)=>line==="Old generation."?new Promise(r=>release=r):generate(line,send);
+ const old=env.speakOriginal("Old generation.",0);await settle();env.cancelClone();
+ const exact=env.speakOriginal("Exact reply.",env.cloneEpoch);await settle();assert.equal(nodes.length,1);assert.deepEqual(calls,[]);
+ nodes[0].onended();assert.equal(await exact,true);release({ok:false});assert.equal(await old,false);
+});

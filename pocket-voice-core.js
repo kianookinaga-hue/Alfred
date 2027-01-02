@@ -256,6 +256,13 @@
       row.abandoned=true;row.chunks=[];this.cancel();
       return row.promise.catch(()=>{}).then(()=>{if(this.draft===row)this.draft=null;});
     }
+    // Read-only, exact, reference-scoped PCM replay. This never starts the
+    // worker and can be used while a cancelled generation drains.
+    cachedPCM(text,digest) {
+      if(!digest||digest!==this.readyDigest||!this.worker||!validText(text))return null;
+      const row=this.replies.get(conversational(text.trim()));
+      return row?.digest===digest&&this.clock()-row.at<60000?row.chunks.map(x=>x.slice()):null;
+    }
     generate(text,onChunk) {
       if(!validText(text))return Promise.reject(err("Voice text must contain 1 to 4000 characters."));
       if(!this.readyDigest||!this.worker)return Promise.reject(err("Original voice is not ready."));
