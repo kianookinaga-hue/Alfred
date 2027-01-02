@@ -168,3 +168,22 @@ test("V15 resumes the audio context while the original model warms, and waits fo
  releaseModel({label:"original"});await settle();assert.deepEqual(calls,[]);
  releaseAudio();await settle();assert.deepEqual(calls,["A new answer."]);nodes[0].onended();assert.equal(await reply,true);
 });
+
+test('V49 exact original PCM bypasses cancelled generation, but subsequent synthesis waits for drain',async()=>{
+ const {env,nodes,calls}=setup();
+ let release;
+ const generate=env.pocketEngine.generate.bind(env.pocketEngine);
+ env.pocketEngine.generate=(line,send)=>line==='Cancelled.'?new Promise(r=>release=r):generate(line,send);
+ const old=env.speakOriginal('Cancelled.',0);
+ await settle();assert.equal(typeof release,'function');
+ env.cancelClone();
+ env.AlfredSignature.prepared=line=>line==='Yes, sir.'?new Float32Array(24000).fill(.1):null;
+ const ack=env.speakOriginal('Yes, sir.',env.cloneEpoch);
+ const next=env.speakOriginal('Next.',env.cloneEpoch);
+ await settle();assert.equal(nodes.length,1);assert.deepEqual(calls,[]);
+ release({ok:false});await settle();
+ assert.equal(await old,false);assert.deepEqual(calls,['Next.']);
+ assert.equal(nodes[1].at,nodes[0].at+1);
+ nodes[0].onended();nodes[1].onended();
+ assert.deepEqual(await Promise.all([ack,next]),[true,true]);
+});

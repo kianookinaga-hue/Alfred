@@ -43,8 +43,9 @@ function probeApple(scope=root,report=()=>{}){
  return {state:"available",SR,policy:"apple-system"};
 }
 async function install(SR){return typeof SR?.install==="function"&&await SR.install(OPTIONS)===true;}
-function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,ultraEndpoint=false,soundEndpoint=false,immediateListening=false,liveDuplex=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,canReadOnlyCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false,adaptiveEndpoint=false,realtimeEndpoint=false,ultraEndpoint=false,soundEndpoint=false,immediateListening=false,liveDuplex=false,continuousRecovery=false,onInterim=()=>{},onActivity=()=>{},canFastCommit=()=>false,canReadOnlyCommit=()=>false,onInterrupt=()=>{},isBusy=()=>false,visible=()=>true,onStatus=()=>{},onFault=()=>{},onDebug=()=>{},isEcho=()=>false,isBargeEcho=isEcho,now=()=>root.performance?.now?.()??Date.now(),delay=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
  const continuous=allowSystemRecognition===true&&keepMicOpen===true;
+ const overlapRecovery=continuous&&liveDuplex&&continuousRecovery;
  let live=false,current=null,timer=null,watchdog=null,soft=null,captureDrain=null,empty=0,epoch=0,interim="",changedAt=null,speechEnd=null,endSource=null,committedAt=null,acceptedAt=null,stages={},state="IDLE",speechActive=false,listeningSince=null,lastActivity=null,quietUntil=0,audioReady=false,exclusive=false,voiceEndpoint=null,voicedMeasured=false;
  const captureVerified=continuous&&immediateListening;
  const emit=(patch={})=>onDebug({state,hasInterim:!!interim,speechActive,...patch});
@@ -68,7 +69,8 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  function resumeListening(ms=240){
   if(!live)return;
   voiceEndpoint=null;voicedMeasured=false;
-  if(continuous&&current){if(state==="PROCESSING"||state==="SPEAKING")quietUntil=now()+350;clearInterim();lastActivity=now();setState("LISTENING");onStatus("Native hearing · listening");}
+  if(continuous&&current){if(state==="PROCESSING"||state==="SPEAKING")quietUntil=now()+(overlapRecovery?0:350);clearInterim();lastActivity=now();setState("LISTENING");onStatus("Native hearing · listening");}
+  else if(overlapRecovery&&timer!==null)setState("IDLE");
   else later(ms);
  }
  function pauseRecognition(){if(continuous&&current)clearInterim();else retire();}
@@ -78,10 +80,10 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
  function retire(){if(captureDrain!==null)cancel(captureDrain);captureDrain=null;audioReady=false;clearInterim();const r=current;current=null;if(watchdog!==null)cancel(watchdog);watchdog=null;if(r)try{r.abort();}catch{}}
  function stop(){live=false;epoch++;clear();retire();committedAt=null;acceptedAt=null;quietUntil=0;exclusive=false;voiceEndpoint=null;voicedMeasured=false;setState("IDLE");}
  function fault(reason){stop();onFault(reason);}
- function later(ms=240){
-  if(!live)return;setState("IDLE");
+ function later(ms=240,overlap=false){
+  if(!live)return;if(!overlap)setState("IDLE");
   if(timer!==null)cancel(timer);
-  timer=delay(()=>{timer=null;if(!live)return;if(!visible()){stop();return;}if(isBusy()){later(250);return;}open();},ms);
+  timer=delay(()=>{timer=null;if(!live)return;if(!visible()){stop();return;}if(isBusy()&&!overlap){later(250);return;}open();},ms);
  }
  function open(){
   if(!live||!visible()||current)return false;
@@ -111,10 +113,15 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     }
     return false;
    }
-   r.onaudiostart=()=>{captureEnded=false;captureStarted();};
+   r.onaudiostart=()=>{if(captureDrain!==null){cancel(captureDrain);captureDrain=null;}captureEnded=false;captureStarted();};
    r.onaudioend=()=>{
     if(!valid()||!captureVerified)return;
     captureEnded=true;audioReady=false;emit({captureReady:false});
+    if(overlapRecovery&&!exclusive&&turnBusy()){
+     if(captureDrain!==null)cancel(captureDrain);
+     captureDrain=delay(()=>{captureDrain=null;if(valid()&&captureEnded)emptyCycle("Native hearing stopped after repeated capture losses.",80,true);},180);
+     return;
+    }
     if(!exclusive||!turnBusy()||initiativeStopped)return;
     // Safari may deliver a final result after audioend but before end.
     // Silence the greeting immediately, retain its echo gate for that
@@ -131,9 +138,10 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     retire();
     empty=healthy?0:empty+1;
     if(empty>=3){fault(reason);return;}
-    emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty});later(ms);
+    const overlap=overlapRecovery&&!exclusive&&(state==="PROCESSING"||state==="SPEAKING");
+    emit({restartReason:healthy?"quiet": "empty",rapidRetries:empty,overlapRecovery:overlap});later(ms,overlap);
    }
-   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);state="LISTENING";emit({captureReady:!captureVerified||audioReady,recognizerStartupMs:Math.max(0,Math.round(listeningSince-openingAt))});onStatus(captureVerified&&!audioReady?"Native hearing · waiting for microphone":"Native hearing · listening");};
+   r.onstart=()=>{if(!valid())return;listeningSince=now();lastActivity=listeningSince;if(watchdog!==null)cancel(watchdog);watchdog=continuous?null:delay(()=>{if(valid())emptyCycle("Native hearing stalled. Tap the mic to retry or use local browser hearing.",350,speechActive||!!interim);},45000);if(!overlapRecovery||!turnBusy())state="LISTENING";emit({captureReady:!captureVerified||audioReady,recognizerStartupMs:Math.max(0,Math.round(listeningSince-openingAt))});onStatus(state==="PROCESSING"||state==="SPEAKING"?"Native hearing · responding, microphone reconnecting":captureVerified&&!audioReady?"Native hearing · waiting for microphone":"Native hearing · listening");};
    r.onspeechstart=()=>{captureStarted();if(valid()&&!turnBusy()){speechEnd=null;endSource=null;speechActive=true;lastActivity=now();cancelSoft();onActivity();emit();onStatus("Native hearing · speech detected");}};
    r.onspeechend=()=>{if(valid()&&!turnBusy()){speechEnd=now();endSource="speechend";speechActive=false;lastActivity=speechEnd;cancelSoft();emit();scheduleSoft();}};
    // Some Apple sessions deliver soundend without speechend. Only use
@@ -248,8 +256,8 @@ function create({SR,route,respond,allowSystemRecognition=false,keepMicOpen=false
     if(final){commit(text,"final");return;}
     scheduleSoft();
    };
-   r.onerror=e=>{if(!valid())return;if(continuous&&["network","aborted"].includes(e.error)){if(lostCapture())return;if(turnBusy()){retire();return;}const reason="Native hearing stopped after repeated "+e.error+" errors. Tap the mic to retry.";onStatus("Native hearing · reconnecting");emptyCycle(reason,Math.min(1200,300*2**empty),true);return;}if(e.error==="no-speech"){if(lostCapture())return;if(continuous&&turnBusy()){retire();return;}emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
-   r.onend=()=>{if(!valid())return;ended=true;if(lostCapture())return;if(continuous&&turnBusy()){retire();return;}if(interim&&!isBusy()){if(bargePending&&isStopPhrase(interim)){retire();resumeListening();return;}commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
+   r.onerror=e=>{if(!valid())return;if(continuous&&["network","aborted"].includes(e.error)){if(lostCapture())return;if(turnBusy()&&!overlapRecovery){retire();return;}const reason="Native hearing stopped after repeated "+e.error+" errors. Tap the mic to retry.";onStatus("Native hearing · reconnecting");emptyCycle(reason,Math.min(1200,300*2**empty),true);return;}if(e.error==="no-speech"){if(lostCapture())return;if(continuous&&turnBusy()){if(overlapRecovery&&!exclusive)emptyCycle("Native hearing stopped after repeated ending events.",80,true);else retire();return;}emptyCycle("Native hearing stopped after repeated silence errors. Tap the mic to retry.",400);return;}fault("Native hearing stopped ("+String(e.error||"unknown") +"). Tap the mic to retry or use local browser hearing.");};
+   r.onend=()=>{if(!valid())return;ended=true;if(lostCapture())return;if(continuous&&turnBusy()){if(overlapRecovery&&!exclusive)emptyCycle("Native hearing stopped after repeated ending events.",80,true);else retire();return;}if(overlapRecovery&&interim&&!isBusy()&&!(speechEnd!==null&&partialConfidence>=.95&&(canFastCommit(interim)||canReadOnlyCommit(interim)))){emptyCycle("Native hearing ended before confirming speech. Tap the mic to retry.",80,true);return;}if(interim&&!isBusy()){if(bargePending&&isStopPhrase(interim)){retire();resumeListening();return;}commit(interim,"end");return;}emptyCycle("Native hearing ended repeatedly. Tap the mic to retry or use local browser hearing.",350);};
    r.start();return true;
   }catch(e){emit(allowSystemRecognition===true?{recognitionStartError:String(e?.name||"Error")}:{processLocally:"error"});fault(e?.message||"Native hearing could not start.");return false;}
  }

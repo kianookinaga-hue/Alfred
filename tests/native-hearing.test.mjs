@@ -403,3 +403,29 @@ test("V48 Apple transient errors retry twice, discard stale partials, and never 
  AppleSR.instances.at(-1).onerror({error:"network"});assert.equal(e.active,false);assert.equal(faults.length,1);assert.deepEqual(replies,[]);
  e.start();AppleSR.instances.at(-1).onerror({error:"not-allowed"});assert.equal(e.active,false);
 });
+
+test("V49 restarts Apple capture during thinking and speaking, not after answer completion",async()=>{
+ let now=0,seq=0,timers=new Map(),spoken=[],done=[],stops=0,debug=[];
+ const tick=ms=>{now+=ms;for(const [id,t] of [...timers])if(t.at<=now&&timers.delete(id))t.fn()};
+ const h=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,liveDuplex:true,continuousRecovery:true,immediateListening:true,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>done.push(r))},onInterrupt:()=>stops++,now:()=>now,onDebug:p=>debug.push(p),delay:(fn,ms)=>{timers.set(++seq,{fn,at:now+ms});return seq},cancel:id=>timers.delete(id)});
+ h.start();let r=AppleSR.instances.at(-1);r.onaudiostart();
+ speechResults(r,"Tell me about the project");await flush();assert.equal(h.state,"PROCESSING");
+ r.onend();tick(79);assert.equal(AppleSR.instances.at(-1),r);tick(1);
+ const next=AppleSR.instances.at(-1);assert.notEqual(next,r);assert.equal(h.state,"PROCESSING");assert.equal(h.captureReady,false);
+ next.onaudiostart();h.markAudio();assert.equal(h.state,"SPEAKING");
+ // A mid-playback audioend without onend must also rearm.
+ next.onaudioend();tick(180);tick(80);const third=AppleSR.instances.at(-1);assert.notEqual(third,next);assert.equal(h.state,"SPEAKING");
+ third.onaudiostart();speechResults(r,"stale callback");speechResults(third,"Actually tell me the time");await flush();assert.equal(stops,1);assert.deepEqual(spoken,["Tell me about the project","Actually tell me the time"]);
+ done[0]();await flush();assert.equal(h.state,"PROCESSING");done[1]();await flush();assert.equal(h.state,"LISTENING");
+ assert.ok(debug.some(x=>x.overlapRecovery===true));h.stop();
+});
+test("V49 accepts immediate follow-up after playback, rejects old slots and unconfirmed partial commands",async()=>{
+ let now=1000,spoken=[],done=[],timers=new Map(),seq=0;
+ const h=create({SR:AppleSR,allowSystemRecognition:true,keepMicOpen:true,liveDuplex:true,continuousRecovery:true,route:t=>t,respond:t=>{spoken.push(t);return new Promise(r=>done.push(r))},isEcho:t=>t==="echo",isBargeEcho:t=>t==="echo",now:()=>now,delay:(fn,ms)=>{timers.set(++seq,{fn,at:now+ms});return seq},cancel:id=>timers.delete(id)});
+ h.start();let r=AppleSR.instances.at(-1);
+ speechResults(r,"First question");await flush();h.markAudio();speechResults(r,"First question",["echo"]);done[0]();await flush();
+ speechResults(r,"First question","echo","Second question");await flush();assert.deepEqual(spoken,["First question","Second question"]);
+ done[1]();await flush();
+ speechResults(r,"First question","echo","Second question",["delete the"]);r.onend();await flush();
+ assert.equal(spoken.length,2);h.stop();
+});

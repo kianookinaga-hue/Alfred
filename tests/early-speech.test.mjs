@@ -28,3 +28,14 @@ test('short complete answers start before the second sentence, without replay',a
  await speech.finish("Yes, sir. Let me explain.")
  assert.deepEqual(sent,["Yes, sir.","Let me explain."])
 })
+
+test("V49 streams later complete clauses as soon as their boundaries arrive, without duplicating words",async()=>{
+ const sent=[];
+ const q=new globalThis.AlfredEarlySpeech(t=>{sent.push(t);return true},{terminalBoundary:true,earlyClause:true,realtimeClause:true,continuousClauses:true});
+ const prefix="The system is responding. I have checked the local status, and you can continue";
+ q.update(prefix);
+ assert.deepEqual(sent,["The system is responding.","I have checked the local status,"]);
+ const final=prefix+" with your next request.";
+ q.update(final);assert.equal(await q.finish(final),true);
+ assert.equal(sent.join(" "),final);
+});
