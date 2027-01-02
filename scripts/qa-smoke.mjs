@@ -1,13 +1,19 @@
 import {exerciseMessagesClient} from "./messages-client-qa.mjs";
 import { Miniflare,convertV4MiniflareOptions } from "miniflare";
-import { readFile } from "node:fs/promises";
+import { readFile,writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 const qa="synthetic-local-qa-only",origin="https://alfred-qa.invalid";
-const noModel=process.argv.includes("--workspace-no-model");
+const withAI=process.argv.includes("--workspace-ai");
+const noModel=withAI||process.argv.includes("--workspace-no-model");
+if(withAI)await writeFile(".release/qa-ai-wrapper.js",`import base from "./worker.js";export * from "./worker.js";
+const ai={run:async(model,options)=>{if(model!=="@cf/meta/llama-3.1-8b-instruct-fp8-fast")throw Error("Unexpected model");const q=JSON.parse(options.messages.at(-1).content).current;
+ const choices={"Could you see which of my applications are connected?":{op:"apps"},"Would you mind finding out what still needs doing in my task list?":{op:"test_tasks"},"Put Synthetic audit on my tasks, please.":{op:"create_task",target:"Synthetic audit"},"Can you delete my files?":{op:"exec",target:"files"}};
+ return {response:choices[q]||{op:"clarify"}};}};
+export default {fetch:(request,env,ctx)=>base.fetch(request,{...env,AI:ai},ctx)};`);
 const requests=[],liveBridgeRequests=[];
 const mf=new Miniflare(convertV4MiniflareOptions({unsafeTriggerHandlers:true,workers:[{name:"alfred-qa",
- modules:true,scriptPath:resolve(".release/worker.js"),compatibilityDate:"2026-12-02",
+ ...(withAI?{modules:[{type:"ESModule",path:resolve(".release/qa-ai-wrapper.js")},{type:"ESModule",path:resolve(".release/worker.js")}],modulesRoot:resolve(".release")}:{modules:true,scriptPath:resolve(".release/worker.js")}),compatibilityDate:"2026-12-02",
  bindings:noModel?{DIAGNOSTIC_KEY:qa}:{DIAGNOSTIC_KEY:qa,ELEVENLABS_API_KEY:qa,GEMINI_API_KEY:qa},
  kvNamespaces:{MEMORY:"qa-memory"},
  durableObjects:Object.fromEntries(["SPEECH_BRIDGE:SpeechBridge","JOURNAL_STORE:JournalStore","INCIDENT_CONTROL:IncidentControl","PUSH_CENTER:PushCenter"].map(v=>{const [binding,className]=v.split(":");return [binding,{className,useSQLite:true}]})),
@@ -80,7 +86,24 @@ try{
   r=await post("/api/alfred",{message:"Fix the task I mentioned"});
   check("V47.1 ambiguous action requests clarification without changing the organizer",r.ok&&/Nothing was changed/i.test((await r.json()).reply)&&JSON.stringify(await kv.get("alfred-organizer-v1","json"))===prior);
   check("V47.1 no Gemini or paid voice provider calls",requests.every(x=>!["generativelanguage.googleapis.com","api.elevenlabs.io"].includes(x.host)));
-  console.log("NO-MODEL WORKSPACE SMOKE PASSED",passed,"checks");
+  if(withAI){
+   r=await post("/api/alfred",{message:"Could you see which of my applications are connected?"});
+   check("V47.2 paraphrased app query executes real service bridge",r.ok&&/BatCalendar: verified/.test((await r.json()).reply));
+   r=await post("/api/alfred",{message:"Would you mind finding out what still needs doing in my task list?"});
+   check("V47.2 paraphrased tasks read actual test organizer",r.ok&&/Synthetic pending task/.test((await r.json()).reply));
+   r=await post("/api/alfred",{message:"Put Synthetic audit on my tasks, please."});
+   const body=await r.json(),id=body.reply?.match(/confirm workspace action ([a-f0-9]{8})/)?.[1];
+   check("V47.2 model write remains pending until owner confirms",r.ok&&!!id&&!(await kv.get("alfred-organizer-v1","json")).some(x=>x.title==="Synthetic audit"));
+   r=await post("/api/alfred",{message:"confirm workspace action "+id});
+   check("V47.2 owner confirmed write has actual stored result",r.ok&&/Saved Synthetic audit/.test((await r.json()).reply)&&(await kv.get("alfred-organizer-v1","json")).filter(x=>x.title==="Synthetic audit").length===1);
+   r=await post("/api/alfred",{message:"confirm workspace action "+id});
+   check("V47.2 replay cannot duplicate write",r.ok&&/No matching pending/.test((await r.json()).reply)&&(await kv.get("alfred-organizer-v1","json")).filter(x=>x.title==="Synthetic audit").length===1);
+   r=await post("/api/alfred",{message:"Can you delete my files?"});
+   check("V47.2 unrecognized model operation not executed",r.ok&&/Nothing was changed/.test((await r.json()).reply));
+   r=await post("/api/notifications",{action:"workspace-ai-proposal"});
+   check("V47.2 public push API cannot forge proposal",r.status===400);
+  }
+  console.log(withAI?"WORKSPACE AI INTEGRATION PASSED":"NO-MODEL WORKSPACE SMOKE PASSED",passed,"checks");
  }else{
  r=await post("/api/runtime-event",{kind:"turn",id:"qa-v32-latency",user:"Good morning",assistant:"Good morning, sir.",durationMs:1800,voiceTiming:{firstScheduledMs:650,firstVoicedEstimateMs:710,recognitionMs:200,endpointSource:"speechend",ignored:"not a timing"}});
  const measured=await r.json(),mirror=await (await mf.getKVNamespace("MEMORY")).get("alfred-runtime-mirror-v1","json");

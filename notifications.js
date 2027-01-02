@@ -1,3 +1,4 @@
+import {reserveWorkspaceBudget,workspaceProposal} from "./workspace-ai.mjs";
 import {taskPlanIntent,taskPlanOperation,executePlanStep} from "./task-execution.mjs";
 import {initiativeIntent,initiativeSettings,initiativeState,chooseInitiative,reserveInitiative,initiativeMayDeliver,finishInitiative} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease,messagesOrigin} from "./release-policy.mjs";
@@ -155,6 +156,13 @@ export class PushCenter {
     const result=await messageOperation(this.state.storage,b);return json(result,result.status||200);
    }
    if(app==="messages"&&!messagesEnabled(this.env))return json({error:"Unavailable"},403);
+   if(["workspace-ai-budget","workspace-ai-proposal"].includes(b.action)&&app==="alfred"){
+    if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
+    const sec=await this.checkinSecurity();if(!sec||incidentDenied(sec)||(sec.revokedBefore||0)!==b.epoch)return json({error:"Access unavailable"},403);
+    if(b.action==="workspace-ai-budget")return json({reserved:await reserveWorkspaceBudget(this.state.storage)});
+    if(!["save","confirm","cancel"].includes(b.command?.op))return json({error:"Invalid workspace action"},400);
+    return json({result:await workspaceProposal(this.state.storage,b.epoch,b.command)});
+   }
    if(b.action==="task-plan-command"&&app==="alfred"){
     if(!this.env.BATCOMPUTER_CORE)return json({error:"Test-only operation"},403);
     const authorized=async()=>{const sec=await this.checkinSecurity();return !!sec&&!incidentDenied(sec)&&(sec.revokedBefore||0)===b.epoch};
@@ -502,7 +510,7 @@ export async function pushApi(request,env,app,epoch){
  const raw=await request.text();if(raw.length>6000)return json({error:"Request too large"},413);
  let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}
  if(app==="messages"&&!["key","enable","disable","status","test"].includes(b?.action))return json({error:"Unknown action"},400);
- return centerCall(env,{action:["task-plan-command","initiative-command","notification-command","butler-command","messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
+ return centerCall(env,{action:["workspace-ai-budget","workspace-ai-proposal","task-plan-command","initiative-command","notification-command","butler-command","messages-list","messages-begin","messages-finish","voice-reminder","scheduled","executive-status","runtime-event","runtime-status","notification-history","live-refresh","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app,epoch:epoch||0});
 }
 export function pushAssets(path,app){
  if(path==="/notification-sw.js")return new Response("self.addEventListener('push',e=>{let d={};try{d=e.data?.json()||{};d=d.notification||d}catch{}e.waitUntil(self.registration.showNotification("+JSON.stringify(named(app))+",{body:typeof d.body==='string'?d.body:'New notification. Open the app to review.',icon:"+JSON.stringify(icon(app))+",tag:typeof d.tag==='string'?d.tag:'notice',data:{url:'/'}}))});self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const list=await clients.matchAll({type:'window',includeUncontrolled:true});for(const c of list){if(new URL(c.url).origin===self.location.origin){await c.focus();return}}await clients.openWindow('/')})())});",{headers:{"Content-Type":"application/javascript; charset=utf-8","Cache-Control":"no-cache","Service-Worker-Allowed":"/","X-Content-Type-Options":"nosniff"}});

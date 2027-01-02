@@ -1,3 +1,4 @@
+import {workspaceAIRequest,confirmationIntent,selectWorkspace,proposalText} from "./workspace-ai.mjs";
 import {taskPlanIntent} from "./task-execution.mjs";
 import {initiativeIntent} from "./independent-initiative.mjs";
 import {messagesEnabled,productionRelease} from "./release-policy.mjs";
@@ -665,6 +666,8 @@ async function runtimeSignal(env,event){
   }catch{return null;}
 }
 async function runtimeDecision(message,env,request){
+  if(env.BATCOMPUTER_CORE&&confirmationIntent(message))return (await confirmWorkspaceAction(message,env,request)).reply;
+
   if(env.BATCOMPUTER_CORE&&taskPlanIntent(message)){
     try{const sec=await incidentCall(env,"status");
      if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return "Please sign in again to manage task plans, sir.";
@@ -787,7 +790,7 @@ async function directEcosystemResult(message,env,request){
  return null;
 }
 async function personalToolResult(message,env,request,localReply=null){
-      if(localReply!==null&&((env.BATCOMPUTER_CORE&&(initiativeIntent(message)||taskPlanIntent(message)))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
+      if(localReply!==null&&((env.BATCOMPUTER_CORE&&(initiativeIntent(message)||taskPlanIntent(message)||confirmationIntent(message)))||(messagesEnabled(env)&&notificationCommand(message))))return {handled:true,reply:localReply};
       const direct=await directEcosystemResult(message,env,request);
       if(direct)return direct;
       if(localReply===null){const calendar=await calendarVoice(message,env);if(calendar)return calendar;}
@@ -796,9 +799,9 @@ async function personalToolResult(message,env,request,localReply=null){
       const workspaceIntent=workspaceReadIntent(message);
       const docIntent=documentIntent(message);
       const academyIntent=trainingIntent(message);
-      const naturalCandidate=naturalWorkspaceCandidate(message);
+      const naturalCandidate=naturalWorkspaceCandidate(message)||(env.BATCOMPUTER_CORE&&env.AI&&workspaceAIRequest(message));
       const createIntent=noteCreateIntent(message);
-      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):(!explicitWorkspaceMutation(message)&&workspaceIntent)?await readWorkspace(env,workspaceIntent):(!explicitWorkspaceMutation(message)&&noteIntent)?await readSavedNotes(env.MEMORY,noteIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
+      return createIntent?await dictateNote(env.MEMORY,createIntent):localReply!==null?{handled:true,reply:localReply}:editIntent?await editWorkspace(env,editIntent):docIntent?.mode==="latest-shared"?await readDocuments(env,docIntent):(!explicitWorkspaceMutation(message)&&workspaceIntent)?await readWorkspace(env,workspaceIntent):(!explicitWorkspaceMutation(message)&&noteIntent)?await readSavedNotes(env.MEMORY,noteIntent):naturalCandidate?await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>({handled:true,reply:"I could not reach the workspace intelligence. No action was confirmed."})):academyIntent?await readTraining(env.MEMORY,academyIntent):docIntent?await readDocuments(env,docIntent):noteIntent?await readSavedNotes(env.MEMORY,noteIntent):workspaceIntent?await readWorkspace(env,workspaceIntent):(!needsPersonalTools(message)||isWebQuery(message))?null:await resolveIntent(new Request(request.url,{method:"POST",headers:request.headers,body:JSON.stringify({text:message})}),env).then(r=>r.json()).catch(()=>null);
 }
 
 const replica = {
@@ -1125,7 +1128,7 @@ async function reviewJournalDraft(request,env){
  try{const result=await runConversation(env,"@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages,stream:false,max_tokens:450,temperature:0.3,privateWriting:true});if(typeof result?.response!=="string"||!result.response.trim())throw Error("No review");return json({review:result.response.trim().slice(0,4500)});}catch{return json({error:"Alfred's writing review is currently unavailable."},503);}
 }
 
-export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["task-plan-command","scheduled","executive-status","runtime-event","runtime-status","notification-history","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
+export class AlfredCore extends WorkerEntrypoint { async fetch(request) { const path=new URL(request.url).pathname; if(path==="/internal/security-codeword-verify"){if(request.method!=="POST")return json({error:"Method not allowed"},405);const body=await request.json();const state=await incidentCall(this.env,"codeword-verify",{version:body.version,word:body.word});return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-status"){const state=await incidentCall(this.env,"status");return state?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-event"){const body=await request.json();const state=await incidentCall(this.env,"event",{kind:body.kind});return state?.recorded?json(state):json({error:"Security controller unavailable"},503);} if(path==="/internal/security-lockdown"){const state=await incidentCall(this.env,"lockdown",{source:"batcomputer"});return state?.locked?json(state):json({error:"Lockdown not confirmed"},503);} const paused=incidentDenied(await incidentCall(this.env,"status"));if(paused)return paused;if(path==="/internal/notifications"){const security=await incidentCall(this.env,"status");if(!security||incidentDenied(security))return json({error:"Security unavailable"},503);if(request.method!=="POST")return json({error:"Method not allowed"},405);const raw=await request.text();if(raw.length>6000)return json({error:"Too large"},413);let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}return centerCall(this.env,{action:["workspace-ai-budget","workspace-ai-proposal","task-plan-command","scheduled","executive-status","runtime-event","runtime-status","notification-history","unified-control","unified-pulse"].includes(b?.action)?"invalid":b?.action,subscription:b?.subscription,app:"batcomputer",epoch:security.revokedBefore||0});}return path==="/internal/honolulu-archive"?honoluluRequest(request,this.env):path==="/internal/journal-review"?reviewJournalDraft(request,this.env):path==="/api/shared-library"?sharedLibrary(request,this.env.MEMORY):path==="/api/image-analysis"?analyzeImage(request,this.env):path==="/api/transcribe"?transcribeRecording(request,this.env):path==="/api/voice"?(request.method==="POST"?synthesizeVoice(request,this.env):json({error:"Method not allowed"},405)):path==="/api/intent"?resolveIntent(request,this.env):path==="/api/organizer"?organizer(request,this.env):path==="/api/batcomputer"?batcomputerBridge(request,this.env,true):replica.fetch(request,this.env); } }
 
 // Authenticated two-device speech relay.
 export class SpeechBridge {
@@ -1158,11 +1161,79 @@ async function reviewDuties(env) {
  return report;
 }
 
+// All model-selected writes require same-origin owner confirmation. The model
+// is never allowed to choose a URL, invoke a tool, or generate an executable command.
+async function workspaceOwner(env,request){
+ const sec=await incidentCall(env,"status");
+ if(!sec||incidentDenied(sec)||request.headers.get("Origin")!==new URL(request.url).origin||!await ownerSession(request,env,Date.now(),sec.revokedBefore||0,sec.codewordVersion||""))return null;
+ return {epoch:sec.revokedBefore||0};
+}
+async function workspaceDO(env,owner,action,command){
+ const r=await centerCall(env,{app:"alfred",action,epoch:owner.epoch,command});return r.ok?await r.json():null;
+}
+async function confirmWorkspaceAction(message,env,request){
+ const reply=reply=>({handled:true,reply});
+ try{
+  const owner=await workspaceOwner(env,request);if(!owner)return reply("Please sign in again, sir. Nothing was changed.");
+  const cmd=confirmationIntent(message);const result=(await workspaceDO(env,owner,"workspace-ai-proposal",cmd))?.result;
+  if(!result)return reply("No matching pending workspace action, sir. Nothing was changed.");
+  if(cmd.op==="cancel")return reply("Workspace action cancelled. Nothing was changed.");
+  const current=await workspaceOwner(env,request);if(!current||current.epoch!==owner.epoch)return reply("Workspace authorization changed. Nothing was executed.");
+  if(result.op==="note_add")return dictateNote(env.MEMORY,{content:result.content});
+  const call=async(handler,body)=>{const r=await handler(new Request(request.url,{method:"POST",body:JSON.stringify(body)}),env);return r.ok?await r.json():null};
+  if(result.op==="create_task"){
+   const out=await call(organizer,{action:"add",entry:{kind:"task",title:result.target,date:"",time:""}});
+   return reply(out?.entry?.id&&out.entry.title===result.target?"Saved "+result.target+" in this deployment's test organizer.":"Task creation was not confirmed.");
+  }
+  if(result.op==="complete_task"){
+   const rows=(await call(organizer,{action:"list"}))?.entries;
+   const matches=Array.isArray(rows)?rows.filter(x=>x?.kind==="task"&&x.title===result.target):[];
+   if(matches.length!==1)return reply("I need a unique exact test task title, sir. Nothing was changed.");
+   const out=await call(organizer,{action:"task-state",id:matches[0].id,done:true});
+   return reply(out?.entry?.id===matches[0].id&&out.entry.done===true?"Marked "+result.target+" complete in the test organizer.":"Task update was not confirmed.");
+  }
+  if(result.op==="journal_add"){
+   const out=await call(batcomputerBridge,{action:"journal-add",content:result.content});
+   return reply(out?.entry?.id&&out.entry.content===result.content?"Saved your test journal entry.":"Journal entry was not confirmed.");
+  }
+ }catch{}
+ return reply("Workspace action was not confirmed. Check the workspace before trying again, sir.");
+}
+async function workersWorkspace(text,env,request){
+ const reply=reply=>({handled:true,reply});
+ try{
+  const owner=await workspaceOwner(env,request);if(!owner)return reply("Please sign in again to use workspace intelligence, sir.");
+  if(text.length>1200)return reply("Please shorten the workspace request, sir. Nothing was changed.");
+  const reserved=await workspaceDO(env,owner,"workspace-ai-budget");
+  if(!reserved?.reserved)return reply("The daily workspace inference limit is reached or unavailable. Direct workspace tools still work, sir. Nothing was changed.");
+  let reference="";
+  if(/\b(?:it|that|those|them|previous)\b/i.test(text)){
+   const history=await env.MEMORY.get("alfred-unified-history","json").catch(()=>null);
+   if(Array.isArray(history))reference=history.filter(x=>x?.role==="user"&&typeof x.content==="string").at(-1)?.content?.slice(0,200)||"";
+  }
+  const selection=await selectWorkspace(env.AI,text,{context:reference});
+  if(!selection)return null;
+  const current=await workspaceOwner(env,request);if(!current||current.epoch!==owner.epoch)return reply("Workspace authorization changed, sir.");
+  if(selection.kind==="none")return {handled:false};
+  if(selection.kind==="clarify")return reply("Which specific app, task or item did you mean, sir? Nothing was changed.");
+  if(selection.kind==="write"){
+   const saved=(await workspaceDO(env,current,"workspace-ai-proposal",{op:"save",proposal:selection}))?.result;
+   return saved?.id?reply("I can "+proposalText(selection)+". Say confirm workspace action "+saved.id+" within five minutes, or cancel workspace action "+saved.id+". Nothing has been changed yet."):reply("I could not save a workspace proposal, sir.");
+  }
+  if(selection.kind==="note-read")return readSavedNotes(env.MEMORY,{title:selection.target});
+  if(selection.kind==="document-read")return readDocuments(env,{mode:"read",query:selection.target});
+  if(selection.kind==="read"){
+   if(selection.command==="list task plans")return reply(await runtimeDecision(selection.command,env,request));
+   return await directEcosystemResult(selection.command,env,request);
+  }
+ }catch{}
+ return null;
+}
 let toolModelCache=null,toolModelExpiry=0;
 async function resolveIntent(request,env){
  if(request.method!=="POST")return json({error:"Method not allowed"},405);
  const b=await request.json();if(typeof b.text!=="string"||b.text.length>4000)return json({error:"Invalid request"},400);
- if(env.BATCOMPUTER_CORE&&(initiativeIntent(b.text)||taskPlanIntent(b.text)))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
+ if(env.BATCOMPUTER_CORE&&(initiativeIntent(b.text)||taskPlanIntent(b.text)||confirmationIntent(b.text)))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  if(messagesEnabled(env)&&notificationCommand(b.text))return json({handled:true,reply:await runtimeDecision(b.text,env,request)});
  const direct=await directEcosystemResult(b.text,env,request);if(direct)return json(direct);
  const notification=notificationIntent(b.text);
@@ -1175,7 +1246,7 @@ async function resolveIntent(request,env){
  if(createIntent)return json(await dictateNote(env.MEMORY,createIntent));
  const editIntent=workspaceEditIntent(b.text);
  if(editIntent)return json(await editWorkspace(env,editIntent));
- const naturalCandidate=naturalWorkspaceCandidate(b.text);
+ const naturalCandidate=naturalWorkspaceCandidate(b.text)||(env.BATCOMPUTER_CORE&&env.AI&&workspaceAIRequest(b.text));
  const naturalEdit=naturalCandidate&&explicitWorkspaceMutation(b.text);
  const academyIntent=trainingIntent(b.text);
  if(academyIntent&&!naturalEdit)return json(await readTraining(env.MEMORY,academyIntent));
@@ -1196,6 +1267,12 @@ async function resolveIntent(request,env){
  };
  if(directRead){const result=await readFallback();if(result)return json(result);}
 
+ if(env.BATCOMPUTER_CORE&&env.AI){
+  const selected=await workersWorkspace(b.text,env,request);
+  if(selected)return json(selected);
+  const fallback=await readFallback();if(fallback)return json(fallback);
+  return json({handled:true,reply:"I couldn't identify a verified workspace operation, sir. Which app or task did you mean? Nothing was changed."});
+ }
  const key=env.GEMINI_API_KEY?.trim();if(!key){const fallback=await readFallback();if(fallback)return json(fallback);return naturalCandidate?json({handled:true,reply:"I can use the verified workspace tools directly, sir, but I could not safely identify that request. Tell me which app or exact task you want me to access, for example check the Batcomputer, review my apps, list BatCalendar, or list task plans. Nothing was changed."}):json({handled:true,reply:"I have shared workspace tools, but that request needs an available tool interpreter. Please specify the exact operation and target; no change was confirmed."}); }
  const base="https://generativelanguage.googleapis.com/v1beta/";
  const headers={"x-goog-api-key":key,"Content-Type":"application/json"};
