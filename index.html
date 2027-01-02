@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#080708">
 <title>ALFRED</title>
 <script src="hybrid-bridge.js?v=1"></script>
-<script src="native-hearing.js?v=24"></script>
-<script>const hybridMode=AlfredHybrid.mode(location.search);const nativeMode=!hybridMode&&new URLSearchParams(location.search).get("native")==="1";const appleSpeechMode=nativeMode&&new URLSearchParams(location.search).get("apple")==="1";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
+<script src="native-hearing.js?v=45.1"></script>
+<script>const hybridMode=AlfredHybrid.mode(location.search);const hearingMode=AlfredNativeHearing.selectMode(window,location.search,hybridMode);const nativeMode=hearingMode!=="browser";const appleSpeechMode=hearingMode==="apple";let initialHybridHash="";if(hybridMode&&location.hash.startsWith(AlfredHybrid.PREFIX)){initialHybridHash=location.hash;try{history.replaceState(null,"",location.pathname+location.search)}catch{initialHybridHash=""}}</script>
 <link rel="preload" as="script" href="voice-capture.js?v=22">
 <link rel="preload" as="script" href="speech-queue.js?v=22">
 <link rel="preload" as="script" href="signature.js?v=19">
@@ -548,7 +548,7 @@ style="display:none">
       <p><a href="/?native=1">Use verified local-only native hearing instead</a></p>
     </div>
     <a id="apple-speech-link" href="/?native=1&amp;apple=1" hidden>Try Apple system speech (may use remote processing)</a>
-    <a href="/">Use original browser hearing</a>
+    <a href="/?native=0">Use original browser hearing</a>
     <details id="native-debug"><summary>Native hearing diagnostics</summary><pre id="native-debug-log" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;text-align:left"></pre></details>
   </details>
   <div id="hybrid-controls" hidden>
@@ -1887,6 +1887,7 @@ async function startBarge({gesture=false}={}) {
         // Ordinary silence or model disagreement is not a microphone outage.
         // Only genuinely ambiguous instructions need clarification.
         if(error?.uncertain){if(!processing&&!speaking)notice("Instruction unclear. Listening…");return;}
+        if(error?.terminal){voiceSession.fault();notice("Speech engine stopped. Reopen Alfred or choose another hearing engine in Settings.");return;}
         notice("Speech recognition unavailable: "+error.message+". Listening again…");
       },
       onOverflow:()=>notice("Voice recognition is busy. Please repeat the last sentence.")
@@ -1985,7 +1986,7 @@ async function startBarge({gesture=false}={}) {
     captureMute.connect(context.destination);
     notice(enrolling?"Speak naturally for 12 seconds to enroll your voice.":"Microphone connected.");
     micGraphReady=true;lastInputAt=performance.now();conversationAttention.opened();if(debugFallback)showInput();
-    hearingReady.then(()=>{if(active&&id===session){startInitiative();if(pocketIOS)void prewarmVoice();}}).catch(error=>{if(active&&id===session){notice("Speech model unavailable. Try Quick under Settings and reopen Alfred.");}});
+    hearingReady.then(()=>{if(active&&id===session){startInitiative();if(pocketIOS)void prewarmVoice();}}).catch(error=>{if(active&&id===session){voiceSession.fault();notice("Speech model unavailable. Choose another hearing engine in Settings, then tap the microphone.");}});
     return true;
   } catch (error) {
     if (active && id === session) throw error;

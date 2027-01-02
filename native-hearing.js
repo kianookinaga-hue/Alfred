@@ -9,6 +9,16 @@ const HIGH_CONFIDENCE_END_MS=250,PRE_END_STABLE_MS=200;
 const NATURAL_SILENCE_MS=3000;
 const INITIATIVE_QUIET_MS=1200;
 const BARGE_CONFIRM_MS=120;
+function selectMode(scope=root,search="",hybrid=false){
+ if(hybrid)return "browser";
+ const q=new URLSearchParams(search);
+ if(q.get("native")==="0")return "browser";
+ if(q.get("native")==="1")return q.get("apple")==="1"?"apple":"native";
+ if(q.get("apple")==="0")return "browser";
+ let consent=false;try{consent=scope.localStorage.getItem("alfred-apple-speech-consent-v1")==="on"}catch{}
+ const ios=/iPhone|iPad|iPod/i.test(scope.navigator?.userAgent||"")||(scope.navigator?.platform==="MacIntel"&&scope.navigator?.maxTouchPoints>1);
+ return typeof scope.webkitSpeechRecognition==="function"&&(ios||consent)?"apple":"browser";
+}
 async function probe(scope=root,report=()=>{}){
  report({speechRecognition:typeof scope.SpeechRecognition==="function",webkitSpeechRecognition:typeof scope.webkitSpeechRecognition==="function",availableResult:null,processLocally:"pending"});
  const SR=scope.SpeechRecognition||scope.webkitSpeechRecognition;
@@ -281,5 +291,5 @@ function createBleedGate({calibrationMs=250,sustainedMs=150,minRms=0.08}={}){
   if(at-above<sustainedMs)return false;fired=true;return true;
  }};
 }
-root.AlfredNativeHearing={probe,install,create,likelyEcho,createBleedGate,INTERIM_SOFT_COMMIT_MS,probeApple,playbackEcho};
+root.AlfredNativeHearing={probe,install,create,likelyEcho,createBleedGate,INTERIM_SOFT_COMMIT_MS,probeApple,playbackEcho,selectMode};
 })(typeof window!=="undefined"?window:globalThis);

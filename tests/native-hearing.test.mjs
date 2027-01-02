@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import vm from "node:vm";
-const ctx={setTimeout,clearTimeout};ctx.globalThis=ctx;
+const ctx={setTimeout,clearTimeout,URLSearchParams};ctx.globalThis=ctx;
 vm.runInNewContext(await readFile(new URL("../native-hearing.js",import.meta.url),"utf8"),ctx);
 const {probe,install,create}=ctx.AlfredNativeHearing;
 class SR{static instances=[];static async available(o){assert.equal(o.processLocally,true);return "available"};constructor(){this.processLocally=false;SR.instances.push(this)}start(){assert.equal(this.processLocally,true);this.onstart?.()}abort(){this.onend?.()}}
@@ -195,7 +195,7 @@ test("Apple UI requires consent before starting and uses the existing local fall
  await assert.rejects(()=>runtime.start({gesture:true}),/Consent|consent|Accept/);assert.equal(calls,0);
  runtime.consent();assert.equal(await runtime.start({gesture:true}),true);assert.equal(opts.allowSystemRecognition,true);assert.equal(calls,1);
  runtime.unsupported();assert.equal(await runtime.start({gesture:true}),true);assert.equal(fallback,1);
- assert.match(html,/appleSpeechMode=nativeMode&&new URLSearchParams/);
+ assert.match(html,/AlfredNativeHearing\.selectMode\(window,location.search,hybridMode\)/);
  assert.match(html,/Audio may be sent to Apple or the browser's speech service/);
  assert.match(html,/consent.checked=appleSpeechConsent=prefs.consent/);
  assert.match(html,/if\(!appleSpeechConsent\)\{voiceSession.fault\(\)/);
@@ -377,4 +377,15 @@ test("V20 only commits an exact 95%+ stable acknowledgment in 150ms after explic
  const start=text=>{engine.start();let r=AppleSR.instances.at(-1);r.onspeechstart();r.onresult({results:[Object.assign([{transcript:text,confidence:.98}],{isFinal:false})]});tick(250);r.onspeechend();return r};
  start("Hey Alfred");tick(149);await flush();assert.deepEqual(spoken,[]);tick(1);await flush();assert.deepEqual(spoken,["Hey Alfred"]);engine.stop();
  const r=start("Hey Alfred set a timer");tick(1000);await flush();assert.equal(spoken.length,1);r.onresult({results:[Object.assign([{transcript:"Hey Alfred set a timer",confidence:.98}],{isFinal:true})]});await flush();assert.equal(spoken.length,2);engine.stop();
+});
+
+test("V45.1 startup prefers Apple on iOS but explicit local and hybrid routes win",()=>{
+ const select=ctx.AlfredNativeHearing.selectMode;
+ const phone={navigator:{userAgent:"iPhone"},webkitSpeechRecognition:SR,localStorage:{getItem:()=>null}};
+ assert.equal(select(phone,""),"apple");
+ assert.equal(select(phone,"?native=0"),"browser");
+ assert.equal(select(phone,"?native=1"),"native");
+ assert.equal(select(phone,"?native=1&apple=1"),"apple");
+ assert.equal(select(phone,"",true),"browser");
+ assert.equal(select({navigator:{userAgent:"iPhone"}},""),"browser");
 });

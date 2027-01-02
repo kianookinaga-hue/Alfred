@@ -5,7 +5,9 @@ export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker
  const choices=quality==="parakeet"?["parakeet","moonshine","tiny"]:
   ["moonshine","gpu","base"].includes(quality)?[quality,"tiny"]:["tiny"];
  let selected=0,worker=null,pending=null,ready=false,loading=null,closed=false;
- let actual=choices[0];
+ let actual=choices[0],terminal=null;
+ const fatal=e=>/out of memory|no available backend|memory access out of bounds|allocation failed/i.test(e?.message||"");
+ function fail(e){terminal=Object.assign(e||new Error("Local speech model unavailable"),{terminal:true});resetWorker(terminal);return terminal;}
  const closedError=()=>new Error("Local recognizer closed");
  function report(state,quality=actual){onStatus(state,quality);}
  function resetWorker(reason){
@@ -56,6 +58,7 @@ export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker
   };
  }
  function load(){
+  if(terminal)return Promise.reject(terminal);
   if(closed)return Promise.reject(closedError());
   if(ready&&worker)return Promise.resolve();
   if(loading)return loading;
@@ -71,12 +74,12 @@ export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker
     }catch(e){
      error=e;resetWorker(e);
      if(closed)throw closedError();
-     if(selected+1>=choices.length)break;
+     if(fatal(e)||selected+1>=choices.length)break;
      selected++;report("recovering",choices[selected]);
     }
    }
    if(closed)throw closedError();
-   report("failed");throw error||new Error("Local speech model unavailable");
+   report("failed");throw fail(error);
   })();
   loading=promise;
   promise.finally(()=>{if(loading===promise)loading=null;}).catch(()=>{});
@@ -89,13 +92,14 @@ export function createLocalRecognizer({quality="tiny",onStatus=()=>{},makeWorker
   if(closed)throw closedError();
   try{return await request("transcribe",audio,recognitionTimeout);}catch(error){
    if(closed||error.uncertain||worker)throw error;
+   if(fatal(error)){report("failed");throw fail(error);}
    // Recover the same retained local utterance once. Never resubmit uncertain
    // words, never use a hosted STT service, never restart a closed session.
    if(selected+1<choices.length)selected++;
    report("recovering",choices[selected]);
    await load();
    if(closed)throw closedError();
-   return request("transcribe",audio,recognitionTimeout);
+   return request("transcribe",audio,recognitionTimeout).catch(e=>{if(!e.uncertain&&!closed&&!worker){report("failed");throw fail(e);}throw e});
   }
  }};
 }

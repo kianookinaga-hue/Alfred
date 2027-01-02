@@ -6,7 +6,7 @@ import {messagesPublic,messagesPage} from "./messages-ui.mjs";
 import {validText} from "./messages-store.mjs";
 import {cognitionIntent,describeUnified,pulseEvent} from "./unified-cognition.mjs";
 import { activeIntent, executeActive, LAST_LAUNCH, launchReceipt } from "./active-control.js";
-import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, DESKTOP_APPS } from "./ecosystem-tools.js";
+import { ecosystemIntent, ecosystemStatus, describeEcosystem, desktopSnapshot, describeLiveRead, verifyCompanion, DESKTOP_APPS } from "./ecosystem-tools.js";
 import {parseReminder} from "./reminders.js";
 import {readNotificationHistory,notificationIntent,describeNotifications,notificationContext} from "./notification-memory.js";
 import { metacognitionIntent, readMetacognition, describeMetacognition, metacognitionContext } from "./metacognitive-core.js";
@@ -757,6 +757,7 @@ async function directEcosystemResult(message,env,request){
   if(intent.kind==="capabilities")return reply(describeEcosystem(await ecosystemStatus(env)));
   if(intent.kind==="live-read"){if(!env.BATCOMPUTER_CORE&&!/\b(?:live|production)\b/i.test(message))return null;return reply(await describeLiveRead(env,intent.source));}
   if(intent.kind==="companion"){
+   if(intent.verify&&env.BATCOMPUTER_CORE){const verified=await verifyCompanion(env,intent.app);if(verified!==null)return reply(verified);}
    const options={batcalendar:"BatCalendar uses Alfred’s organizer. Say ‘list BatCalendar’ to read the live organizer, or use the test calendar for isolated changes.",
     batvision:"BatVision can transfer captures to the shared library. Say ‘list BatVision shared files’. I have no live camera access.",
     honolulu:"Drifter Log publishes to the Honolulu Project archive. Say ‘list Honolulu Project’ to read published entries; unpublished drafts are not accessible.",

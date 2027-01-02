@@ -27,6 +27,9 @@ export async function liveRead(env,kind){
   if(!res.ok)return {ok:false};
   const data=await res.json();
   if(!data||typeof data!=="object"||Array.isArray(data)||data.error)return {ok:false};
+  const key={notes:"notes",files:"files",calendar:"entries",journal:"entries",archive:"entries",library:"files"}[kind];
+  if(key&&!Array.isArray(data[key]))return {ok:false};
+  if(kind==="status"&&(typeof data.online!=="boolean"||!Object.hasOwn(data,"lastSync")))return {ok:false};
   return {ok:true,data};
  }catch{return {ok:false};}
 }
@@ -56,7 +59,7 @@ export function ecosystemIntent(input){
  if(/^(?:list|read|show(?: me)?|check|review) (?:my |the )?(?:live |published )?(?:honolulu project|drifter log)(?: entries| archive)?$/.test(lower))return {kind:"live-read",source:"archive"};
  if(/^(?:list|read|show(?: me)?|check) (?:my |the )?(?:live |shared )?bat ?vision (?:shared )?(?:files|captures)$/.test(lower))return {kind:"live-read",source:"library"};
  const c=lower.match(/^(?:access|connect to|are you connected to|do you have access to|check|open|launch|what about|can you access) (?:my |the )?(.+)$/);
- if(c&&Object.hasOwn(companionNames,c[1]))return {kind:"companion",app:companionNames[c[1]]};
+ if(c&&Object.hasOwn(companionNames,c[1]))return {kind:"companion",app:companionNames[c[1]],verify:! /^(?:open|launch) /i.test(lower)};
  if(/^(?:open|launch)\s+(?:the |my )?(.+?)(?: on (?:the |my )?batcomputer)?$/i.test(q)){
   const app=lower.match(/^(?:open|launch)\s+(?:the |my )?(.+?)(?: on (?:the |my )?batcomputer)?$/)?.[1];
   if(Object.hasOwn(aliases,app))return {kind:"open",app:aliases[app]};
@@ -92,4 +95,11 @@ export async function describeLiveRead(env,kind){
  const title={notes:"Saved note titles",files:"Last synchronized desktop filenames",calendar:"Pending organizer entries",journal:"Saved journal entries",archive:"Published Honolulu Project entries",library:"Explicitly shared file names"}[kind];
  if(kind==="files"&&!data.synced)return "The live Batcomputer has not synchronized its desktop file list, sir.";
  return title+" in the live workspace: "+(list.length?list.join("; "):"none returned")+". No data was changed."+ (kind==="files"?" Desktop file contents are not available through this listing.":"");
+}
+
+// Resolve only known, existing service-binding endpoints. No production mutations.
+export async function verifyCompanion(env,app){
+ const source={batcalendar:"calendar",batvision:"library",honolulu:"archive"}[app];
+ if(!source)return null;
+ return describeLiveRead(env,source);
 }

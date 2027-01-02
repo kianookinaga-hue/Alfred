@@ -172,6 +172,8 @@ try{
  for(const [msg,marker] of [["List Batcomputer files","live-file.txt"],["List BatCalendar","Synthetic live calendar event"],["List BatVision shared files","synthetic-shared.jpg"],["List Honolulu Project","Synthetic published entry"]]){
   r=await post("/api/alfred",{message:msg});check("V35 read-only live tool: "+msg,r.ok&&(await r.json()).reply.includes(marker));
  }
+ r=await post("/api/alfred",{message:"Access BatCalendar"});
+ check("V46 access request actually verifies live read",r.ok&&(await r.json()).reply.includes("Synthetic live calendar event"));
  const remoteCount=liveBridgeRequests.length;
  r=await post("/api/alfred",{message:"Add a task called V35 synthetic task",stream:true,speechPipeline:true});
  const taskReceipt=await r.text();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead} from "../ecosystem-tools.js";
+import {ecosystemIntent,ecosystemStatus,desktopSnapshot,describeEcosystem,liveRead,describeLiveRead,verifyCompanion} from "../ecosystem-tools.js";
 test("capability questions never need model inference",()=>{
  for(const q of ["Alfred, do you have access to the Batcomputer and the apps?","Who are you?","What apps can you access?","Is the Batcomputer connected?"]) assert.equal(ecosystemIntent(q)?.kind,"capabilities",q);
 });
@@ -52,4 +52,15 @@ test("explicit remote source selection, no interception of unrelated requests",(
  assert.deepEqual(ecosystemIntent("List Honolulu Project"),{kind:"live-read",source:"archive"});
  assert.equal(ecosystemIntent("What would happen if I opened BatComms?"),null);
  assert.equal(ecosystemIntent("Read my Drifter Log about yesterday"),null);
+});
+
+test("V46 companion access is verified through fixed read-only contracts",async()=>{
+ const seen=[];
+ const env={BATCOMPUTER_CORE:{fetch:async r=>{seen.push(new URL(r.url).pathname);return Response.json({entries:[{title:"Verified"}]})}}};
+ assert.match(await verifyCompanion(env,"batcalendar"),/Verified/);
+ assert.match(await verifyCompanion(env,"batvision"),/could not verify/);
+ assert.equal(await verifyCompanion(env,"batcomms"),null);
+ assert.deepEqual(seen,["/api/organizer","/api/shared-library"]);
+ assert.equal(ecosystemIntent("Access BatCalendar").verify,true);
+ assert.equal(ecosystemIntent("Open BatCalendar").verify,false);
 });

@@ -135,3 +135,12 @@ test('silence does not interrupt or prevent the next real utterance',async()=>{
  assert.equal(interrupts,1);
  d.stop();r.close();
 });
+
+test("V45.1 exhausted WASM memory is terminal for the capture session",async()=>{
+ let workers=0;
+ const r=createLocalRecognizer({quality:"parakeet",makeWorker:()=>{workers++;return {terminate(){},postMessage(){queueMicrotask(()=>this.onmessage({data:{type:"error",message:"no available backend found: RangeError: Out of memory"}}))}}}});
+ await assert.rejects(r.load(),e=>e.terminal===true);
+ await assert.rejects(r.recognize(new Float32Array(1000)),e=>e.terminal===true);
+ assert.equal(workers,1);
+ r.close();
+});

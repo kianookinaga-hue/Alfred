@@ -221,7 +221,13 @@ export class PushCenter {
     if(!event||event.kind==="pulse")return json({error:"Invalid runtime event"},400);
     const r=await advanceRuntime(this.env,this.state.storage,event,b.epoch);
     if(!r)return json({error:"Runtime event not confirmed"},503);
-    if(!r.duplicate)await this.signalLiveEvents().catch(()=>{});
+    if(!r.duplicate){
+     await this.signalLiveEvents().catch(()=>{});
+     // Evaluate actual system events outside the foreground response; existing
+     // epoch, quiet-hour, consent, rate and deduplication checks still apply.
+     if(this.env.BATCOMPUTER_CORE&&["organizer","desktop","turn"].includes(event.kind))
+       this.state.waitUntil(this.runIndependent(r.view,b.epoch).catch(()=>{}));
+    }
     if(r.researchCompleted)await this.notifyRuntimeResult(r.view,r.researchCompleted,b.epoch).catch(()=>false);
     return json({ok:true,view:r.view,duplicate:r.duplicate===true});
    }
